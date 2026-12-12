@@ -617,6 +617,6 @@ PDF file → objects and cross-references → content interpreter → layout →
 ## License
 
 MIT License - see [LICENSE](LICENSE). Notices for the tables generated from published data are in [NOTICE](NOTICE).
-Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Changes are listed in [CHANGELOG.md](CHANGELOG.md). Changes not yet released are in [`changelog.d`](changelog.d), one file for each.
 
 Copyright (c) 2025 Andrew O'Shei
