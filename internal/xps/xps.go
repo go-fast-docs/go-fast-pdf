@@ -132,6 +132,10 @@ type Document struct {
 	RelsCut, RelsDamaged int
 	// Core is the name of the core properties part, "" for none.
 	Core string
+	// noFragments is set when the package has a table of content types
+	// and no part of it is story fragments by that table: no page then
+	// has any, and none is looked for.
+	noFragments bool
 	// limit is the number of bytes that may be decompressed for the
 	// document, which one page by itself may not pass either.
 	limit int64
@@ -231,6 +235,9 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		return nil, fmt.Errorf("%w: %v", gofastcore.ErrMalformed, err)
 	}
 	d := &Document{pkg: pkg, limit: lim.MaxDecodedBytes}
+	// Asked once, here: the answer takes a look at every part of the
+	// package, and every page asks for it (marks).
+	d.noFragments = pkg.Typed() && !pkg.HasContentType(typeFragments)
 	pkg.SetDoctypesFunc(d.notePackageDoctypes)
 	rels, err := pkg.Rels("")
 	if err != nil {
