@@ -532,6 +532,14 @@ file can be read from many goroutines, and the result is the same for any number
   to line, set apart wider than the spaces between their words, over more than three lines. A gutter
   narrower than the font size leaves the two strings one string as the page draws them, and the two lines
   are read as one
+- **Paragraphs set double among lines set single** - two lines are one paragraph only if their baselines
+  stand no further apart than the distance most common between the lines of the page outside its tables,
+  as a multiple of the font size, with a quarter of the font size to spare (where fewer than three pairs
+  of lines show it, 1.2). On a page where lines set single, as in a quotation, notes or a list, outnumber
+  lines set double or one and a half times, each line of the paragraphs set wider is a paragraph by
+  itself. Where lines set double are the most common, the space of one blank line between paragraphs set
+  single is by itself no break: they are told apart by other signs, such as their indents and where their
+  lines end. Spacing is read per page, not per paragraph or style
 - **Structure** - a table without tags is found only where its columns stand apart with white space,
   rules or the shaded boxes of its cells; one whose columns are set close together with none of these is
   paragraphs, a row a line with its cells apart by tabs. Headings are found by the outline and by type; a

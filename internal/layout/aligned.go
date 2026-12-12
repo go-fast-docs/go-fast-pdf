@@ -131,8 +131,10 @@ func (b *builder) findTables(first int) (taken []line, blocks []int32) {
 	banded := false
 	add := func(rows []trow, g []gutter, split bool) int {
 		{
+			controls := b.controls
 			bl, period, ok := b.makeTable(rows, g, split, banded)
 			if !ok {
+				b.controls = controls // the paragraphs count them
 				return period
 			}
 			if len(used) < len(lines) {
@@ -165,6 +167,7 @@ func (b *builder) findTables(first int) (taken []line, blocks []int32) {
 			// As a grid, with its rows between the rules, where it has
 			// rules between its rows; else by its rows of text.
 			if len(t.grid.hs) > 2 && len(t.grid.vs) > 0 {
+				controls := b.controls
 				if bl, mine, ok := b.ruledTable(first, t.grid); ok {
 					if len(used) < len(lines) {
 						used = append(used, make([]bool, len(lines)-len(used))...)
@@ -176,6 +179,7 @@ func (b *builder) findTables(first int) (taken []line, blocks []int32) {
 					}
 					continue
 				}
+				b.controls = controls // the paragraphs count them
 			}
 			add(t.rows, t.g, false)
 		}
@@ -645,7 +649,7 @@ func (b *builder) makeTable(rows []trow, g []gutter, split, banded bool) (blk, i
 					seen[s.line] = true
 					tlines = append(tlines, s.line)
 				}
-				if t := strings.ReplaceAll(b.segText(s), "\t", " "); t != "" {
+				if t := strings.ReplaceAll(b.cellText(s), "\t", " "); t != "" {
 					parts = append(parts, t)
 				}
 			}
@@ -884,9 +888,6 @@ func (b *builder) proseColumns(grid []tgrow, cols int) bool {
 	if gutter <= words {
 		return false
 	}
-	// The texts are only looked at: their control characters are
-	// counted with the paragraphs they are in.
-	defer func(n int) { b.controls = n }(b.controls)
 	for k := 0; k < cols; k++ {
 		n, w := 0, 0
 		for _, r := range grid {
@@ -1223,8 +1224,20 @@ func comment(text string) bool {
 }
 
 // segText writes the text of a segment, as the text of a line of its
-// pieces alone.
+// pieces alone, to be looked at: its control characters are counted
+// where the text is written into a table's cell (cellText), or with
+// the paragraph the segment's line is in.
 func (b *builder) segText(s seg) string {
+	n := b.controls
+	t := b.cellText(s)
+	b.controls = n
+	return t
+}
+
+// cellText is segText for the text of a cell of a table: its control
+// characters are counted, as the page's. The caller that weighs a table
+// and makes none sets the count back (findTables, ruledTables).
+func (b *builder) cellText(s seg) string {
 	ln := b.lines[s.line]
 	ln.lo, ln.hi = s.lo, s.hi
 	stats := b.stats
