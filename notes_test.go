@@ -132,7 +132,7 @@ func TestParagraphAcrossPagesPastFootnote(t *testing.T) {
 	if text := doc.Text(); !strings.Contains(text, whole) {
 		t.Errorf("text %q", text)
 	}
-	if md := doc.Markdown(); !strings.Contains(md, "that goes on to the\nnext page, where it ends after some more words of it.\n\n[^1]: A note that ends without a full stop") {
+	if md := doc.Markdown(); !strings.Contains(md, "that goes on to the\nnext page, where it ends after some more words of it.\n\n\\[^1]: A note that ends without a full stop") {
 		t.Errorf("markdown %q", md)
 	}
 }

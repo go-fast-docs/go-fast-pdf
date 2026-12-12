@@ -417,11 +417,13 @@ func TestXPSDepth(t *testing.T) {
 		// The reader's: the 256th canvas read as part of the 255th. Then,
 		// past 512, the scanner's: the n+2 canvases are at depths 2 to
 		// n+3 below the page's root, and past 512 it gave those and the
-		// six elements in the two innermost (their resources, their
-		// dictionaries, the two Glyphs).
+		// four elements the reader takes in the two innermost (their
+		// resources and the two Glyphs). The dictionaries in the
+		// resources, which the reader passes over (Scanner.Skip), are
+		// not counted: nothing of them is given, so nothing is cut.
 		want := []string{deep(1)}
 		if n+3 > 512 {
-			want = append(want, fmt.Sprintf("bounds of the XML scanner reached: %d elements nested too deep read without their end tags matched to their start tags", n+3-512+6))
+			want = append(want, fmt.Sprintf("bounds of the XML scanner reached: %d elements nested too deep read without their end tags matched to their start tags", n+3-512+4))
 		}
 		if got := limits(doc); strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Errorf("%d canvases: limit.exceeded %q, want %q", n, got, want)
