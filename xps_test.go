@@ -956,6 +956,34 @@ func xpsFuzzRead(t *testing.T, data []byte, spans bool) {
 	if diff := sameDocument(one.Doc, many.Doc); diff != "" {
 		t.Fatalf("1 worker and 4 workers: %s", diff)
 	}
+	// With no image blocks, what the file says each image shows is kept
+	// as a note: as many on each page as it has image blocks with text.
+	none, err := extractBytes(data, extractOpts{Spans: spans})
+	if err != nil {
+		t.Fatalf("with no image blocks: %v", err)
+	}
+	if len(none.Doc.Parts) != len(one.Doc.Parts) {
+		t.Fatalf("%d parts with no image blocks, %d with them", len(none.Doc.Parts), len(one.Doc.Parts))
+	}
+	for i := range one.Doc.Parts {
+		described, noted := 0, 0
+		for _, b := range one.Doc.Parts[i].Blocks {
+			if b.Kind == gofastcore.KindImage && b.Text != "" {
+				described++
+			}
+		}
+		for _, b := range none.Doc.Parts[i].Blocks {
+			if name := b.Attrs["attribute"]; b.Kind == gofastcore.KindNote && strings.HasPrefix(name, "AutomationProperties.") {
+				if b.Text == "" || b.Attrs[gofastcore.AttrNoteType] != gofastcore.NoteAttribute || name != "AutomationProperties.HelpText" && name != "AutomationProperties.Name" {
+					t.Fatalf("part %d: a note %q of what an image shows with %v", i, b.Text, b.Attrs)
+				}
+				noted++
+			}
+		}
+		if described != noted {
+			t.Fatalf("part %d: %d image blocks with text, and %d notes of them with no image blocks", i, described, noted)
+		}
+	}
 }
 
 // TestXPSCorpus reads the XPS files of the shared corpus of the go-fast
@@ -1126,9 +1154,11 @@ func TestXPSImages(t *testing.T) {
 	if doc.Parts[1].Blocks[0].Image.Data != nil || !bytes.Equal(doc.Parts[1].Blocks[1].Image.Data, tiff) {
 		t.Error("the data of the images of page 2")
 	}
-	// Without images.
+	// Without images: no image blocks, and what the file says the first
+	// shows kept where it stands (TestXPSImageTextWithoutImages).
 	doc = xpsExtract(t, &gofastcore.Options{Images: gofastcore.ImagesNone}, build().Bytes())
-	wantBlocks(t, &doc.Parts[0], "paragraph: A picture follows.", "paragraph: And text after it.")
+	wantBlocks(t, &doc.Parts[0], "paragraph: A picture follows.", "note: Sales by region", "paragraph: And text after it.")
+	wantBlocks(t, &doc.Parts[1])
 }
 
 // TestXPSTextOfBlocks: what the file says an image shows, and what a

@@ -164,3 +164,58 @@ func TestFigureDescriptionOnce(t *testing.T) {
 		}
 	}
 }
+
+// TestFigureDescriptionWithoutImages: with no image blocks (ImagesNone),
+// the note that keeps a figure's description (/Alt) is where the image
+// is, and an image that has none gives no block: one drawn outside the
+// structure tree, one of a figure that has no /Alt, and one of a figure
+// whose /Alt is empty or white space. With image blocks each image is a
+// block, as before.
+func TestFigureDescriptionWithoutImages(t *testing.T) {
+	const untagged = " q 50 0 0 50 300 300 cm BI /W 1 /H 1 /CS /G /BPC 8 ID z EI Q"
+	blocks := func(d synthDoc, mode gofastcore.ImageMode) (string, []gofastcore.Rect) {
+		doc := mustExtract(t, d.bytes(), &gofastcore.Options{Images: mode})
+		var got []string
+		var boxes []gofastcore.Rect
+		for _, b := range doc.Parts[0].Blocks {
+			switch b.Kind {
+			case gofastcore.KindImage:
+				got = append(got, fmt.Sprintf("image %q", b.Text))
+			case gofastcore.KindNote:
+				got = append(got, fmt.Sprintf("note %q %s %s %d", b.Text, b.Attrs[gofastcore.AttrNoteType], b.Attrs["attribute"], len(b.Attrs)))
+			default:
+				continue
+			}
+			boxes = append(boxes, b.Loc.BBox)
+		}
+		return strings.Join(got, "\n"), boxes
+	}
+
+	// The figure described, and an image outside the tree.
+	d := taggedDoc()
+	d.Pages[0].Content += untagged
+	with, at := blocks(d, gofastcore.ImagesMeta)
+	if want := `image "A red square on white"` + "\n" + `image ""`; with != want {
+		t.Fatalf("with image blocks:\n%s\nwant:\n%s", with, want)
+	}
+	none, noted := blocks(d, gofastcore.ImagesNone)
+	if want := `note "A red square on white" attribute Alt 2`; none != want {
+		t.Fatalf("without image blocks:\n%s\nwant:\n%s", none, want)
+	}
+	if noted[0] != at[0] || noted[0] == (gofastcore.Rect{}) {
+		t.Errorf("the note is at %+v, the image at %+v", noted[0], at[0])
+	}
+
+	// A figure that says nothing of what it shows.
+	for _, alt := range []string{"", " /Alt ()", " /Alt (  )"} {
+		d := taggedDoc()
+		d.Objects = append([]string(nil), d.Objects...)
+		d.Objects[4] = strings.Replace(d.Objects[4], " /Alt (A red square on white)", alt, 1)
+		if with, _ := blocks(d, gofastcore.ImagesMeta); with != `image ""` {
+			t.Errorf("figure%s, with image blocks: %s", alt, with)
+		}
+		if none, _ := blocks(d, gofastcore.ImagesNone); none != "" {
+			t.Errorf("figure%s, without image blocks: %s", alt, none)
+		}
+	}
+}

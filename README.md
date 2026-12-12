@@ -259,7 +259,8 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   Looking for ruled tables costs about 5 percent; `Extractor.NoRuledTables` turns it off
 - **Descriptions of figures** - in a tagged PDF, the first image of a figure has the alternative text the
   figure gives, once for the figure; with no image blocks (`--images none`, `ImagesNone`) the text is kept
-  where that image stands, as a `note` of type `attribute` (`Alt`)
+  where that image stands, as a `note` of type `attribute` (`Alt`); an image of no figure, or of a
+  figure with no alternative text, gives no block then. For an XPS document see "XPS and OpenXPS", Images
 - **List items** - bulleted and numbered, with their markers and how deep they are nested; in a tagged
   PDF, the items of the lists of its structure tree, with their labels as markers, also where the bullet
   is drawn and not written
@@ -367,7 +368,11 @@ command take one as they take a PDF file. What a file is, is told by its content
   why, where that beginning is damaged or a bound leaves it unread); on request its bytes as the package
   holds them (PNG, JPEG, TIFF, JPEG XR), and what the file says it shows. An image the package does not
   have, or one outside it, is a block with its place and what the file says it shows, and no ID
-  (`input.stream_damaged`, `input.external_reference`)
+  (`input.stream_damaged`, `input.external_reference`). With no image blocks (`--images none`,
+  `ImagesNone`), what the file says an image shows is kept where the image stands, as a `note` of type
+  `attribute` with the name of the attribute that says it in `attribute`
+  (`AutomationProperties.HelpText`, or `AutomationProperties.Name` where there is no help text), once
+  for each image that says it; an image that says nothing gives no block
 - **What the document declares** - its outline; with `Options.Spans` its links (to an address, or
   `#page=N`) and the names it lists as addressable (`Loc.Anchor`); its story fragments, used as the
   structure tree of a tagged PDF is: paragraphs, list items, tables, header and footer; what a
