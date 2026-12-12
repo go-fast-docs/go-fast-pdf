@@ -140,7 +140,14 @@
 // or JPEG XR, as Image.MIME says), and its text is what the file says
 // the image shows (AutomationProperties.HelpText, or Name). An image
 // that the package does not have, or one outside it, is an image block
-// too, with its place and its text and nothing else. Brushes,
+// too, with its place and its text and nothing else. With ImagesNone
+// there are no image blocks, and what the file says an image shows is
+// kept where the image stands, once for each image that says it: a
+// block of kind note, of type attribute, with the name of the attribute
+// that says it in Attrs["attribute"], "AutomationProperties.HelpText"
+// or, where there is no help text, "AutomationProperties.Name"; an
+// image that says nothing gives no block, and a page with nothing but
+// such notes has no part.image_only. Brushes,
 // geometries and transformations named in a resource dictionary are
 // followed, in the page or in a part of its own; a dictionary or an
 // image outside the package is never fetched, and the document says
@@ -595,7 +602,10 @@
 //     note, of type attribute, with "Alt" in Attrs["attribute"] (text the
 //     file keeps for a reader who cannot see the figure, as it is for an
 //     annotation's /Contents), and a page with nothing else has no
-//     part.image_only. A block for every image costs under one percent of the time
+//     part.image_only; an image of no figure, or of a figure with no
+//     description, gives no block. An XPS document's images are kept
+//     the same way, by what each says it shows (above, where the paths
+//     of an XPS page are described). A block for every image costs under one percent of the time
 //     on most documents, and up to as much again on a page that is
 //     nearly all images.
 //

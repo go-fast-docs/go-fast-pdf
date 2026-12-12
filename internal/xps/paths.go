@@ -804,14 +804,14 @@ func (r *reader) path() {
 		// An image the package does not have, or one outside it, is a
 		// block too, with what the page says of it: where it is and what
 		// it shows.
-		alt := p.alt
+		alt, altName := p.alt, "AutomationProperties.HelpText"
 		if len(alt) == 0 {
-			alt = p.name
+			alt, altName = p.name, "AutomationProperties.Name"
 		}
 		if p.fill.missing {
 			r.info.ImagesMissing++
 		}
-		r.fx.Image(m, p.geom.box, p.fill.image, string(alt))
+		r.fx.Image(m, p.geom.box, p.fill.image, string(alt), altName)
 	}
 }
 

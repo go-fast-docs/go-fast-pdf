@@ -87,7 +87,7 @@ type Grid struct{ Rows, Cols int32 }
 // of the page do before they name them; a cut by the limit on
 // decompressed bytes is neither, but marks the page spent (scan).
 func (d *Document) marks(name string, s *xmlscan.Scanner, info *PageInfo) (m *Marks, damaged, relsDamaged bool) {
-	if d.pkg.Typed() && !d.pkg.HasContentType(typeFragments) {
+	if d.noFragments {
 		return nil, false, false // no part of the package is one: most have none
 	}
 	// The relationships of the page say which part it is. They are read

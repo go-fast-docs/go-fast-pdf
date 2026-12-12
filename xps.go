@@ -200,6 +200,24 @@ func fixedText(s string, rm *removed) string {
 	return charset.Letters(cleanText(s, rm))
 }
 
+// describedImages reports of each image of a page whether the file says
+// what it shows (AutomationProperties.HelpText, or Name): whether the
+// text of its block, as it is made, is not empty. nil when none does.
+func describedImages(images []extract.Image) []bool {
+	var says []bool
+	for i := range images {
+		// The control characters are counted where the text is used.
+		if images[i].Alt == "" || strings.TrimSpace(fixedText(images[i].Alt, nil)) == "" {
+			continue
+		}
+		if says == nil {
+			says = make([]bool, len(images))
+		}
+		says[i] = true
+	}
+	return says
+}
+
 // packageTime reads a date of the core properties: the W3C profile of
 // ISO 8601, of which everything after the year may be missing. It
 // returns the zero time for anything else.
@@ -464,6 +482,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 	// What fixed bounds leave out of the page, reported at its end.
 	var limits file.Cuts
 	images := 0
+	described := 0 // images described with no image blocks
 	// linked is set when an image of the page was given a link: the
 	// links reach the output without spans too.
 	linked := false
@@ -475,8 +494,17 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 			// The page as the interpreter of PDF hands one over: in
 			// points, from the bottom left.
 			page := layout.Page{M: [6]float64{1, 0, 0, -1, 0, info.Height}, Width: info.Width, Height: info.Height}
+			// With no image blocks, only the images of which the file says
+			// what they show have a block, which holds that as text.
+			noImages := opts.Images == gofastcore.ImagesNone
+			var placed func(int) bool
+			if noImages {
+				if says := describedImages(c.Images); says != nil {
+					placed = func(i int) bool { return says[i] }
+				}
+			}
 			lopts := layout.Options{
-				Worker: &ws.lay, Images: opts.Images != gofastcore.ImagesNone, Lines: w.lines,
+				Worker: &ws.lay, Images: !noImages || placed != nil, Placed: placed, Lines: w.lines,
 				Spans: opts.Spans, OnPage: e.NoOffPageText,
 			}
 			// The links of the page, where they are as it is displayed:
@@ -537,6 +565,18 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				// It is the text of the block: without white space around it.
 				if alt := c.Images[i].Alt; alt != "" {
 					lay.Blocks[k].Text = strings.TrimSpace(fixedText(alt, &controls))
+				}
+				if noImages {
+					// No image blocks: what the file says the image shows
+					// stands where the image would, as text the file keeps
+					// in an attribute and does not draw (a note of type
+					// attribute, with the attribute's name, as the
+					// description of a figure of a PDF is).
+					b := &lay.Blocks[k]
+					b.Kind, b.Image, b.Origin = gofastcore.KindNote, nil, gofastcore.OriginNative
+					b.Attrs = map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, attrAttribute: c.Images[i].AltName}
+					described++
+					continue
 				}
 				if img := lay.Blocks[k].Image; img != nil {
 					linked = true
@@ -658,7 +698,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, err.Error())
 	case res.Err != nil:
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, res.Err.Error())
-	case lay.HasText || len(extras) > 0:
+	case lay.HasText || len(extras) > 0 || described > 0:
 	case images > 0:
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnPartImageOnly, fmt.Sprintf("the page has %d images and no text", images))
 	default:

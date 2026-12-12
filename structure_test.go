@@ -177,7 +177,7 @@ func TestAttachments(t *testing.T) {
 		}
 		for _, c := range doc.Children {
 			w, ok := warning(c.Warnings, gofastcore.WarnChildNotExtracted)
-			if !ok || w.Severity != gofastcore.SeverityInfo || len(c.Parts) != 0 || c.Source.Format != "" {
+			if !ok || w.Severity != gofastcore.SeverityWarning || len(c.Parts) != 0 || c.Source.Format != "" {
 				t.Errorf("%s: warnings %+v, %d parts", c.Source.Name, c.Warnings, len(c.Parts))
 			}
 		}

@@ -417,11 +417,13 @@ func TestXPSDepth(t *testing.T) {
 		// The reader's: the 256th canvas read as part of the 255th. Then,
 		// past 512, the scanner's: the n+2 canvases are at depths 2 to
 		// n+3 below the page's root, and past 512 it gave those and the
-		// six elements in the two innermost (their resources, their
-		// dictionaries, the two Glyphs).
+		// four elements the reader takes in the two innermost (their
+		// resources and the two Glyphs). The dictionaries in the
+		// resources, which the reader passes over (Scanner.Skip), are
+		// not counted: nothing of them is given, so nothing is cut.
 		want := []string{deep(1)}
 		if n+3 > 512 {
-			want = append(want, fmt.Sprintf("bounds of the XML scanner reached: %d elements nested too deep read without their end tags matched to their start tags", n+3-512+6))
+			want = append(want, fmt.Sprintf("bounds of the XML scanner reached: %d elements nested too deep read without their end tags matched to their start tags", n+3-512+4))
 		}
 		if got := limits(doc); strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Errorf("%d canvases: limit.exceeded %q, want %q", n, got, want)
@@ -954,6 +956,34 @@ func xpsFuzzRead(t *testing.T, data []byte, spans bool) {
 	if diff := sameDocument(one.Doc, many.Doc); diff != "" {
 		t.Fatalf("1 worker and 4 workers: %s", diff)
 	}
+	// With no image blocks, what the file says each image shows is kept
+	// as a note: as many on each page as it has image blocks with text.
+	none, err := extractBytes(data, extractOpts{Spans: spans})
+	if err != nil {
+		t.Fatalf("with no image blocks: %v", err)
+	}
+	if len(none.Doc.Parts) != len(one.Doc.Parts) {
+		t.Fatalf("%d parts with no image blocks, %d with them", len(none.Doc.Parts), len(one.Doc.Parts))
+	}
+	for i := range one.Doc.Parts {
+		described, noted := 0, 0
+		for _, b := range one.Doc.Parts[i].Blocks {
+			if b.Kind == gofastcore.KindImage && b.Text != "" {
+				described++
+			}
+		}
+		for _, b := range none.Doc.Parts[i].Blocks {
+			if name := b.Attrs["attribute"]; b.Kind == gofastcore.KindNote && strings.HasPrefix(name, "AutomationProperties.") {
+				if b.Text == "" || b.Attrs[gofastcore.AttrNoteType] != gofastcore.NoteAttribute || name != "AutomationProperties.HelpText" && name != "AutomationProperties.Name" {
+					t.Fatalf("part %d: a note %q of what an image shows with %v", i, b.Text, b.Attrs)
+				}
+				noted++
+			}
+		}
+		if described != noted {
+			t.Fatalf("part %d: %d image blocks with text, and %d notes of them with no image blocks", i, described, noted)
+		}
+	}
 }
 
 // TestXPSCorpus reads the XPS files of the shared corpus of the go-fast
@@ -1124,9 +1154,11 @@ func TestXPSImages(t *testing.T) {
 	if doc.Parts[1].Blocks[0].Image.Data != nil || !bytes.Equal(doc.Parts[1].Blocks[1].Image.Data, tiff) {
 		t.Error("the data of the images of page 2")
 	}
-	// Without images.
+	// Without images: no image blocks, and what the file says the first
+	// shows kept where it stands (TestXPSImageTextWithoutImages).
 	doc = xpsExtract(t, &gofastcore.Options{Images: gofastcore.ImagesNone}, build().Bytes())
-	wantBlocks(t, &doc.Parts[0], "paragraph: A picture follows.", "paragraph: And text after it.")
+	wantBlocks(t, &doc.Parts[0], "paragraph: A picture follows.", "note: Sales by region", "paragraph: And text after it.")
+	wantBlocks(t, &doc.Parts[1])
 }
 
 // TestXPSTextOfBlocks: what the file says an image shows, and what a

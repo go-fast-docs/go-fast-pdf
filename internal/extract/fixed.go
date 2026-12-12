@@ -200,8 +200,9 @@ func (x *Fixed) Box(m [6]float64, r [4]float64, width float64) {
 
 // Image records an image drawn in the box r, as [x0 y0 x1 y1] in the
 // space that m takes to the page. name says which image it is, to the
-// caller; alt is what the file says the image shows, "" for nothing.
-func (x *Fixed) Image(m [6]float64, r [4]float64, name, alt string) {
+// caller; alt is what the file says the image shows, "" for nothing, and
+// altName the name of the attribute that says it.
+func (x *Fixed) Image(m [6]float64, r [4]float64, name, alt, altName string) {
 	in := x.in
 	if len(in.images) >= maxImagesPerPage {
 		in.cut(boundImages, 1, 0)
@@ -213,7 +214,7 @@ func (x *Fixed) Image(m [6]float64, r [4]float64, name, alt string) {
 		x0, x1 = min(x0, q[i]), max(x1, q[i])
 		y0, y1 = min(y0, q[i+1]), max(y1, q[i+1])
 	}
-	in.images = append(in.images, Image{Name: name, Alt: alt, Rect: [4]float64{x0, y0, x1 - x0, y1 - y0}, Quad: q, MCID: -1})
+	in.images = append(in.images, Image{Name: name, Alt: alt, AltName: altName, Rect: [4]float64{x0, y0, x1 - x0, y1 - y0}, Quad: q, MCID: -1})
 }
 
 // Warn adds a warning to the page, once for each code.
