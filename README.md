@@ -577,7 +577,15 @@ file can be read from many goroutines, and the result is the same for any number
   paragraphs (P) end and the identifiers of its elements are read, and its order where the white space of
   a page leaves the order open; where white space separates blocks it decides, so a text box that a word
   processor puts in the tree where it is anchored is still read where it stands. The tree's nesting of lists is not used: their levels are found by indent
-- **No OCR** - a scan without a text layer gives its images and the warning `part.image_only`
+- **No OCR** - a scan without a text layer gives its images and the warning `part.image_only`. A page
+  has it when at least one image is drawn on it, nothing drawn on it gives a text block (text of spaces
+  alone gives none; text with a display reason gives one) and no annotation or field of it gives a block.
+  What the file says an image shows (a figure's `Alt`, an XPS image's `AutomationProperties` text) is the
+  image's, not text of the page: such a page has the warning whether its images are described or not, with
+  every `Options.Images`, `ImagesNone` (`--images none`) too, where the descriptions stand as notes. A
+  page that failed, or that a limit on decoded bytes left partly unread, has neither it nor `part.no_text`.
+  An XPS page is the same, with the notes of its signature definitions for the blocks of annotations and
+  fields; one that failed, or of which the limit on decoded bytes left nothing read, has neither
 - **Media and dynamic XFA forms** - sounds, movies, renditions, RichMedia and 3D models are not read,
   only counted (`input.unread_content`). Of an XFA form, the filled-in data is read (stored part); its
   template is not. A static form draws its captions and text on its pages, where they are read; a dynamic
