@@ -91,7 +91,10 @@
 // not defined where it is used is a fill whose brush is not known: its
 // text has no reason, and the page says the name is not defined
 // (input.repaired), as it says of any such name. Nothing else is looked
-// at.
+// at. An image, a path filled with one, has DisplayNoInk by the same
+// opacities: that of its path, of the Canvas elements around it, of the
+// Path whose visual brush holds it, and an opacity of 0 of its own
+// brush. XPS has no other switch that says an element is not shown.
 //
 // A page whose markup is damaged yields what stands before the damage,
 // with input.stream_damaged, and so do the relationships of a fixed
@@ -834,6 +837,21 @@
 //	         /CA for the stroke), by its graphics state or that of the
 //	         transparency group it is drawn in
 //
+// An image has its reasons by the switches that give text its own,
+// read by the same code: hidden when it is drawn in
+// optional content that is off (a marked sequence, a form, the forms a
+// form draws), in the appearance of an annotation whose flags are Hidden
+// or NoView or that is in optional content that is off, or when it is an
+// image XObject whose own /OC is off; no_ink when the opacity it is
+// painted with is 0, which for an image, an inline image and an image
+// mask is the fill's (/ca), by the graphics state or the transparency
+// group. The stroke's opacity (/CA) and the render mode say nothing of
+// an image. An image of a tiling pattern's cell, which is one block for
+// all the areas the pattern fills, has a reason only when it holds for
+// every one of them or is said in the cell itself. With ImagesNone the
+// note that keeps what the file says an image shows has the reasons the
+// image block has with image blocks.
+//
 // The searchable text of a scanned page is text in render mode 3 over
 // the picture of the page: it is no_ink, and leaving out no_ink leaves
 // out a scan's text. Text drawn with no ink is the page's text as text
@@ -846,7 +864,8 @@
 // Not judged: colour against what is under the text, its size, where it
 // is on the page or outside it, what is painted over it, clipping
 // paths, soft masks and blend modes, how much of the page an image
-// covers. Text with a reason is laid out apart from the rest: its lines
+// covers; of an image, also its own mask or soft mask, its samples and
+// its size. Text with a reason is laid out apart from the rest: its lines
 // are never joined with those of text with other reasons, or none. The absence of a
 // reason says nothing about whether text can be seen. Characters are
 // kept as the file gives them, zero-width characters, tag characters
