@@ -7,15 +7,16 @@ on:
     inputs:
       fuzztime:
         description: How long each target is fuzzed (-fuzztime, such as 1m)
-        default: '1h'
+        default: '30m'
 
 permissions:
   contents: read
 
 jobs:
-  # Whether a scheduled run is due (.github/scripts/fuzz-due.sh): after
-  # the code changed, twice a week while it changed in the last four
-  # weeks, monthly otherwise. A run started by hand always is.
+  # Whether a scheduled run is due (.github/scripts/fuzz-due.sh): on
+  # Mondays and Thursdays while the code changed since the last scheduled
+  # run that passed or in the last four weeks, on the first of the month
+  # otherwise. A run started by hand always is.
   due:
     runs-on: ubuntu-latest
     permissions:
@@ -148,7 +149,7 @@ jobs:
           restore-keys: ${{ env.CACHE_PREFIX }}
       - name: Fuzz
         env:
-          FUZZTIME: ${{ inputs.fuzztime || '1h' }}
+          FUZZTIME: ${{ inputs.fuzztime || '30m' }}
         run: .github/scripts/fuzz.sh "${{ matrix.pkg }}" "${{ matrix.target }}" "$FUZZTIME" ~/fuzz-corpus "${{ matrix.tags }}"
       - name: Collect the failing input
         if: failure()

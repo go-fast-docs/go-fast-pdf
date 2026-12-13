@@ -10,7 +10,8 @@ import (
 
 // TestEveryFuzzTargetIsRun: every fuzz target of the module is in
 // .github/fuzz-targets.txt, which CI fuzzes on each pull request and
-// every night, and the list names no target that does not exist.
+// on the days the Nightly workflow is due, and the list names no target
+// that does not exist.
 func TestEveryFuzzTargetIsRun(t *testing.T) {
 	data, err := os.ReadFile(".github/fuzz-targets.txt")
 	if err != nil {

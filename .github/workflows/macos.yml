@@ -1,62 +1,32 @@
 name: macOS
 
-# The tests on macOS, kept out of ci.yml. GitHub's macOS arm64 runners
-# are scarce: a pull request could wait 15 to 45 minutes for one, and
-# then ci-ok, which reads every job of its own run, failed with nothing
-# failed. Here, in a workflow of its own, macOS is not a gate: no
-# required check waits for it, and a job that got no runner says nothing
-# about the code. A job that ran and failed is a real failure, to be
-# fixed as any other. It runs on each pull request and every night on
-# main, not on a push: the nightly run catches what was merged before
-# its pull request's macOS job ran.
+# The tests on macOS, kept out of ci.yml. They run weekly on main, on
+# Monday, and when the workflow is started by hand (gh workflow run
+# macos.yml); not on a pull request and not on a push. GitHub's macOS
+# arm64 runners are scarce: when they were jobs of ci.yml, a pull
+# request could wait 15 to 45 minutes for one, and ci-ok, which reads
+# every job of its own run, then failed with nothing failed. And a macOS
+# minute costs ten times a Linux one: until 2026-12-13 these tests ran
+# for every commit of every pull request and every night. macOS is never
+# a gate: no required check waits for it, and a job that got no runner
+# says nothing about the code. A job that ran and failed is a real
+# failure, to be fixed as any other.
 
 on:
-  pull_request:
   schedule:
-    - cron: '47 1 * * *'
+    - cron: '47 1 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer commit of a pull request cancels the run of the commit before,
-# whether it is still waiting for a runner or running.
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  # Whether the change touches anything but documents, as in ci.yml: a
-  # change of documents and benchmark records alone does not run the
-  # tests again. A scheduled or hand-started run has no base to compare
-  # with, and runs them.
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      code: ${{ steps.code.outputs.code }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - id: code
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: |
-          # For a pull request: what it changes from where it left its base.
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            BASE=$(git merge-base "$BASE" "$HEAD" 2>/dev/null || echo "$BASE")
-          fi
-          code=$(.github/scripts/changed-code.sh "$BASE" "$HEAD")
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "changes code: $code"
-
   # darwin/arm64. Without poppler and qpdf, the differential checks skip
-  # themselves, as on Windows.
+  # themselves, as on Windows. A scheduled or hand-started run always
+  # runs the tests: it has no change to look at, so this workflow has no
+  # `changes` job as ci.yml has.
   test:
     name: test (macos-latest, stable)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
