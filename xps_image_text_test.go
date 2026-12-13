@@ -94,12 +94,13 @@ func TestXPSImageTextWithoutImages(t *testing.T) {
 		}
 		k++
 	}
-	// A page with a described image alone is not said to have no text;
-	// one whose image says nothing is, as it was.
+	// What an image says it shows is the image's, not text of the page:
+	// a page with a described image alone has part.image_only, as it has
+	// with image blocks, and so has one whose image says nothing.
 	if got := blocks(&none.Parts[1]); got != `note "A map" native attribute AutomationProperties.HelpText 2` {
 		t.Errorf("without image blocks, page 2: %s", got)
 	}
-	if p := &none.Parts[1]; p.Has(gofastcore.WarnPartImageOnly) || p.Has(gofastcore.WarnPartNoText) {
+	if p := &none.Parts[1]; !p.Has(gofastcore.WarnPartImageOnly) || p.Has(gofastcore.WarnPartNoText) {
 		t.Errorf("without image blocks, page 2: warnings %+v", p.Warnings)
 	}
 	if p := &none.Parts[2]; len(p.Blocks) != 0 || !p.Has(gofastcore.WarnPartImageOnly) {

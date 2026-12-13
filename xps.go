@@ -482,7 +482,6 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 	// What fixed bounds leave out of the page, reported at its end.
 	var limits file.Cuts
 	images := 0
-	described := 0 // images described with no image blocks
 	// linked is set when an image of the page was given a link: the
 	// links reach the output without spans too.
 	linked := false
@@ -575,7 +574,6 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 					b := &lay.Blocks[k]
 					b.Kind, b.Image, b.Origin = gofastcore.KindNote, nil, gofastcore.OriginNative
 					b.Attrs = map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, attrAttribute: c.Images[i].AltName}
-					described++
 					continue
 				}
 				if img := lay.Blocks[k].Image; img != nil {
@@ -698,7 +696,10 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, err.Error())
 	case res.Err != nil:
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, res.Err.Error())
-	case lay.HasText || len(extras) > 0 || described > 0:
+	case lay.HasText || len(extras) > 0:
+		// Text drawn on the page. What the file says an image shows is
+		// the image's: a page of images alone is one whether they say
+		// it or not, and whatever Options.Images is.
 	case images > 0:
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnPartImageOnly, fmt.Sprintf("the page has %d images and no text", images))
 	default:

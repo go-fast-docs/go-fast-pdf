@@ -149,8 +149,10 @@
 // block of kind note, of type attribute, with the name of the attribute
 // that says it in Attrs["attribute"], "AutomationProperties.HelpText"
 // or, where there is no help text, "AutomationProperties.Name"; an
-// image that says nothing gives no block, and a page with nothing but
-// such notes has no part.image_only. Brushes,
+// image that says nothing gives no block. What an image says it shows
+// is the image's, not text of the page: a page of images alone has
+// part.image_only whether they say it or not, with image blocks and
+// with ImagesNone. Brushes,
 // geometries and transformations named in a resource dictionary are
 // followed, in the page or in a part of its own; a dictionary or an
 // image outside the package is never fetched, and the document says
@@ -604,9 +606,20 @@
 //     description is kept where that image stands, as a block of kind
 //     note, of type attribute, with "Alt" in Attrs["attribute"] (text the
 //     file keeps for a reader who cannot see the figure, as it is for an
-//     annotation's /Contents), and a page with nothing else has no
-//     part.image_only; an image of no figure, or of a figure with no
-//     description, gives no block. An XPS document's images are kept
+//     annotation's /Contents); an image of no figure, or of a figure
+//     with no description, gives no block. The description is the
+//     image's, not text of the page: a page of images alone has
+//     part.image_only whether its figures are described or not, the
+//     same with every value of Images, ImagesNone too. A page is one of
+//     images alone when at least one image is drawn on it, no text
+//     block comes of what is drawn on it (text of spaces alone gives
+//     none; text with a display reason gives one), and no annotation
+//     or field of it gives a block; a page that failed, or that a
+//     limit on decoded bytes left partly unread, has neither
+//     part.image_only nor part.no_text. An XPS page is the same, with
+//     the notes of its signature definitions for the blocks of
+//     annotations and fields; one that failed, or of which the limit
+//     on decoded bytes left nothing read, has neither. An XPS document's images are kept
 //     the same way, by what each says it shows (above, where the paths
 //     of an XPS page are described). A block for every image costs under one percent of the time
 //     on most documents, and up to as much again on a page that is

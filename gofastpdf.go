@@ -385,7 +385,6 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 
 	var lay layout.Result
 	images := 0
-	described := 0 // figures described with no image blocks
 	// Spans are made from the words of the lines, placed by their share
 	// of their run: near enough to tell which words a link covers.
 	// What fixed bounds leave out of the page, reported at its end.
@@ -499,11 +498,11 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						// image would, as text the file keeps for a reader
 						// who cannot see the figure (a note of type
 						// attribute, as an annotation's /Contents is): it is
-						// not drawn on the page.
+						// not drawn on the page, and it is the image's, not
+						// text of the page (part.image_only, below).
 						b := &lay.Blocks[k]
 						b.Kind, b.Image, b.Origin = gofastcore.KindNote, nil, gofastcore.OriginNative
 						b.Attrs = map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, attrAttribute: "Alt"}
-						described++
 						continue
 					}
 					// An image that is a link (Image.Href).
@@ -602,7 +601,12 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	switch {
 	case res.Err != nil:
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, res.Err.Error())
-	case lay.HasText || len(extras) > 0 || described > 0:
+	case lay.HasText || len(extras) > 0:
+		// Text drawn on the page, with a display reason or without, or
+		// what an annotation or a field of the page says. What a figure
+		// says an image shows is the image's: a page of images alone is
+		// one whether they are described or not, and whatever
+		// Options.Images is.
 	case res.DecodeCut:
 		// A limit left content unread (limit.exceeded): whether the page
 		// has text is not known.

@@ -150,16 +150,19 @@ func TestFigureDescriptionOnce(t *testing.T) {
 	for _, c := range []struct {
 		images gofastcore.ImageMode
 		want   string
-		empty  bool
 	}{
-		{gofastcore.ImagesMeta, `image "A red square on white"`, true},
-		{gofastcore.ImagesNone, `note "A red square on white" native attribute Alt`, false},
+		{gofastcore.ImagesMeta, `image "A red square on white"`},
+		{gofastcore.ImagesData, `image "A red square on white"`},
+		{gofastcore.ImagesNone, `note "A red square on white" native attribute Alt`},
 	} {
 		if got := blocks(&gofastcore.Options{Images: c.images}); got != c.want {
 			t.Errorf("figure alone, images %v:\n%s\nwant:\n%s", c.images, got, c.want)
 		}
 		part := mustExtract(t, d.bytes(), &gofastcore.Options{Images: c.images}).Parts[0]
-		if part.Has(gofastcore.WarnPartImageOnly) != c.empty || part.Has(gofastcore.WarnPartNoText) {
+		// The description is the image's, not text of the page: a page
+		// of images alone has part.image_only with image blocks and
+		// without them.
+		if !part.Has(gofastcore.WarnPartImageOnly) || part.Has(gofastcore.WarnPartNoText) {
 			t.Errorf("figure alone, images %v: warnings %+v", c.images, part.Warnings)
 		}
 	}

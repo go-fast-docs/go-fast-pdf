@@ -359,8 +359,15 @@ func checkContract(doc *gofastcore.Document, opts *gofastcore.Options) error {
 				continue
 			case gofastcore.KindNote:
 				// What an annotation says, or the options of a choice
-				// field: the file says what they are.
-				text = true
+				// field: the file says what they are. What the file says
+				// an image shows, kept as a note when there are no image
+				// blocks, is the image's and not text of the page: a
+				// page of such notes alone is one of images alone.
+				switch b.Attrs["attribute"] {
+				case "Alt", "AutomationProperties.HelpText", "AutomationProperties.Name":
+				default:
+					text = true
+				}
 				switch b.Attrs[gofastcore.AttrNoteType] {
 				case gofastcore.NoteComment:
 				case gofastcore.NoteChoices:
