@@ -91,8 +91,13 @@ func (in *interp) fillPattern() {
 	// A pattern that has filled before: its images move to this area if
 	// it is the largest.
 	if at, ok := in.patternAt[pat.Obj]; ok && pat.Obj != 0 {
+		off, noPaint := in.offDepth > 0, Unpainted(in.gs.fillAlpha)
 		for i := at[0]; i < at[1] && i < len(in.images); i++ {
 			img := &in.images[i]
+			// Listed once for every area the pattern fills, an image is
+			// off, or not painted, only when it is in each of them.
+			img.OptionalOff = img.OptionalOff && (off || img.innerOff)
+			img.NoPaint = img.NoPaint && (noPaint || img.innerNoPaint)
 			if r := img.Rect; (box[2]-box[0])*(box[3]-box[1]) > r[2]*r[3] { // x, y, width, height
 				fill := matrix{box[2] - box[0], 0, 0, box[3] - box[1], box[0], box[1]}
 				img.Rect, img.Quad = [4]float64{box[0], box[1], box[2] - box[0], box[3] - box[1]}, fill.quad([4]float64{0, 0, 1, 1})
@@ -119,6 +124,7 @@ func (in *interp) fillPattern() {
 	}
 	fill := matrix{box[2] - box[0], 0, 0, box[3] - box[1], box[0], box[1]}
 	in.patternFill = &fill
+	in.patternOffDepth, in.patternNoPaint = in.offDepth, Unpainted(in.gs.fillAlpha)
 	follow := in.followPaths
 	in.followPaths = false
 	in.drawForm(pat)
@@ -134,6 +140,11 @@ func (in *interp) fillPattern() {
 			if r := in.images[at].Rect; img.Rect[2]*img.Rect[3] > r[2]*r[3] {
 				in.images[at].Rect, in.images[at].Quad = img.Rect, img.Quad
 			}
+			// One image for both patterns: off, or not painted, only
+			// when it is under each.
+			was := &in.images[at]
+			was.OptionalOff, was.NoPaint = was.OptionalOff && img.OptionalOff, was.NoPaint && img.NoPaint
+			was.innerOff, was.innerNoPaint = was.innerOff && img.innerOff, was.innerNoPaint && img.innerNoPaint
 			continue
 		}
 		if img.Obj != 0 {

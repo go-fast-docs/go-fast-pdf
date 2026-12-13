@@ -155,7 +155,29 @@ func display(r *extract.Run) gofastcore.Display {
 	switch {
 	case r.Mode == 3 || r.Mode == 7 && !r.ClipPainted:
 		d |= gofastcore.DisplayNoInk
-	case (fill || stroke) && (!fill || r.FillAlpha <= 0) && (!stroke || r.StrokeAlpha <= 0):
+	case (fill || stroke) && (!fill || extract.Unpainted(r.FillAlpha)) && (!stroke || extract.Unpainted(r.StrokeAlpha)):
+		d |= gofastcore.DisplayNoInk
+	}
+	return d
+}
+
+// imageDisplay returns what the file declares about how an image is
+// shown, by the switches that say it of a run (display):
+//
+//   - hidden: the image is in optional content that is off, as a run is,
+//     or is an image XObject that is itself such content (its /OC).
+//   - no_ink: the opacity an image is painted with, the fill's (/ca,
+//     with the transparency groups around it), is 0. An image has no
+//     render mode.
+//
+// Nothing else is looked at: not its mask or its soft mask, its
+// samples, its size, its position, a clip or what is painted over it.
+func imageDisplay(img *extract.Image) gofastcore.Display {
+	var d gofastcore.Display
+	if img.OptionalOff {
+		d |= gofastcore.DisplayHidden
+	}
+	if img.NoPaint {
 		d |= gofastcore.DisplayNoInk
 	}
 	return d

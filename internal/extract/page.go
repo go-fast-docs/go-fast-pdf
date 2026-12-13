@@ -48,6 +48,19 @@ type Image struct {
 	// MCID is the marked-content identifier the image is drawn under, as
 	// for a run; -1 for none.
 	MCID int32
+	// OptionalOff is set when the image belongs to optional content that
+	// is switched off, as Run.OptionalOff is for a run: it is drawn in a
+	// marked sequence, a form or the appearance of an annotation that is
+	// off, or is an image XObject whose own /OC is. NoPaint is set when
+	// the opacity it is painted with is 0 (Unpainted), which for an
+	// image is the fill's (/ca), as for the fill of a run. An image of a
+	// pattern's cell, listed once for all the areas the pattern fills,
+	// has each only when it holds for every one of them.
+	OptionalOff, NoPaint bool
+	// innerOff and innerNoPaint are set when the image of a pattern's
+	// cell is off or not painted by what the cell itself says, whatever
+	// holds where the pattern fills (fillPattern).
+	innerOff, innerNoPaint bool
 	// Alt is the description the file gives of the image where it is
 	// drawn, for a page that is not a content stream (fixed.go); a PDF
 	// gives one in its structure tree, by MCID. AltName is the name the
@@ -321,7 +334,12 @@ type interp struct {
 	pathBox     [4]float64
 	pathHave    bool
 	patternFill *matrix
-	patternAt   map[uint32][2]int
+	// patternOffDepth and patternNoPaint are what holds where the
+	// pattern whose cell is being read fills: offDepth there, and
+	// whether the fill is painted with an opacity of 0.
+	patternOffDepth int
+	patternNoPaint  bool
+	patternAt       map[uint32][2]int
 	// patternImage is where each image object listed for a pattern is in
 	// images: listed once on a page, whatever pattern tiles it.
 	patternImage map[int64]int
@@ -1603,8 +1621,25 @@ func (in *interp) addImage(img Image) {
 	img.Rect = [4]float64{c[4], c[5], hypot(c[0], c[1]), hypot(c[2], c[3])}
 	img.Quad = c.quad([4]float64{0, 0, 1, 1})
 	img.MCID = in.mcid
+	// What the file declares of how it is shown, by the state that says
+	// the same of a run drawn here (text.go).
+	own := img.OptionalOff // an image XObject that is optional content itself
+	img.OptionalOff = own || in.offDepth > 0
+	img.NoPaint = Unpainted(in.gs.fillAlpha)
+	if in.patternFill != nil {
+		// What the cell itself says, apart from where the pattern fills:
+		// known for the opacity only when the fill is painted.
+		img.innerOff = own || in.offDepth > in.patternOffDepth
+		img.innerNoPaint = img.NoPaint && !in.patternNoPaint
+	}
 	in.images = append(in.images, img)
 }
+
+// Unpainted reports whether what is painted with the opacity alpha, as
+// the graphics state sets it (/ca, /CA, with the transparency groups
+// around), paints nothing: the one test for the fill and the stroke of
+// a run and for an image.
+func Unpainted(alpha float32) bool { return alpha <= 0 }
 
 // drawXObject handles Do: an image is counted as painted and, when
 // images are asked for, recorded; a form is interpreted. Nothing is
@@ -1629,6 +1664,9 @@ func (in *interp) drawXObject(rawName []byte) {
 		if xobj.Has("F") {
 			in.outside(xobj, false)
 		}
+		// An XObject of any kind may be optional content itself, as a
+		// form is (drawForm).
+		img.OptionalOff = in.contentOff(xobj.Get("OC"))
 		in.addImage(img)
 		in.painted()
 	case subtype.IsName("Form"):

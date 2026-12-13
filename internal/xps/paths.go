@@ -811,7 +811,15 @@ func (r *reader) path() {
 		if p.fill.missing {
 			r.info.ImagesMissing++
 		}
-		r.fx.Image(m, p.geom.box, p.fill.image, string(alt), altName)
+		// What the file declares of how the image is drawn, as for text
+		// (glyphs): the opacity of the path and of the canvases around
+		// it, and a brush whose own opacity is 0. Nothing else is looked
+		// at.
+		alpha := float32(top.opacity * p.opacity)
+		if p.fill.clear() {
+			alpha = 0
+		}
+		r.fx.Image(m, p.geom.box, p.fill.image, string(alt), altName, alpha)
 	}
 }
 

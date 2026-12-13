@@ -551,9 +551,10 @@ func (b *builder) placeImages(res *Result) {
 			p := &images[next]
 			img := &c.Images[p.image]
 			block := gofastcore.Block{
-				Kind:  gofastcore.KindImage,
-				Image: &gofastcore.Image{Width: int(img.Width), Height: int(img.Height)},
-				Loc:   gofastcore.Location{BBox: rect(p.bb.x0, p.bb.y0, p.bb.x1, p.bb.y1)},
+				Kind:    gofastcore.KindImage,
+				Image:   &gofastcore.Image{Width: int(img.Width), Height: int(img.Height)},
+				Display: imageDisplay(img),
+				Loc:     gofastcore.Location{BBox: rect(p.bb.x0, p.bb.y0, p.bb.x1, p.bb.y1)},
 			}
 			if img.ColorSpace != "" || img.Inline {
 				block.Attrs = map[string]string{}

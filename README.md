@@ -259,7 +259,8 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   Looking for ruled tables costs about 5 percent; `Extractor.NoRuledTables` turns it off
 - **Descriptions of figures** - in a tagged PDF, the first image of a figure has the alternative text the
   figure gives, once for the figure; with no image blocks (`--images none`, `ImagesNone`) the text is kept
-  where that image stands, as a `note` of type `attribute` (`Alt`); an image of no figure, or of a
+  where that image stands, as a `note` of type `attribute` (`Alt`), with the reasons the image block would
+  have (`hidden`, `no_ink`: What the file declares); an image of no figure, or of a
   figure with no alternative text, gives no block then. For an XPS document see "XPS and OpenXPS", Images
 - **List items** - bulleted and numbered, with their markers and how deep they are nested; in a tagged
   PDF, the items of the lists of its structure tree, with their labels as markers, also where the bullet
@@ -372,7 +373,8 @@ command take one as they take a PDF file. What a file is, is told by its content
   `ImagesNone`), what the file says an image shows is kept where the image stands, as a `note` of type
   `attribute` with the name of the attribute that says it in `attribute`
   (`AutomationProperties.HelpText`, or `AutomationProperties.Name` where there is no help text), once
-  for each image that says it; an image that says nothing gives no block
+  for each image that says it; an image that says nothing gives no block. An image drawn with an opacity
+  of 0 is `no_ink`, and so is that note (What the file declares of display, below)
 - **What the document declares** - its outline; with `Options.Spans` its links (to an address, or
   `#page=N`) and the names it lists as addressable (`Loc.Anchor`); its story fragments, used as the
   structure tree of a tagged PDF is: paragraphs, list items, tables, header and footer; what a
@@ -385,7 +387,10 @@ command take one as they take a PDF file. What a file is, is told by its content
   `ContextColor` too) or an opacity of 0 is `no_ink`, the opacity of the canvases around it and of the
   path whose visual brush holds it counted (a brush named in a resource dictionary is read where the
   dictionary stands); a fill that names a resource not defined where it is used is
-  a fill, not `no_ink`, and the page says so (`input.repaired`); nothing else is looked at
+  a fill, not `no_ink`, and the page says so (`input.repaired`); nothing else is looked at. An image
+  (a path filled with one) is `no_ink` by the same opacities: that of its path, of the canvases around
+  it, of the path whose visual brush holds it, or an opacity of 0 of its own brush; XPS has no other
+  switch that says an element is not shown (no visibility attribute, no layers)
 - **Nesting** - Canvas elements and the visuals of brushes are read as such to 255 inside one another,
   alternate content to 256; an element nested deeper is read, with all it holds, as the text of its
   Glyphs, placed as the element around it places what it holds (the transforms, clips, opacity, names
@@ -462,8 +467,10 @@ does not judge whether a reader can see text, nor whether text is harmful; the a
 nothing about either. Judging that is outside this library.
 
 A block carries a reason in `Block.Display` only where the file states, by one switch or one value, that
-its text is not shown or is drawn with no ink. Following the file's own inheritance (forms, transparency
-groups, membership dictionaries) is reading the declaration.
+its text, or its image, is not shown or is drawn with no ink. Following the file's own inheritance (forms,
+transparency groups, membership dictionaries) is reading the declaration. An image has its reasons by the
+switches that give text its own (optional content, the fill's opacity), read by the same code; the last
+two rows of the table say which.
 
 | Reason | What PDF declares |
 |---|---|
@@ -471,13 +478,21 @@ groups, membership dictionaries) is reading the declaration.
 | `hidden` | An annotation with the Hidden or NoView flag: its text, and the value of such a form field |
 | `no_ink` | Text in render mode 3 (neither filled nor stroked), or 7 (clip only) when nothing is painted through the clip |
 | `no_ink` | Text whose opacity is 0 for what its mode paints: `/ca 0` for the fill, `/CA 0` for the stroke, by its graphics state or its transparency group |
+| `hidden` | An image drawn in optional content that is off (a marked sequence, a form, also through the forms it draws), in the appearance of an annotation with the Hidden or NoView flag or in optional content that is off, or an image XObject whose own `/OC` is off. An inline image and an image mask are images here |
+| `no_ink` | An image painted with an opacity of 0: `/ca 0`, the fill's, which paints an image and an image mask, by its graphics state or its transparency group. `/CA`, the stroke's, says nothing of an image, and an image has no render mode |
+
+An image of a tiling pattern's cell is one block for all the areas the pattern fills (Images, above): it has
+a reason only when the reason holds for every one of them, or is said in the cell itself. With no image
+blocks (`ImagesNone`), the note that keeps what the file says an image shows has the reasons the image
+block has with them.
 
 The searchable text of a scanned page is text in render mode 3 over the picture of the page, so it is
 `no_ink`: leaving out `no_ink` leaves out a scan's text.
 
 **Not judged:** colour against what is under the text, its size, where it is on the page or whether it is
 on the page at all, what is painted over it, clipping paths, soft masks, blend modes, how much of the page
-an image covers. **Characters are kept** as the file gives them: zero-width characters, Unicode tag
+an image covers; of an image, also its own mask or soft mask, its samples (an image that is all one colour,
+or all transparent) and its size. **Characters are kept** as the file gives them: zero-width characters, Unicode tag
 characters and bidirectional controls stay in the text.
 
 Nothing is left out: you decide, for instance with `RenderOptions.ExcludeDisplay`. Text with a reason is
@@ -609,7 +624,7 @@ PDF file → objects and cross-references → content interpreter → layout →
 
 * [x] The shared document model (`go-fast-core`)
 * [x] Paragraphs and reading order
-* [x] What the file declares about how text is shown (`hidden`, `no_ink`)
+* [x] What the file declares about how text and images are shown (`hidden`, `no_ink`)
 * [x] AES-256 encryption
 * [x] Image data (JPEG, JPEG 2000, samples of any depth and colour space, CCITT fax, masks)
 * [x] Page iterator, lines and words, the command-line tool
