@@ -66,9 +66,16 @@ jobs:
         # linux/amd64, linux/arm64 and windows/amd64. A pull request runs
         # Linux and Windows; a push to main (a merge) runs Linux only, to
         # test the merged code without waiting again for a Windows runner.
-        # darwin/arm64 runs in macos.yml, which ci-ok does not wait for.
+        # darwin/arm64 runs in macos.yml, weekly and when started by hand:
+        # ci-ok does not wait for it.
         os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest", "ubuntu-24.04-arm"]') || fromJSON('["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]') }}
         go: ['1.26.x', stable]
+        # Windows runs the stable Go only, to use fewer runner minutes:
+        # the minimum Go version is tested on Linux. On a push the list of
+        # systems has no Windows, and this entry excludes nothing.
+        exclude:
+          - os: windows-latest
+            go: '1.26.x'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

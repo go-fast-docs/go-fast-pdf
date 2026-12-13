@@ -528,9 +528,9 @@ file can be read from many goroutines, and the result is the same for any number
 - **A soak run** over 3,186 files and 50,995 pages, each file in a process of its own under a time limit
   and a memory ceiling, with the default options and with `Spans`: no crash, no file over its
   limits, every result within the contract of the shared model.
-- **Fuzzing** of every target listed in `.github/fuzz-targets.txt`, 30 seconds each on every change, and an hour each on the nights the code changed (twice a week
-  while it changed in the last four weeks, monthly otherwise), each run going on from what the
-  earlier runs found. The
+- **Fuzzing** of every target listed in `.github/fuzz-targets.txt`, 30 seconds each on every change of code, and 30 minutes each on Mondays and Thursdays
+  while the code changed since the last such run that passed or in the last four weeks (on the first of
+  the month otherwise), each run going on from what the earlier runs found. The
   decompressor is go-fast-core's, fuzzed there against `compress/zlib` on every input; here it is
   compared with `compress/zlib` on the 11,394 streams of the tuning set.
 - **Budgets**: the allocations per page of the benchmark documents, and the instructions a benchmark
@@ -540,8 +540,9 @@ file can be read from many goroutines, and the result is the same for any number
   words of those that are read compared with what PyMuPDF reads, run as a separate program; the public
   files cut short and with bytes changed, 1,600 copies.
 - **Every change of code** runs on linux/amd64, linux/arm64 and windows/amd64 under the race detector, and
-  as a 32-bit build; darwin/arm64 runs the tests too, for each pull request and every night on main, in a
-  check of its own that does not hold a merge back, as GitHub's macOS runners can be slow to come. The
+  as a 32-bit build; darwin/arm64 runs the tests too, weekly on main and when started by hand, in a
+  check of its own that does not hold a merge back, as GitHub's macOS runners can be slow to come. Windows
+  runs them with the latest Go release, Linux with the oldest supported one too. The
   tests run over 90 percent of the statements. A change of documents
   alone, as the pull request of a release is, runs the lint only: the code under it passed as the change before it.
 

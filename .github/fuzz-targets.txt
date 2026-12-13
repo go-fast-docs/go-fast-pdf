@@ -1,7 +1,8 @@
 # Fuzz targets that CI runs, one per line: <package> <target> [build tags].
 #
-# 30 seconds each on every pull request, one hour each on the nights the
-# nightly run is due, going on from what earlier runs found. A target is
+# 30 seconds each on every pull request that changes code, 30 minutes
+# each on the days the scheduled run of the Nightly workflow is due (twice
+# a week at most), going on from what earlier runs found. A target is
 # listed once the code it exercises survives fuzzing; a finding is fixed
 # and its input is committed under the package's testdata/fuzz. The
 # nightly workflow warns of a fuzz target in the code that is not listed.
