@@ -32,9 +32,11 @@ func TestMarksOfNoFragmentsNotByPackageSize(t *testing.T) {
 		return d
 	}
 	// The least of several rounds, which other work on the machine
-	// disturbed least.
+	// disturbed least. A round is long enough for a clock that counts
+	// in steps of some 16 ms, as that of Windows may: by the parts, a
+	// round in the large package took over a second.
+	const calls = 50000
 	cost := func(d *Document) time.Duration {
-		const calls = 2000
 		best := time.Duration(1 << 62)
 		for range 9 {
 			start := time.Now()
@@ -50,9 +52,11 @@ func TestMarksOfNoFragmentsNotByPackageSize(t *testing.T) {
 	}
 	small, large := open(16), open(4096)
 	a, b := cost(small), cost(large)
-	t.Logf("2000 pages asked: %v in a package of 16 parts more, %v in one of 4096", a, b)
+	t.Logf("%d pages asked: %v in a package of 16 parts more, %v in one of 4096", calls, a, b)
 	// 256 times the parts: by the parts it was over 100 times the time.
-	if b > 8*a+time.Millisecond {
-		t.Errorf("asking a page of a package of 4096 parts for its story fragments takes %v for 2000 pages, and %v in a package of 16", b, a)
+	// Two steps of a coarse clock are allowed for, which a time of 0
+	// for the small package and of one step for the large one need.
+	if b > 8*a+40*time.Millisecond {
+		t.Errorf("asking a page of a package of 4096 parts for its story fragments takes %v for %d pages, and %v in a package of 16", b, calls, a)
 	}
 }
