@@ -209,7 +209,9 @@ func Open(data []byte, limits Limits) (*File, error) {
 //
 // An encrypted file that the password does not open is
 // ErrPasswordRequired when no password was given and ErrWrongPassword
-// otherwise. Nothing is decrypted with a key that was not checked.
+// otherwise. Nothing is decrypted with a key that was not checked. A
+// file that encrypts only its attached files is opened all the same,
+// and those are not decoded (Locked).
 func OpenPassword(data []byte, limits Limits, password string) (*File, error) {
 	return OpenKeys(data, limits, password, nil)
 }

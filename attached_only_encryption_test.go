@@ -1,0 +1,252 @@
+package gofastpdf_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/md5"
+	"crypto/rc4"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	gofastcore "github.com/go-fast-docs/go-fast-core"
+	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
+)
+
+// A file can encrypt its attached files and nothing else: /StmF and
+// /StrF are Identity, and /EFF names the crypt filter of the embedded
+// file streams that name none themselves (ISO 32000-1, 7.6.1, Table 20;
+// 7.6.3.1 says such a file has one password for user and owner). /EFF
+// was not read. Such a file was refused for its password though all of
+// it but the attached files is in the clear; with the key, an attached
+// file was handed on still encrypted; and one that /EFF leaves in the
+// clear, in a file that encrypts its streams, was decrypted, and failed.
+
+var effPadding = []byte{
+	0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
+	0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
+}
+
+// effFile is a file of version 4, revision 4, AES-128, with one page
+// and one attached file, note.txt. user is its user password; stmF,
+// strF and eff are the names of its encryption dictionary (eff "" for
+// no /EFF); the attached file is written encrypted if sealed, with the
+// entries own in its dictionary.
+func effFile(user, stmF, strF, eff string, sealed bool, own string) []byte {
+	pad := func(pw string) []byte { return append([]byte(pw), effPadding...)[:32] }
+	rc4Rounds := func(key, data []byte) []byte {
+		out := append([]byte(nil), data...)
+		for i := 0; i < 20; i++ {
+			round := make([]byte, len(key))
+			for k := range key {
+				round[k] = key[k] ^ byte(i)
+			}
+			c, _ := rc4.NewCipher(round)
+			c.XORKeyStream(out, out)
+		}
+		return out
+	}
+	id := []byte("0123456789abcdef")
+	p := uint32(0xFFFFF8C4)
+	// /O (Algorithm 3), the file key (Algorithm 2) and /U (Algorithm 5).
+	sum := md5.Sum(pad("the owner"))
+	ownerKey := sum[:]
+	for i := 0; i < 50; i++ {
+		sum = md5.Sum(ownerKey)
+		ownerKey = sum[:]
+	}
+	o := rc4Rounds(ownerKey, pad(user))
+	h := md5.New()
+	h.Write(pad(user))
+	h.Write(o)
+	h.Write([]byte{byte(p), byte(p >> 8), byte(p >> 16), byte(p >> 24)})
+	h.Write(id)
+	key := h.Sum(nil)
+	for i := 0; i < 50; i++ {
+		sum = md5.Sum(key[:16])
+		key = sum[:]
+	}
+	h = md5.New()
+	h.Write(effPadding)
+	h.Write(id)
+	u := append(rc4Rounds(key, h.Sum(nil)), make([]byte, 16)...)
+	seal := func(obj int, data string) string {
+		h := md5.New()
+		h.Write(key)
+		h.Write([]byte{byte(obj), byte(obj >> 8), byte(obj >> 16), 0, 0})
+		h.Write([]byte("sAlT"))
+		block, _ := aes.NewCipher(h.Sum(nil)[:16])
+		n := 16 - len(data)%16
+		plain := append([]byte(data), bytes.Repeat([]byte{byte(n)}, n)...)
+		iv := []byte("an iv, 16 bytes.")
+		out := make([]byte, len(plain))
+		cipher.NewCBCEncrypter(block, iv).CryptBlocks(out, plain)
+		return string(iv) + string(out)
+	}
+
+	b := pdftest.New()
+	catalog, pages, font, content, page, spec, file, enc := b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve()
+	b.Root = catalog
+	b.Set(catalog, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R /Names << /EmbeddedFiles << /Names [<6e6f7465> %d 0 R] >> >> >>", pages, spec))
+	b.Set(pages, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", page))
+	b.Set(font, pdftest.FontHelvetica)
+	text := "BT /F1 12 Tf 72 720 Td (The body of the file) Tj ET"
+	if stmF != "Identity" {
+		text = seal(content, text)
+	}
+	b.Set(content, pdftest.Stream("", text))
+	b.Set(page, fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>", pages, font, content))
+	b.Set(spec, fmt.Sprintf("<< /Type /Filespec /F <6e6f74652e747874> /EF << /F %d 0 R >> >>", file))
+	attached := effAttached
+	if sealed {
+		attached = seal(file, attached)
+	}
+	b.Set(file, pdftest.Stream("/Type /EmbeddedFile /Subtype /text#2Fplain "+own, attached))
+	if eff != "" {
+		eff = " /EFF /" + eff
+	}
+	b.Set(enc, fmt.Sprintf("<< /Filter /Standard /V 4 /R 4 /Length 128 /P -1852 /O <%x> /U <%x> /CF << /StdCF << /Type /CryptFilter /CFM /AESV2 /Length 16 /AuthEvent /DocOpen >> >> /StmF /%s /StrF /%s%s >>",
+		o, u, stmF, strF, eff))
+	b.Trailer = fmt.Sprintf("/ID [<%x> <%x>] /Encrypt %d 0 R", id, id, enc)
+	return b.Bytes()
+}
+
+const effAttached = "The attached file, in its own words.\n"
+
+// effRead reads data, and returns the document, the bytes handed to the
+// extractor of its attached files, and the error.
+func effRead(data []byte, password string) (*gofastcore.Document, [][]byte, error) {
+	var got [][]byte
+	child := func(ctx context.Context, name, mime string, r io.ReaderAt, size int64, opts *gofastcore.Options) (*gofastcore.Document, error) {
+		buf := make([]byte, size)
+		if _, err := r.ReadAt(buf, 0); err != nil && err != io.EOF {
+			return nil, err
+		}
+		got = append(got, buf)
+		return gofastcore.New("text"), nil
+	}
+	doc, err := gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Child: child, Password: password})
+	return doc, got, err
+}
+
+func effWarning(doc *gofastcore.Document, code string) string {
+	for _, w := range doc.Warnings {
+		if w.Code == code {
+			return w.Message
+		}
+	}
+	return ""
+}
+
+func TestAttachedFilesOnlyEncrypted(t *testing.T) {
+	body := func(t *testing.T, doc *gofastcore.Document) {
+		t.Helper()
+		if len(doc.Parts) != 1 || !strings.Contains(pageText(&doc.Parts[0]), "The body of the file") {
+			t.Errorf("the body of the file is not read: %d parts", len(doc.Parts))
+		}
+		if !doc.Metadata.Encrypted {
+			t.Error("Metadata.Encrypted is not set for a file with encrypted attached files")
+		}
+	}
+	// Whatever is handed on is the file as it was attached: never its
+	// ciphertext.
+	plain := func(t *testing.T, got [][]byte) {
+		t.Helper()
+		if len(got) != 1 || string(got[0]) != effAttached {
+			t.Errorf("the attached file was handed on as %q; want it once, as it was attached", got)
+		}
+	}
+
+	t.Run("no password and a wrong one", func(t *testing.T) {
+		data := effFile("the user", "Identity", "Identity", "StdCF", true, "")
+		for password, want := range map[string]string{"": "password required", "a guess": "wrong password"} {
+			doc, got, err := effRead(data, password)
+			if err != nil {
+				t.Fatalf("password %q: %v; the body is in the clear and is to be read", password, err)
+			}
+			body(t, doc)
+			if len(got) != 0 {
+				t.Errorf("password %q: an attached file that was not decrypted was handed on: %q", password, got)
+			}
+			if len(doc.Children) != 1 {
+				t.Fatalf("password %q: %d children; want the attached file listed", password, len(doc.Children))
+			}
+			c := doc.Children[0]
+			if c.Source.Name != "note.txt" || len(c.Parts) != 0 || len(c.Warnings) != 1 ||
+				c.Warnings[0].Code != gofastcore.WarnChildEncrypted || c.Warnings[0].Severity != gofastcore.SeverityError ||
+				!strings.Contains(c.Warnings[0].Message, want) {
+				t.Errorf("password %q: child %q, %d parts, warnings %v; want note.txt, no part and child.encrypted (error) that says %q",
+					password, c.Source.Name, len(c.Parts), c.Warnings, want)
+			}
+			// Nothing was decrypted, and the document does not say that
+			// something was.
+			if msg := effWarning(doc, gofastcore.WarnInputDecrypted); msg != "" {
+				t.Errorf("password %q: input.decrypted %q for a file of which nothing was decrypted", password, msg)
+			}
+		}
+		// Without an extractor for the attached files it is said too.
+		doc, err := gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), nil)
+		if err != nil || len(doc.Children) != 1 || doc.Children[0].Warnings[0].Code != gofastcore.WarnChildEncrypted {
+			t.Errorf("with no child extractor: %v, %v", err, doc)
+		}
+	})
+	t.Run("the password", func(t *testing.T) {
+		data := effFile("the user", "Identity", "Identity", "StdCF", true, "")
+		for _, password := range []string{"the user", "the owner"} {
+			doc, got, err := effRead(data, password)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body(t, doc)
+			plain(t, got)
+			msg := effWarning(doc, gofastcore.WarnInputDecrypted)
+			if !strings.Contains(msg, "AES-128 for its attached files only") || strings.Contains(msg, "no cipher") {
+				t.Errorf("input.decrypted %q; want the cipher of the attached files named", msg)
+			}
+		}
+	})
+	t.Run("the empty user password", func(t *testing.T) {
+		doc, got, err := effRead(effFile("", "Identity", "Identity", "StdCF", true, ""), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body(t, doc)
+		plain(t, got)
+	})
+	t.Run("attached files left in the clear", func(t *testing.T) {
+		doc, got, err := effRead(effFile("", "StdCF", "Identity", "Identity", false, ""), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body(t, doc)
+		plain(t, got)
+		if msg := effWarning(doc, gofastcore.WarnInputDecrypted); !strings.Contains(msg, "its attached files are not encrypted") {
+			t.Errorf("input.decrypted %q", msg)
+		}
+	})
+	t.Run("no /EFF, and a crypt filter of the file's own", func(t *testing.T) {
+		for _, data := range [][]byte{
+			effFile("", "StdCF", "Identity", "", true, ""),
+			effFile("", "Identity", "Identity", "StdCF", true, "/Filter /Crypt /DecodeParms << /Name /StdCF >>"),
+			effFile("", "StdCF", "Identity", "StdCF", false, "/Filter /Crypt /DecodeParms << /Name /Identity >>"),
+		} {
+			doc, got, err := effRead(data, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body(t, doc)
+			plain(t, got)
+		}
+	})
+	t.Run("a file whose streams are encrypted is refused", func(t *testing.T) {
+		_, _, err := effRead(effFile("the user", "StdCF", "Identity", "Identity", false, ""), "")
+		if !errors.Is(err, gofastcore.ErrPasswordRequired) {
+			t.Errorf("%v; want ErrPasswordRequired", err)
+		}
+	})
+}

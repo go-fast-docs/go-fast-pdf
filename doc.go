@@ -637,6 +637,13 @@
 //     file that no key opens is gofastcore.ErrKeyRequired; a password
 //     does not open it.
 //
+//     A file that encrypts only its attached files (its /StmF and /StrF
+//     are Identity, and /EFF names the crypt filter of its embedded
+//     file streams) is read when no password and no key opens it: all
+//     of it but those files is in the clear. Each of them is then
+//     listed by its name with child.encrypted (error), with or without
+//     Child, and nothing of it is handed on.
+//
 //   - Parts: a range of pages, for Extract, File.Parts and
 //     File.Document. A range that holds no page of the file is
 //     gofastcore.ErrNoPartsSelected. File.Page gives any page.
@@ -996,12 +1003,21 @@
 //	                          Metadata.Encrypted is set. The message
 //	                          names the security handler, its revision
 //	                          or sub-filter, the cipher (RC4 with the
-//	                          length of its key, AES-128, AES-256), and
+//	                          length of its key, AES-128, AES-256; that
+//	                          of the attached files too, where /EFF
+//	                          gives them another or none), and
 //	                          what opened it: the user or the owner
 //	                          password given, the empty user password,
 //	                          or which of the private keys given. A file
 //	                          that opens with the empty user password is
-//	                          encrypted all the same
+//	                          encrypted all the same. Metadata.Encrypted
+//	                          states what the file is, and is set for
+//	                          every file with an encryption dictionary:
+//	                          also for the one that encrypts only its
+//	                          attached files and that nothing opened,
+//	                          which has no input.decrypted, as nothing
+//	                          of it was decrypted, and child.encrypted
+//	                          on each of those files
 //	text.control_characters_removed
 //	                          control characters were removed from the
 //	                          strings outside the pages' content; see
@@ -1052,7 +1068,9 @@
 // of the shared model: ErrMalformed for input that is not a readable
 // PDF, including one without pages; ErrPasswordRequired and
 // ErrWrongPassword; ErrKeyRequired for a file encrypted for a
-// certificate that no key of Options.Keys opens; ErrUnsupported for an
+// certificate that no key of Options.Keys opens (a file that encrypts
+// only its attached files is read without them, see Options above);
+// ErrUnsupported for an
 // encryption this package does not have; ErrLimitExceeded for input larger than MaxInputBytes;
 // ErrNoPartsSelected. A file that can be read in part is not an error:
 // a page that cannot be read is a part with part.failed, in its place.

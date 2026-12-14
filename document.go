@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -102,9 +103,13 @@ func (f *File) describe() *described {
 
 		// --- document information ---
 		md := &d.meta
-		// Encrypted states that the file was decrypted (input.decrypted):
-		// an encryption dictionary of null is none.
-		md.Encrypted = in.Decrypted() != ""
+		// Encrypted states what the file is: one with an encryption
+		// dictionary, of which an encryption dictionary of null is none.
+		// It was decrypted (input.decrypted), but for the file that
+		// encrypts only its attached files and that nothing opened: it
+		// is read all the same, and each of those files says that it
+		// was not opened (child.encrypted).
+		md.Encrypted = in.HasEncryption()
 		if info := in.Info(); info.IsDict() {
 			md.Title = text(in, info.Get("Title"), &f.controls)
 			if a := text(in, info.Get("Author"), &f.controls); a != "" {
@@ -869,6 +874,21 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	}
 
 	opts := &st.f.opts
+	if why := f.Unopened(stream); why != nil {
+		// The file encrypts its attached files, and no password or key
+		// opened it. The file is listed, as an embedded document that
+		// its own extractor could not open is (Options.ExtractChild),
+		// with or without an extractor for it: nothing of it is handed
+		// on, and nothing could be.
+		d := gofastcore.New("")
+		d.Source.Name, d.Source.MIME, d.Source.Size = name, mime, size
+		code, msg := gofastcore.WarnChildEncrypted, "the attached file is encrypted by the file that holds it, which was not opened: "
+		if !isLocked(why) {
+			code, msg = gofastcore.WarnChildFailed, "the attached file is encrypted by the file that holds it, which cannot be opened: "
+		}
+		d.Warn(gofastcore.SeverityError, code, cleanString(msg+why.Error()))
+		return d
+	}
 	if opts.Child == nil || int64(opts.Depth) >= gofastcore.ResolveLimit(int64(opts.Limits.MaxDepth), gofastcore.DefaultMaxDepth) {
 		// Listed, not extracted: nothing is decoded.
 		return opts.ExtractChild(ctx, name, mime, bytes.NewReader(nil), size)
@@ -910,6 +930,12 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	child := opts.ExtractChild(ctx, name, mime, gofastcore.OwnedBytes(data), int64(len(data)))
 	st.budget = min(st.budget, st.dec.Left())
 	return child
+}
+
+// isLocked reports whether err is one of the errors of an input that
+// was not opened for want of its password or its key.
+func isLocked(err error) bool {
+	return errors.Is(err, gofastcore.ErrPasswordRequired) || errors.Is(err, gofastcore.ErrWrongPassword) || errors.Is(err, gofastcore.ErrKeyRequired)
 }
 
 // annotActions looks at annotation a of a page for two things: a file

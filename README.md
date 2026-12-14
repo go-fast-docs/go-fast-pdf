@@ -277,7 +277,17 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   (`hidden`, `no_ink`) and is never dropped: see below. The text of a scan, drawn with no ink, has its
   headings, tables, lists and running headers and footers found as other text has
 - **Encryption** - RC4, AES-128 and AES-256, with user and owner passwords, and files encrypted for a
-  certificate, with the private key (`Options.Keys`)
+  certificate, with the private key (`Options.Keys`); the crypt filters of versions 4 and 5 for streams
+  (`/StmF`), strings (`/StrF`) and attached files (`/EFF`, `/StmF` when there is none), and the filter a
+  stream names itself (`/Crypt`). A file that the password or the keys do not open is an error
+  (`ErrPasswordRequired`, `ErrWrongPassword`, `ErrKeyRequired`), with one exception: a file that encrypts
+  only its attached files (`/StmF` and `/StrF` are `Identity`) is read, since everything else in it is in the
+  clear, and each attached file is listed by its name with `child.encrypted` (error), with or without a child
+  extractor; nothing of it is handed on. `Metadata.Encrypted` is set for every file that has an encryption
+  dictionary, this one included; `input.decrypted` is there when a password or a key opened the file, and
+  names the ciphers, that of the attached files where it is another. A crypt filter of the public-key
+  handler whose attached files are for other recipients than the rest of the file is not read: those files
+  are `child.failed`
 - **Damaged files** - broken cross-reference data is rebuilt; a page that cannot be read is reported in
   its place and the rest is returned
 - **Images** - a block for every image, where it stands among the text, with its position and size (an image
