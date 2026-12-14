@@ -109,7 +109,7 @@ func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f, err := e.OpenReaderAt(r, size, opts)
+	f, err := e.openReaderAt(ctx, r, size, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (e *Extractor) ExtractFile(ctx context.Context, path string, opts *gofastco
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f, err := e.Open(path, opts)
+	f, err := e.open(ctx, path, opts)
 	if err != nil {
 		return nil, err
 	}

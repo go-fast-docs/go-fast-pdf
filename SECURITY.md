@@ -39,7 +39,11 @@ The library
   comparison of pages for running headers and footers, headings and lists. The fuzz targets fail on
   "internal error", so the recovers hide nothing from them.
 - **stops.** Every loop over something a file decides is bounded, and the context is honoured: between
-  pages, and every 1,024 operators inside a page.
+  pages, every 1,024 operators inside a page, before each content stream and form of a page is decoded,
+  and, in `Extract` and `ExtractFile`, every 64 objects while a file whose cross-reference data is unusable
+  is scanned for its objects (`Open`, which takes no context, is not stopped there). What that scan parses
+  is bounded by the size of the file for each of its passes: an object it found is parsed no further than
+  the next object it found.
 - **bounds its memory** by the limits below. Each is a number that a caller can lower.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 

@@ -2,6 +2,7 @@ package file
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,15 @@ import (
 // Whether an object is taken from the recovery index depends only on that
 // object's own entry, never on what was read before, so the result does
 // not depend on the order in which goroutines ask.
+//
+// An object that the scan found ends, at the latest, where the next
+// object header that the scan found begins: it is parsed no further
+// (scanned.end). Without that, an object that opens a string and never
+// closes it is parsed to the end of the file, and a file of many of them
+// costs objects times size: the scan looks at every object that says it
+// is a catalog, a cross-reference stream, an encryption dictionary or an
+// object stream. With it, each pass of the scan costs the size of the
+// file.
 
 // found is one object header located by the scan.
 type found struct {
@@ -38,11 +48,23 @@ type found struct {
 // order: a number, a generation and the keyword obj, separated by white
 // space and standing on their own.
 func scanObjects(data []byte, maxObjects int) []found {
+	out, _ := scanObjectsStop(data, maxObjects, nil)
+	return out
+}
+
+// scanObjectsStop is scanObjects that can be given up: stop, when not
+// nil, is asked now and then, and its error is returned.
+func scanObjectsStop(data []byte, maxObjects int, stop func() error) ([]found, error) {
 	var out []found
-	for pos := 0; ; {
+	for pos, n := 0, 0; ; n++ {
+		if stop != nil && n&1023 == 1023 {
+			if err := stop(); err != nil {
+				return nil, err
+			}
+		}
 		i := bytes.Index(data[pos:], []byte("obj"))
 		if i < 0 {
-			return out
+			return out, nil
 		}
 		k := pos + i
 		pos = k + 3
@@ -110,32 +132,83 @@ func (f *File) mentions(off int64, name string) bool {
 	return bytes.Contains(window, []byte(name))
 }
 
+// scanned is what a scan of the file found, kept for reading the
+// objects it found.
+type scanned struct {
+	// heads are where the object headers begin, in file order.
+	heads []int64
+	// parsed counts the bytes of the file that were parsed for objects
+	// the scan found, for the tests: what the scan costs.
+	parsed atomic.Int64
+}
+
+// set keeps where the headers of objects are.
+func (s *scanned) set(objects []found) {
+	s.heads = make([]int64, len(objects))
+	for i, o := range objects {
+		s.heads[i] = o.off
+	}
+}
+
+// end returns where the object whose header begins at off ends at the
+// latest: where the next header begins, or size, the end of the file.
+func (s *scanned) end(off int64, size int) int {
+	if i, _ := slices.BinarySearch(s.heads, off+1); i < len(s.heads) {
+		return int(s.heads[i])
+	}
+	return size
+}
+
+// stopped asks, for one in 64 of the steps of a loop, counted by n,
+// whether the reading of the file was given up (OpenStop), and returns
+// the error of that.
+func (f *File) stopped(n int) error {
+	if f.stop == nil || n&63 != 63 {
+		return nil
+	}
+	return f.stop()
+}
+
 // recoverTrailer puts a trailer together from what the file still has:
 // its trailer dictionaries and the dictionaries of its cross-reference
 // streams, later ones overriding earlier ones, and failing those the
 // last object that says it is the catalog.
-func (f *File) recoverTrailer(objects []found) syntax.Value {
+func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 	type candidate struct {
 		pos  int64
 		dict syntax.Value
 	}
 	var candidates []candidate
-	for pos := 0; ; {
-		i := bytes.Index(f.data[pos:], []byte("trailer"))
-		if i < 0 {
-			break
+	keyword := []byte("trailer")
+	next := bytes.Index(f.data, keyword)
+	for n := 0; next >= 0; n++ {
+		if err := f.stopped(n); err != nil {
+			return syntax.Value{}, err
 		}
-		at := pos + i + len("trailer")
-		pos = at
-		p := syntax.NewParser(f.data, at, f.limits.MaxNesting)
-		if v, err := p.Object(); err == nil && v.Kind == syntax.Dict {
+		at := next + len(keyword)
+		// A trailer dictionary ends before the next trailer keyword and
+		// before the next object: it is parsed no further. One that
+		// opens a string and does not close it would be parsed to the
+		// end of the file, for every keyword of a file of them.
+		end := f.rec.scan.end(int64(at), len(f.data))
+		if next = bytes.Index(f.data[at:], keyword); next >= 0 {
+			next += at
+			end = min(end, next)
+		}
+		p := syntax.NewParser(f.data[:end], at, f.limits.MaxNesting)
+		v, err := p.Object()
+		f.rec.scan.parsed.Add(int64(p.Pos() - at))
+		if err == nil && v.Kind == syntax.Dict {
 			candidates = append(candidates, candidate{int64(at), v})
 		}
 		if len(candidates) > f.limits.MaxXRefSections {
 			break
 		}
 	}
-	for _, o := range objects {
+	for n, o := range objects {
+		if err := f.stopped(n); err != nil {
+			return syntax.Value{}, err
+		}
 		if !f.mentions(o.off, "/XRef") {
 			continue
 		}
@@ -156,6 +229,9 @@ func (f *File) recoverTrailer(objects []found) syntax.Value {
 	}
 	if values[0].IsNull() {
 		for i := len(objects) - 1; i >= 0; i-- {
+			if err := f.stopped(i); err != nil {
+				return syntax.Value{}, err
+			}
 			o := objects[i]
 			if !f.mentions(o.off, "/Catalog") {
 				continue
@@ -171,6 +247,9 @@ func (f *File) recoverTrailer(objects []found) syntax.Value {
 		// encryption dictionary all the same, it is: reading it as if
 		// it were not would pass ciphertext on as text.
 		for i := len(objects) - 1; i >= 0; i-- {
+			if err := f.stopped(i); err != nil {
+				return syntax.Value{}, err
+			}
 			o := objects[i]
 			if !f.mentions(o.off, "/Standard") {
 				continue
@@ -189,7 +268,7 @@ func (f *File) recoverTrailer(objects []found) syntax.Value {
 			list = append(list, syntax.Value{Kind: syntax.Name, Data: []byte(key)}, values[i])
 		}
 	}
-	return syntax.Value{Kind: syntax.Dict, List: list}
+	return syntax.Value{Kind: syntax.Dict, List: list}, nil
 }
 
 // located says where the scan found an object and how late in the file
@@ -213,12 +292,17 @@ type located struct {
 // index built on first need passes noResolve: while it is being built no
 // reference may be followed, because following one could ask for the
 // index itself.
-func (f *File) locate(objects []found, depth int) map[int64]located {
+//
+// The error is that of a reading given up (OpenStop).
+func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 	index := make(map[int64]located, len(objects))
 	for _, o := range objects {
 		index[o.num] = located{e: entry{kind: entryOffset, off: o.off, gen: o.gen}, pos: o.off}
 	}
-	for _, o := range objects {
+	for n, o := range objects {
+		if err := f.stopped(n); err != nil {
+			return nil, err
+		}
 		if !f.mentions(o.off, "/ObjStm") {
 			continue
 		}
@@ -236,7 +320,7 @@ func (f *File) locate(objects []found, depth int) map[int64]located {
 			index[num] = located{e: entry{kind: entryCompressed, off: o.off, idx: int32(i)}, pos: o.off, stm: o.num}
 		}
 	}
-	return index
+	return index, nil
 }
 
 // objStmAt loads the object stream whose header the scan found. It is
@@ -248,7 +332,7 @@ func (f *File) objStmAt(o found, depth int) (*objStm, *stmRec, error) {
 // objStmGet reads the object stream whose header the scan found.
 func objStmGet(o found) func(*File) syntax.Value {
 	return func(v *File) syntax.Value {
-		val, err := v.parseAt(o.off, o.num)
+		val, err := v.parseScanned(o.off, o.num)
 		if err != nil || !val.Get("Type").IsName("ObjStm") {
 			return syntax.Value{}
 		}
@@ -262,10 +346,14 @@ const noResolve = 9
 // rebuild replaces the cross-reference data with what a scan of the file
 // finds. It is used when the data as a whole is unusable.
 func (f *File) rebuild() error {
-	objects := scanObjects(f.data, f.limits.MaxObjects)
+	objects, err := scanObjectsStop(f.data, f.limits.MaxObjects, f.stop)
+	if err != nil {
+		return err
+	}
 	if len(objects) == 0 {
 		return malformed("the file contains no objects")
 	}
+	f.rec.scan.set(objects)
 	// First the objects found directly, which is enough to read the
 	// trailer and the encryption dictionary; then, with decryption in
 	// place, the objects inside object streams.
@@ -281,13 +369,18 @@ func (f *File) rebuild() error {
 	f.settle()
 	f.objs = make([]atomic.Pointer[objSlot], len(f.xref))
 	f.resetFilled()
-	f.trailer = f.recoverTrailer(objects)
+	if f.trailer, err = f.recoverTrailer(objects); err != nil {
+		return err
+	}
 	// Nothing else may trigger a second scan: the table now is the scan.
 	f.rec.once.Do(func() {})
 	if err := f.setupEncryption(); err != nil {
 		return err
 	}
-	index := f.locate(objects, 0)
+	index, err := f.locate(objects, 0)
+	if err != nil {
+		return err
+	}
 	for num, loc := range index {
 		if loc.e.kind == entryCompressed {
 			// The table names an object stream by its number.
@@ -309,7 +402,10 @@ func (f *File) rebuild() error {
 		nums = append(nums, num)
 	}
 	sort.Slice(nums, func(i, j int) bool { return nums[i] > nums[j] })
-	for _, num := range nums {
+	for n, num := range nums {
+		if err := f.stopped(n); err != nil {
+			return err
+		}
 		if v := f.Object(num); v.Kind == syntax.Dict && v.Get("Type").IsName("Catalog") {
 			f.trailer.List = append([]syntax.Value{{Kind: syntax.Name, Data: []byte("Root")}, {Kind: syntax.Ref, N: num}}, f.trailer.List...)
 			return nil
@@ -351,9 +447,12 @@ type recovery struct {
 	lostTrailer bool
 	once        sync.Once
 	index       map[int64]located
-	// scan is what building index used and found, through a view of its
+	// used is what building index used and found, through a view of its
 	// own: every object stream of the file, as far as the limit goes.
-	scan *Record
+	used *Record
+	// scan is where the scan found the objects: of the scan that
+	// replaced the table (rebuild), or of the one that made index.
+	scan scanned
 	objs sync.Map // object number -> *objSlot
 }
 
@@ -363,8 +462,10 @@ type recovery struct {
 // used. ok is false if the file does not contain the object.
 func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	f.rec.once.Do(func() {
-		f.rec.scan = f.Record(func(v *File) {
-			f.rec.index = v.locate(scanObjects(f.data, f.limits.MaxObjects), noResolve)
+		objects := scanObjects(f.data, f.limits.MaxObjects)
+		f.rec.scan.set(objects)
+		f.rec.used = f.Record(func(v *File) {
+			f.rec.index, _ = v.locate(objects, noResolve)
 		})
 	})
 	loc, ok := f.rec.index[num]
@@ -380,7 +481,7 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	var what faults
 	switch loc.e.kind {
 	case entryOffset:
-		if s.v, _, what, err = f.parseAtCut(loc.e.off, num); err == nil {
+		if s.v, _, what, err = f.parseBounded(loc.e.off, num, f.rec.scan.end(loc.e.off, len(f.data))); err == nil {
 			s.v, bad = f.decrypt(s.v, num, loc.e.gen)
 		}
 	case entryCompressed:
@@ -404,8 +505,8 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 		s.note.warns = append(s.note.warns, undecryptable)
 	}
 	what.note(s.note, num)
-	if f.rec.scan != nil {
-		s.note.recs = []*Record{f.rec.scan}
+	if f.rec.used != nil {
+		s.note.recs = []*Record{f.rec.used}
 	}
 	actual, _ := f.rec.objs.LoadOrStore(num, s)
 	return actual.(*objSlot), true

@@ -43,6 +43,9 @@ type Parser struct {
 	// Cut is set when maxElems was reached: the containers that were
 	// open are kept with what they had, and what follows is not read.
 	Cut bool
+	// Unclosed is set when a string, an array or a dictionary was not
+	// closed where the data ends: it is kept with what it had.
+	Unclosed bool
 }
 
 // errTooMany ends the reading of an object at Parser.maxElems.
@@ -306,6 +309,9 @@ scan:
 		p.pos++
 	}
 	end := min(p.pos, len(p.data))
+	if depth > 0 {
+		p.Unclosed = true
+	}
 	raw := p.data[start:end]
 	p.pos = min(end+1, len(p.data)) // the closing parenthesis
 	if plain {
@@ -375,6 +381,8 @@ func (p *Parser) hexString() Value {
 	raw := p.data[start:p.pos]
 	if p.pos < len(p.data) {
 		p.pos++
+	} else {
+		p.Unclosed = true
 	}
 	return Value{Kind: String, Hex: true, Data: Unhex(make([]byte, 0, len(raw)/2+1), raw)}
 }
@@ -440,6 +448,7 @@ func (p *Parser) array(i, depth int) error {
 	for {
 		p.pos = SkipSpace(p.data, p.pos)
 		if p.pos >= len(p.data) {
+			p.Unclosed = true
 			break // unterminated: keep what was read
 		}
 		if p.data[p.pos] == ']' {
@@ -474,6 +483,7 @@ func (p *Parser) dict(i, depth int) error {
 	for {
 		p.pos = SkipSpace(p.data, p.pos)
 		if p.pos >= len(p.data) {
+			p.Unclosed = true
 			break // unterminated: keep what was read
 		}
 		if p.data[p.pos] == '>' {

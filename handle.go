@@ -122,6 +122,13 @@ func OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, e
 
 // Open opens the PDF file at path. See the function Open.
 func (e *Extractor) Open(path string, opts *gofastcore.Options) (*File, error) {
+	return e.open(context.Background(), path, opts)
+}
+
+// open is Open for Extract, which has a context: a file that has to be
+// scanned for its objects, its cross-reference data being unusable, is
+// given up when the context is done, with the context's error.
+func (e *Extractor) open(ctx context.Context, path string, opts *gofastcore.Options) (*File, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -131,7 +138,7 @@ func (e *Extractor) Open(path string, opts *gofastcore.Options) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := e.OpenReaderAt(in, info.Size(), opts)
+	f, err := e.openReaderAt(ctx, in, info.Size(), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +151,11 @@ func (e *Extractor) Open(path string, opts *gofastcore.Options) (*File, error) {
 // OpenReaderAt opens a PDF file of size bytes read from r. See the
 // function OpenReaderAt.
 func (e *Extractor) OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, error) {
+	return e.openReaderAt(context.Background(), r, size, opts)
+}
+
+// openReaderAt is OpenReaderAt for Extract (open).
+func (e *Extractor) openReaderAt(ctx context.Context, r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, error) {
 	if err := checkSize(size, opts); err != nil {
 		return nil, err
 	}
@@ -153,13 +165,13 @@ func (e *Extractor) OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Opt
 		return nil, fmt.Errorf("%w: no input to read", gofastcore.ErrMalformed)
 	}
 	if data, ok := gofastcore.BytesOf(r, size); ok {
-		return e.OpenBytes(data, opts)
+		return e.openBytes(ctx, data, opts)
 	}
 	data := make([]byte, size)
 	if _, err := io.ReadFull(io.NewSectionReader(r, 0, size), data); err != nil {
 		return nil, fmt.Errorf("reading the input: %w", err)
 	}
-	return e.OpenBytes(data, opts)
+	return e.openBytes(ctx, data, opts)
 }
 
 // checkSize refuses an input that is larger than the limit before any
@@ -181,6 +193,11 @@ func checkSize(size int64, opts *gofastcore.Options) error {
 // OpenBytes opens a PDF file that is in memory. See the function
 // OpenBytes.
 func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, error) {
+	return e.openBytes(context.Background(), data, opts)
+}
+
+// openBytes is OpenBytes for Extract (open).
+func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore.Options) (*File, error) {
 	if opts == nil {
 		opts = &gofastcore.Options{}
 	}
@@ -213,7 +230,13 @@ func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, err
 	if fixed != nil {
 		n = len(fixed.Pages)
 	} else {
-		inner, err = file.OpenKeys(data, limits, opts.Password, opts.Keys)
+		// A context that is never done has no Done channel: nothing is
+		// asked of it.
+		var stop func() error
+		if ctx.Done() != nil {
+			stop = ctx.Err
+		}
+		inner, err = file.OpenStop(data, limits, opts.Password, opts.Keys, stop)
 		if err != nil {
 			return nil, err
 		}

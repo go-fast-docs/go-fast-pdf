@@ -147,6 +147,9 @@ type core struct {
 	filledMu sync.Mutex
 	filled   []int64
 	enc      *decrypter
+	// stop, while a file is opened by scanning it, says whether the
+	// reading was given up (OpenStop).
+	stop func() error
 	// password is what the caller gave to open an encrypted file, and
 	// keys the private keys for a file encrypted for a certificate.
 	password string
@@ -223,6 +226,14 @@ func OpenPassword(data []byte, limits Limits, password string) (*File, error) {
 // encrypted for a certificate (the public-key security handler). Such a
 // file that none of the keys opens is ErrKeyRequired.
 func OpenKeys(data []byte, limits Limits, password string, keys []crypto.Decrypter) (*File, error) {
+	return OpenStop(data, limits, password, keys, nil)
+}
+
+// OpenStop is OpenKeys that can be given up: stop, when not nil, is
+// asked while a file whose cross-reference data is unusable is scanned
+// for its objects, once for every few of them, and the error it returns
+// ends the reading and is returned. A context's Err is such a function.
+func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypter, stop func() error) (*File, error) {
 	limits = limits.withDefaults()
 	// Offsets count from the %PDF- header, which need not be the first
 	// byte of the file. Some files with leading bytes count from the
@@ -247,7 +258,10 @@ func OpenKeys(data []byte, limits Limits, password string, keys []crypto.Decrypt
 		}
 	}
 	f := newFile(data[header:], int64(header), limits, password, keys)
-	if err := f.rebuild(); err != nil {
+	f.stop = stop
+	err := f.rebuild()
+	f.stop = nil // asked while the file is opened, and not after
+	if err != nil {
 		if !errors.Is(err, gofastcore.ErrMalformed) {
 			return nil, err
 		}
@@ -809,12 +823,26 @@ func (f *File) readXRefStream(offset int64) (syntax.Value, error) {
 // parseAt reads the indirect object at a byte offset. want is the object
 // number expected there, or -1 for any.
 func (f *File) parseAt(offset int64, want int64) (syntax.Value, error) {
-	v, num, found, err := f.parseAtCut(offset, want)
+	return f.tally(f.parseAtCut(offset, want))
+}
+
+// parseScanned is parseAt for an object whose header a scan of the file
+// found: it ends where the next header that the scan found begins.
+func (f *File) parseScanned(offset int64, want int64) (syntax.Value, error) {
+	return f.tally(f.parseBounded(offset, want, f.rec.scan.end(offset, len(f.data))))
+}
+
+// tally counts in the file what reading an object found, and returns
+// the object.
+func (f *File) tally(v syntax.Value, num int64, found faults, err error) (syntax.Value, error) {
 	if found.cut {
 		f.CutOnce(boundObjElems, strconv.FormatInt(num, 10), 1, 0)
 	}
 	if found.skipped > 0 {
 		f.CutOnce(boundObjSkipped, strconv.FormatInt(num, 10), 1, int64(found.skipped))
+	}
+	if found.short {
+		f.CutOnce(boundObjShort, strconv.FormatInt(num, 10), 1, 0)
 	}
 	return v, err
 }
@@ -830,10 +858,14 @@ type faults struct {
 	// skipped: the places in its arrays and dictionaries where bytes
 	// that are no part of a value were read past (syntax.Parser.Skipped).
 	skipped int
+	// short: in a file read by scanning, a string, an array or a
+	// dictionary of it is not closed where the next object begins, and
+	// it was read as far as there (parseBounded).
+	short bool
 }
 
 // any reports whether anything was found.
-func (x faults) any() bool { return x.cut || x.moved || x.skipped > 0 }
+func (x faults) any() bool { return x.cut || x.moved || x.short || x.skipped > 0 }
 
 // note puts what was found for object num into the note of its slot.
 func (x faults) note(r *Record, num int64) {
@@ -844,10 +876,22 @@ func (x faults) note(r *Record, num int64) {
 	if x.skipped > 0 {
 		r.cuts.AddOnce(boundObjSkipped, id, 1, int64(x.skipped))
 	}
+	if x.short {
+		r.cuts.AddOnce(boundObjShort, id, 1, 0)
+	}
 	if x.moved {
 		r.warns = append(r.warns, movedInStm)
 	}
 }
+
+// boundObjShort counts the objects of a file read by scanning that have
+// a string, an array or a dictionary that is not closed where the next
+// object of the file begins. Such an object is read as far as there:
+// what follows is the next object, and no part of this one. That is
+// said, with how many (input.repaired).
+var boundObjShort = &Bound{Key: "objshort", Repair: true, Message: func(n, _ int64) string {
+	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the next object begins; they were read as far as there (%d objects)", n)
+}}
 
 // boundObjSkipped counts the objects that have, inside an array or a
 // dictionary, bytes that are no part of a value: a name with a space
@@ -861,11 +905,27 @@ var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, p
 // parseAtCut is parseAt, and says what was found in reading the object,
 // numbered num, rather than counting it: that it had more elements than
 // maxElems, and was cut there, and where bytes of it were read past.
+//
+// In a file read by scanning, the object at an offset is one the scan
+// found, and ends where the next one begins (scanned.end).
 func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
+	end := len(f.data)
+	if f.rebuilt && offset >= 0 {
+		end = f.rec.scan.end(offset, end)
+	}
+	return f.parseBounded(offset, want, end)
+}
+
+// parseBounded is parseAtCut of an object that ends at end at the
+// latest: nothing past it is parsed as part of the object.
+func (f *File) parseBounded(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
 		return syntax.Value{}, 0, faults{}, fmt.Errorf("offset %d is outside the file", offset)
 	}
-	p := syntax.NewParser(f.data, int(offset), f.limits.MaxNesting)
+	p := syntax.NewParser(f.data[:end], int(offset), f.limits.MaxNesting)
+	if end < len(f.data) || f.rebuilt {
+		defer func() { f.rec.scan.parsed.Add(int64(p.Pos()) - offset) }()
+	}
 	n, err1 := p.Object()
 	gen, err2 := p.Object()
 	kw, err3 := p.Object()
@@ -879,7 +939,7 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 	p.Limit(f.maxElems())
 	p.Skipped = 0
 	v, err := p.Object()
-	num, found = n.N, faults{cut: p.Cut, skipped: p.Skipped}
+	num, found = n.N, faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed && end < len(f.data)}
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
 		return syntax.Value{}, num, found, nil // "N G obj endobj" and the like: null
 	}

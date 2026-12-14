@@ -526,7 +526,8 @@ tree count against the limit on decoded bytes, and the pages read side by side d
 it together, and hold no more text than the limit on text, so the memory of a reading follows its limits whatever
 the file stands for and however many workers read it. For an XPS document the same limits bound what its package
 decompresses to, counted page by page. A limit that cuts a document is reported as a warning or
-an error, never passed over. Reading stops when the context ends, also inside a long page. One opened
+an error, never passed over. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
+file whose cross-reference data is unusable is scanned for its objects. One opened
 file can be read from many goroutines, and the result is the same for any number of workers.
 [SECURITY.md](SECURITY.md) has the threat model, every default, and how to report a problem.
 

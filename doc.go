@@ -38,9 +38,12 @@
 // Metadata, Outline and Warnings; the last is final only when every part
 // has been produced, since a page can add to it.
 //
-// Reading stops when the context ends, between pages and inside a page
-// whose content is long. Nothing is printed: what goes wrong is an
-// error or a warning in the result.
+// Reading stops when the context ends, between pages, inside a page
+// whose content is long or is in many streams, and, in Extract and
+// ExtractFile, while a file whose cross-reference data is unusable is
+// scanned for its objects (Open has no context, and is not stopped).
+// Nothing is printed: what goes wrong is an error or a warning in the
+// result.
 //
 // Settings that only PDF has are the fields of Extractor, whose methods
 // are the functions of this package: the size one stream may decode
@@ -915,8 +918,12 @@
 //	                          inside an array or a dictionary that are
 //	                          no part of a value, which were read past;
 //	                          the message counts the objects and the
-//	                          places. All of these at severity info:
-//	                          nothing is left out. Also, at
+//	                          places. In a file read by scanning,
+//	                          objects have a string, an array or a
+//	                          dictionary that is not closed where the
+//	                          next object begins, and were read as far
+//	                          as there; the message counts them. All of
+//	                          these at severity info. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
 //	                          of the rules of XML, and the document type
