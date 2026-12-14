@@ -11,13 +11,10 @@ import (
 // stops with ErrTruncated once it has produced limit bytes, and returns
 // what it decoded before any damage together with the error.
 
-func truncated(dst []byte, base int, limit int64) bool {
-	return int64(len(dst)-base) >= limit
-}
-
 // over reports whether more than limit bytes were appended to dst after
-// base. It is not truncated(dst, base, limit+1): a limit of the greatest
-// integer, which is what no limit resolves to, has no successor.
+// base. It was asked as "limit+1 bytes or more", and a limit of the
+// greatest integer, which is what no limit resolves to, has no
+// successor: the sum is a negative number.
 func over(dst []byte, base int, limit int64) bool {
 	return int64(len(dst)-base) > limit
 }
