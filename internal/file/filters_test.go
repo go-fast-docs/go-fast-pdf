@@ -313,8 +313,128 @@ func TestTIFFPredictor(t *testing.T) {
 	}
 }
 
+// hexReference decodes ASCIIHexDecode data with encoding/hex: the digits
+// up to '>', an odd last one as the high half of a byte.
+func hexReference(src []byte) []byte {
+	if i := bytes.IndexByte(src, '>'); i >= 0 {
+		src = src[:i]
+	}
+	var digits []byte
+	for _, c := range src {
+		if c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' {
+			digits = append(digits, c)
+		}
+	}
+	if len(digits)%2 == 1 {
+		digits = append(digits, '0')
+	}
+	out, err := hex.DecodeString(string(digits))
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// marked is a buffer of three bytes, "pre", with room after them that
+// holds other bytes, as a buffer used before does: what a filter appends
+// to it must be what it decoded, and nothing of the room.
+func marked(room int) []byte {
+	buf := bytes.Repeat([]byte{0xA5}, 3+room)
+	copy(buf, "pre")
+	return buf[:3]
+}
+
+// hexWritten writes data as hexadecimal digits with sep after every per
+// digits.
+func hexWritten(data []byte, per int, sep string) []byte {
+	digits := hex.EncodeToString(data)
+	var b bytes.Buffer
+	for i := 0; i < len(digits); i++ {
+		b.WriteByte(digits[i])
+		if (i+1)%per == 0 {
+			b.WriteString(sep)
+		}
+	}
+	return b.Bytes()
+}
+
+// The limit of ASCIIHexDecode is on the bytes decoded. Data with white
+// space among its digits is longer than twice what it decodes to: cut
+// at half the limit's length in digits, it was given the limit's length
+// all the same, and the bytes past those decoded were what the buffer
+// held, or the length was more than the buffer had (a panic). Data that
+// decoded to no more than the limit was said to be cut.
+func TestASCIIHexLimit(t *testing.T) {
+	payload := make([]byte, 100)
+	for i := range payload {
+		payload[i] = byte(i*37 + 11)
+	}
+	type form struct {
+		name string
+		src  []byte
+		want []byte
+	}
+	forms := []form{
+		{"no white space", hexWritten(payload, 1000, ""), payload},
+		{"a space after every 2 digits", hexWritten(payload, 2, " "), payload},
+		{"a line break after every 16 digits", hexWritten(payload, 16, "\r\n"), payload},
+		{"a line break after every 32 digits", hexWritten(payload, 32, "\n"), payload},
+		{"a space after every digit", hexWritten(payload, 1, " "), payload},
+		{"ended by >, with more after it", append(hexWritten(payload, 2, " "), "> 41 42 43"...), payload},
+		{"an odd number of digits", append(hexWritten(payload, 2, " "), 'C'), append(append([]byte{}, payload...), 0xC0)},
+		{"three digits", []byte("ABC"), []byte{0xAB, 0xC0}},
+		{"white space only", []byte(" \r\n\t  \n"), nil},
+		{"nothing", nil, nil},
+	}
+	for _, f := range forms {
+		n := int64(len(f.want))
+		for _, limit := range []int64{0, 1, n / 2, n - 1, n, n + 1, 2 * n, 1 << 20} {
+			if limit < 0 {
+				continue
+			}
+			for _, room := range []int{0, 16, 4096} {
+				out, err := asciiHexDecode(marked(room), f.src, limit)
+				want := f.want[:min(n, limit)]
+				if string(out[:3]) != "pre" || !bytes.Equal(out[3:], want) {
+					t.Errorf("%s, limit %d, room %d: %d bytes %x, want the first %d of the data", f.name, limit, room, len(out)-3, out[3:], len(want))
+				}
+				if cut := err == ErrTruncated; cut != (n > limit) || err != nil && !cut {
+					t.Errorf("%s, limit %d, room %d: error %v; the data decodes to %d bytes", f.name, limit, room, err, n)
+				}
+			}
+		}
+	}
+}
+
+// A stream of the filter through File.Decode, into a buffer that held
+// another stream: the bytes are the stream's own, and their count is
+// what limit.exceeded reports.
+func TestASCIIHexStreamCutAtItsLimit(t *testing.T) {
+	text := strings.Repeat("0123456789 own bytes\n", 100) // 2,100 bytes
+	b := doc(nil, "")
+	b.Set(4, pdftest.Stream("/Filter /ASCIIHexDecode", string(hexWritten([]byte(text), 32, "\n"))+">"))
+	f := open(t, b.Bytes())
+	stm := f.Resolve(f.Pages()[0].rootDict().Get("Contents"))
+	for _, limit := range []int64{1, 1000, 2099, 2100, 2101, 4000, 0} {
+		buf := bytes.Repeat([]byte("other stream "), 400)
+		out, err := f.Decode(stm, buf[:0], limit)
+		want := text
+		if limit > 0 && limit < int64(len(text)) {
+			want = text[:limit]
+		}
+		if string(out) != want {
+			t.Errorf("limit %d: %d bytes, want the first %d of the stream: %.60q", limit, len(out), len(want), out)
+		}
+		if cut := err == ErrTruncated; cut != (len(want) < len(text)) || err != nil && !cut {
+			t.Errorf("limit %d: error %v", limit, err)
+		}
+	}
+}
+
 func FuzzFilters(f *testing.F) {
 	f.Add([]byte("48656c6c6f>"), uint8(0))
+	f.Add([]byte("48 65 6c\r\n6c 6f 2>"), uint8(0))
+	f.Add(hexWritten(bytes.Repeat([]byte("hex dump "), 40), 2, " "), uint8(0))
 	f.Add(encodeASCII85([]byte("Hello, world")), uint8(1))
 	f.Add(encodeRunLength([]byte("aaaaabcdeeee")), uint8(2))
 	f.Add(encodeLZW([]byte("-----A---B-----A---B")), uint8(3))
@@ -322,27 +442,73 @@ func FuzzFilters(f *testing.F) {
 	f.Add(pdftest.Deflate([]byte("flate data flate data")), uint8(5))
 	f.Fuzz(func(t *testing.T, data []byte, which uint8) {
 		const limit = 1 << 16
-		var out []byte
-		var err error
-		switch which % 6 {
-		case 0:
-			out, err = asciiHexDecode(nil, data, limit)
-		case 1:
-			out, err = ascii85Decode(nil, data, limit)
-		case 2:
-			out, err = runLengthDecode(nil, data, limit)
-		case 3:
-			out, err = lzwDecode(nil, data, limit, false)
-		case 4:
-			out, err = lzwDecode(nil, data, limit, true)
-		case 5:
-			out, err = inflate(nil, data, limit)
+		decode := func(dst []byte, limit int64) ([]byte, error) {
+			switch which % 6 {
+			case 0:
+				return asciiHexDecode(dst, data, limit)
+			case 1:
+				return ascii85Decode(dst, data, limit)
+			case 2:
+				return runLengthDecode(dst, data, limit)
+			case 3:
+				return lzwDecode(dst, data, limit, false)
+			case 4:
+				return lzwDecode(dst, data, limit, true)
+			}
+			return inflate(dst, data, limit)
 		}
+		out, err := decode(nil, limit)
 		if len(out) > limit {
 			t.Fatalf("filter %d produced %d bytes with a limit of %d", which%6, len(out), limit)
 		}
 		if errors.Is(err, ErrTruncated) && len(out) != limit {
 			t.Fatalf("filter %d reported truncation at %d bytes", which%6, len(out))
+		}
+		if which%6 == 0 {
+			ref := hexReference(data)
+			if !bytes.Equal(out, ref[:min(len(ref), limit)]) || (err == ErrTruncated) != (len(ref) > limit) || err != nil && err != ErrTruncated {
+				t.Fatalf("ASCIIHexDecode: %d bytes and error %v; the data decodes to %d bytes", len(out), err, len(ref))
+			}
+		}
+		if which%6 == 5 {
+			return // go-fast-core's decompressor, which has its own tests
+		}
+		// The filters of this package again, with lower limits and into
+		// a buffer that holds other bytes past its length: the result
+		// is the first bytes of what the data decodes to, and never
+		// anything of the buffer.
+		n := int64(len(out))
+		lower := []int64{0, 1, n / 2, n - 1, n}
+		if !errors.Is(err, ErrTruncated) {
+			lower = append(lower, n+1) // all of it, and room to spare
+		}
+		for _, small := range lower {
+			if small < 0 {
+				continue
+			}
+			got, gerr := decode(marked(int(n)+64), small)
+			if len(got) < 3 || string(got[:3]) != "pre" {
+				t.Fatalf("filter %d, limit %d: the bytes before the data are %q", which%6, small, got[:min(len(got), 3)])
+			}
+			got = got[3:]
+			if int64(len(got)) > n || !bytes.Equal(got, out[:len(got)]) {
+				t.Fatalf("filter %d, limit %d: %d bytes that are not the first of the %d the data decodes to", which%6, small, len(got), n)
+			}
+			if lzw := which%6 == 3 || which%6 == 4; lzw {
+				// The byte after a clear code is appended with no look at
+				// the limit, so LZW data can be read past it: a defect
+				// of its own, not checked here.
+				continue
+			}
+			if int64(len(got)) != min(n, small) {
+				t.Fatalf("filter %d, limit %d: %d bytes, want the first %d of the %d the data decodes to", which%6, small, len(got), min(n, small), n)
+			}
+			switch cut := errors.Is(gerr, ErrTruncated); {
+			case cut != (n > small || small == n && errors.Is(err, ErrTruncated)):
+				t.Fatalf("filter %d, limit %d: error %v; the data decodes to %d bytes (error %v)", which%6, small, gerr, n, err)
+			case !cut && (gerr == nil) != (err == nil):
+				t.Fatalf("filter %d, limit %d: error %v, and %v with a limit of %d", which%6, small, gerr, err, limit)
+			}
 		}
 	})
 }

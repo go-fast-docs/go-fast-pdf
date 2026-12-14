@@ -164,6 +164,51 @@ func samples(bits int, vs ...uint64) string {
 	return string(out)
 }
 
+// The samples of a function as hexadecimal digits with white space
+// among them: a line break after every 16 bytes, or a space after every
+// byte. They are decoded with a limit of exactly the bytes the function
+// needs, which half the length of such data is more than: the last
+// samples were not decoded and were read as 0, or the function was lost
+// to a panic.
+func TestSampledInHexWithWhiteSpace(t *testing.T) {
+	const size = 64
+	raw := make([]byte, size)
+	for i := range raw {
+		raw[i] = byte(255 - 3*i)
+	}
+	for _, c := range []struct {
+		name string
+		per  int
+		sep  string
+	}{
+		{"no white space", size, ""},
+		{"a line break after every 16 bytes", 16, "\r\n"},
+		{"a space after every byte", 1, " "},
+	} {
+		var hex strings.Builder
+		for i, b := range raw {
+			fmt.Fprintf(&hex, "%02x", b)
+			if (i+1)%c.per == 0 {
+				hex.WriteString(c.sep)
+			}
+		}
+		hex.WriteString(">")
+		fn, err := one(t, pdftest.Stream(fmt.Sprintf("/FunctionType 0 /Domain [0 %d] /Range [0 255] /Size [%d] /BitsPerSample 8 /Filter /ASCIIHexDecode", size-1, size), hex.String()))
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		for i, want := range raw {
+			out := []float64{-1}
+			fn.Eval([]float64{float64(i)}, out)
+			if math.Abs(out[0]-float64(want)) > 1e-3 {
+				t.Errorf("%s: sample %d is %v, want %d", c.name, i, out[0], want)
+				break
+			}
+		}
+	}
+}
+
 func TestSampled(t *testing.T) {
 	// One input, three outputs: black to orange.
 	fn := must(t)(one(t, pdftest.Stream("/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [2] /BitsPerSample 8", samples(8, 0, 0, 0, 255, 128, 0))))

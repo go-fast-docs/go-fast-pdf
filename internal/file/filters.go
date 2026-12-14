@@ -15,20 +15,27 @@ func truncated(dst []byte, base int, limit int64) bool {
 	return int64(len(dst)-base) >= limit
 }
 
-// asciiHexDecode decodes pairs of hexadecimal digits up to '>'.
+// asciiHexDecode decodes pairs of hexadecimal digits up to '>'. Anything
+// that is not a digit is ignored, white space among the digits included,
+// and an odd final digit is the high half of a byte. The limit is on the
+// bytes decoded, not on the length of the source: data written with
+// spaces or line breaks is longer than twice what it decodes to.
 func asciiHexDecode(dst, src []byte, limit int64) ([]byte, error) {
-	base := len(dst)
 	for i, c := range src {
 		if c == '>' {
 			src = src[:i]
 			break
 		}
 	}
-	if int64(len(src)/2) > limit {
-		dst = syntax.Unhex(dst, src[:2*limit])
-		return dst[:base+int(limit)], ErrTruncated
+	// A source this short cannot decode to more than limit bytes.
+	if (int64(len(src))+1)/2 <= limit {
+		return syntax.Unhex(dst, src), nil
 	}
-	return syntax.Unhex(dst, src), nil
+	dst, more := syntax.UnhexMax(dst, src, limit)
+	if more {
+		return dst, ErrTruncated
+	}
+	return dst, nil
 }
 
 // ascii85Decode decodes groups of five characters to four bytes, up to

@@ -402,6 +402,34 @@ func Unhex(dst, raw []byte) []byte {
 	return dst
 }
 
+// UnhexMax is Unhex that appends at most limit bytes. more reports
+// that digits were left: the data stands for more than limit bytes. The
+// result is only ever as long as what was appended.
+func UnhexMax(dst, raw []byte, limit int64) (out []byte, more bool) {
+	var hi byte
+	half := false
+	var n int64
+	for _, c := range raw {
+		if !isHex(c) {
+			continue
+		}
+		if half {
+			dst = append(dst, hi<<4|unhex(c))
+			n++
+		} else {
+			if n >= limit {
+				return dst, true
+			}
+			hi = unhex(c)
+		}
+		half = !half
+	}
+	if half {
+		dst = append(dst, hi<<4)
+	}
+	return dst, false
+}
+
 // array reads an array into the element i of the stack.
 func (p *Parser) array(i, depth int) error {
 	if depth >= p.maxDepth {
