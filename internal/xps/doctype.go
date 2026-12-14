@@ -190,6 +190,13 @@ func (r *reader) next() xmlscan.Kind {
 // next is next for the story fragments being read: what it passes over
 // is noted on the page.
 func (f *fragments) next() xmlscan.Kind {
+	if f.stopped {
+		return xmlscan.EOF
+	}
+	if f.tokens++; f.tokens%stopEvery == 0 && f.stop != nil && f.stop.Load() {
+		f.stopped = true
+		return xmlscan.EOF
+	}
 	return next(f.s, f.part, f.doctypes)
 }
 

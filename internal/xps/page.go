@@ -342,7 +342,7 @@ func (d *Document) ReadPage(i int, opts extract.Options, res *extract.Result, w 
 		info.limit = max(opts.MaxDecodedBytes, -1)
 	}
 	// What the page declares of its elements, before they are read.
-	marks, marksDamaged, relsDamaged := d.marks(name, &w.s, info)
+	marks, marksDamaged, relsDamaged := d.marks(name, &w.s, info, opts.Stop)
 	info.Marks, w.marks = marks, marks
 	closer, err := d.scan(name, &w.s, &pageOptions, info)
 	if err != nil {

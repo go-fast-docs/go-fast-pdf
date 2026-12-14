@@ -42,7 +42,7 @@ func TestMarksOfNoFragmentsNotByPackageSize(t *testing.T) {
 			start := time.Now()
 			for range calls {
 				var info PageInfo
-				if m, damaged, relsDamaged := d.marks(d.Pages[0].Part, nil, &info); m != nil || damaged || relsDamaged {
+				if m, damaged, relsDamaged := d.marks(d.Pages[0].Part, nil, &info, nil); m != nil || damaged || relsDamaged {
 					t.Fatal("story fragments in a package that has none")
 				}
 			}
