@@ -143,3 +143,91 @@ func TestCMapKeywordsOfNotdefSections(t *testing.T) {
 		}
 	}
 }
+
+// encodingFont loads a composite font whose /Encoding is a CMap stream
+// with the given dictionary entries and data, from a file opened with
+// the limit for one stream.
+func encodingFont(t *testing.T, dict string, raw []byte, limit int64) (*Font, *file.File) {
+	t.Helper()
+	b := pdftest.New()
+	enc := b.AddStream("/Type /CMap /CMapName /Test-H "+dict, raw)
+	desc := b.Add("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Test /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>")
+	font := fmt.Sprintf("<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Test /Encoding %d 0 R /DescendantFonts [%d 0 R] >>", enc, desc)
+	data := pdftest.Doc(pdftest.DocOptions{Base: b, Font: font}, pdftest.PageSpec{}).Bytes()
+	f, err := file.Open(data, file.Limits{MaxStreamBytes: limit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The stream is object 1, the descendant 2, the catalog 3, the page
+	// tree 4, the font 5.
+	ft := Load(f, syntax.Value{Kind: syntax.Ref, N: 5})
+	if ft == nil {
+		t.Fatal("no font")
+	}
+	return ft, f
+}
+
+// The CMap stream that is the encoding of a composite font says how
+// long its codes are and which glyph each is. One that could not be
+// decoded was dropped with its error: the font was read as one with
+// codes of two bytes, and nothing was said; one decoded in part, or cut
+// at the limit for one stream, was read as far as it went and nothing
+// was said either. The codes are read as they were; the document says
+// which font, and why, as it does of a ToUnicode stream.
+func TestEncodingCMapStreamNotReadWholeIsSaid(t *testing.T) {
+	cm := "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange <00> <FF> endcodespacerange\n1 begincidrange <00> <FF> 0 endcidrange\nendcmap\n"
+	whole := pdftest.Deflate([]byte(cm))
+	long := "1 begincodespacerange <00> <FF> endcodespacerange\n% " + strings.Repeat("x", 8000) + "\n1 begincidrange <00> <FF> 0 endcidrange\n"
+	const font = "the font of object 5"
+	for _, c := range []struct {
+		name        string
+		dict        string
+		raw         []byte
+		limit       int64
+		bytes       int // of one code
+		code        string
+		severity    gofastcore.Severity
+		message     string
+		messageHead string
+	}{
+		{name: "whole", dict: "/Filter /FlateDecode", raw: whole, bytes: 1},
+		{name: "whole, not compressed", raw: []byte(cm), bytes: 1},
+		{name: "not compressed data at all", dict: "/Filter /FlateDecode", raw: []byte("this is not deflate data at all"), bytes: 2,
+			code: gofastcore.WarnInputStreamDamaged, severity: gofastcore.SeverityWarning,
+			messageHead: "the encoding CMap of " + font + " could not be decoded, and its codes were read as two bytes each: "},
+		{name: "a filter that is not known", dict: "/Filter /NoSuchDecode", raw: []byte(cm), bytes: 2,
+			code: gofastcore.WarnInputStreamDamaged, severity: gofastcore.SeverityWarning,
+			messageHead: "the encoding CMap of " + font + " could not be decoded, and its codes were read as two bytes each: "},
+		// What is decoded before the cut does not reach the codespace
+		// ranges: the codes are read as two bytes, which the font says
+		// too (input.repaired).
+		{name: "cut in the compressed data", dict: "/Filter /FlateDecode", raw: whole[:len(whole)*2/3], bytes: 2,
+			code: gofastcore.WarnInputStreamDamaged, severity: gofastcore.SeverityWarning,
+			message: "the encoding CMap of " + font + " is damaged: what could be decoded before the damage was read, and a code that it maps after that is read as one it does not map"},
+		{name: "cut at the limit for one stream", dict: "/Filter /FlateDecode", raw: pdftest.Deflate([]byte(long)), limit: 4096, bytes: 1,
+			code: gofastcore.WarnLimitExceeded, severity: gofastcore.SeverityError,
+			message: "the encoding CMap of " + font + " decodes to more than the limit of 4096 bytes on one stream; it was cut there: its first 4096 bytes are read, and a code that it maps after them is read as one it does not map"},
+	} {
+		ft, f := encodingFont(t, c.dict, c.raw, c.limit)
+		if _, n := ft.space.next([]byte("ABCD")); n != c.bytes {
+			t.Errorf("%s: a code of %d bytes, want %d", c.name, n, c.bytes)
+		}
+		var got []gofastcore.Warning
+		for _, w := range f.Warnings() {
+			if w.Code == gofastcore.WarnInputStreamDamaged || w.Code == gofastcore.WarnLimitExceeded {
+				got = append(got, w)
+			}
+		}
+		switch {
+		case c.code == "" && len(got) > 0:
+			t.Errorf("%s: %v, want no warning of the stream", c.name, got)
+		case c.code == "":
+		case len(got) != 1 || got[0].Code != c.code || got[0].Severity != c.severity:
+			t.Errorf("%s: %+v, want one %s", c.name, got, c.code)
+		case c.message != "" && got[0].Message != c.message:
+			t.Errorf("%s: message\n%s\nwant\n%s", c.name, got[0].Message, c.message)
+		case c.messageHead != "" && (!strings.HasPrefix(got[0].Message, c.messageHead) || len(got[0].Message) == len(c.messageHead)):
+			t.Errorf("%s: message\n%s\nwant it to begin\n%s", c.name, got[0].Message, c.messageHead)
+		}
+	}
+}

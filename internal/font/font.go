@@ -765,6 +765,30 @@ func (font *Font) toUnicodeUnread(f *file.File, read int, err error, written boo
 	}
 }
 
+// encodingUnread says, of the font's encoding CMap stream, that it was
+// not decoded as a whole, as toUnicodeUnread does of the ToUnicode
+// stream: one cut at the limit for one stream is limit.exceeded, one
+// that is damaged input.stream_damaged, and what was decoded is read as
+// far as it goes. Of a stream of which nothing could be decoded it
+// returns the error, to be said with how the codes of the font were
+// read without it; "" otherwise. The error was dropped: such a font was
+// read as one with two-byte codes, with nothing said.
+func (font *Font) encodingUnread(f *file.File, read int, err error) (undecoded string) {
+	what := "the encoding CMap of " + font.name()
+	switch {
+	case err == file.ErrTruncated:
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
+			"%s decodes to more than the limit of %d bytes on one stream; it was cut there: its first %d bytes are read, and a code that it maps after them is read as one it does not map",
+			what, f.Limits().MaxStreamBytes, read))
+	case err != nil && read > 0:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			what+" is damaged: what could be decoded before the damage was read, and a code that it maps after that is read as one it does not map")
+	case err != nil:
+		return err.Error()
+	}
+	return ""
+}
+
 // repaired says msg, unless it is "", with input.repaired: a part of the
 // font breaks the rules of its format and was read as it is written, or
 // as other readers read it.
@@ -1182,7 +1206,7 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 	// unknown names the CMap that the encoding is or uses when this
 	// library does not know it, for the warning that says how its codes
 	// were read.
-	unknown := ""
+	unknown, undecoded := "", ""
 	collection := ""
 	switch enc := f.Resolve(dict.Get("Encoding")); enc.Kind {
 	case syntax.Name:
@@ -1214,6 +1238,7 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 	case syntax.Stream:
 		data, err := f.Decode(enc, nil, 0)
 		font.decoded += int64(len(data))
+		undecoded = font.encodingUnread(f, len(data), err)
 		if err == nil || len(data) > 0 {
 			c := parseCMap(data)
 			font.repaired(f, c.damage.Message("the encoding CMap of "+font.name()))
@@ -1278,6 +1303,10 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 	}
 	if unknown != "" {
 		font.repaired(f, font.name()+" "+unknown+"; its codes were read "+how)
+	}
+	if undecoded != "" {
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			"the encoding CMap of "+font.name()+" could not be decoded, and its codes were read "+how+": "+undecoded)
 	}
 
 	// Advances are in the descendant CIDFont.
