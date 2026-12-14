@@ -296,15 +296,14 @@ func TestZipThatIsNoXPSDocumentSaysWhy(t *testing.T) {
 			pkg.NoTypes = true
 			return pkg
 		}, noRels + noPage},
-		{"a list of documents that leads to no page", func() *xpstest.Package {
-			pkg := xpstest.New()
-			pkg.Add("FixedDocSeq.fdseq", []byte(`<FixedDocumentSequence xmlns="`+xpstest.XPS+`"><DocumentReference Source="/Documents/1/FixedDoc.fdoc"/></FixedDocumentSequence>`))
-			pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"></FixedDocument>`))
+		{"a part named .fdoc whose root is of another kind", func() *xpstest.Package {
+			pkg := xpstest.New().Add("drawing.fdoc", []byte(`<FixedDocument xmlns="urn:example:other"><PageContent Source="/1.fpage"/></FixedDocument>`))
+			pkg.NoTypes = true
 			return pkg
 		}, noRels + noPage},
-		{"relationships that name nothing, and a fixed document with no page", func() *xpstest.Package {
+		{"relationships that name nothing, and a part named .fdoc whose root is of another kind", func() *xpstest.Package {
 			pkg := xpstest.New().Add("_rels/.rels", xpsRels(`<Relationship Id="R0" Type="http://example.com/other" Target="/a.xml"/>`))
-			return pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"></FixedDocument>`))
+			return pkg.Add("a.xml", []byte("<a/>")).Add("Documents/1/FixedDoc.fdoc", []byte(`<document xmlns="urn:example:other"/>`))
 		}, silent + noPage},
 	} {
 		_, err := extract(c.build().Bytes())
@@ -322,6 +321,49 @@ func TestZipThatIsNoXPSDocumentSaysWhy(t *testing.T) {
 	pkg := xpstest.Document(xpstest.XPS)
 	if _, err := extract(pkg.Bytes()); !errors.Is(err, gofastcore.ErrMalformed) || !strings.Contains(err.Error(), "the document has no pages") {
 		t.Errorf("an XPS document with no page: %v", err)
+	}
+	// So is one whose relationships do not lead in, when a part of it
+	// that lists documents or pages has the root element of one, in the
+	// namespace of XPS: that says what the package is, as a
+	// relationship does. With no page it is a malformed XPS document,
+	// and with a list that breaks off the error says where: such a
+	// package was told that it holds no XPS document, for an archive
+	// that is whole.
+	const sequence = `<FixedDocumentSequence xmlns="` + xpstest.XPS + `"><DocumentReference Source="/Documents/1/FixedDoc.fdoc"/></FixedDocumentSequence>`
+	for _, c := range []struct {
+		name  string
+		build func() *xpstest.Package
+		want  string
+	}{
+		{"lists of documents and of pages with no page", func() *xpstest.Package {
+			pkg := xpstest.New()
+			pkg.Add("FixedDocSeq.fdseq", []byte(sequence))
+			pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"></FixedDocument>`))
+			return pkg
+		}, "the document has no pages"},
+		{"relationships that name nothing, and a fixed document with no page", func() *xpstest.Package {
+			pkg := xpstest.New().Add("_rels/.rels", xpsRels(`<Relationship Id="R0" Type="http://example.com/other" Target="/a.xml"/>`))
+			return pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"></FixedDocument>`))
+		}, "the fixed document found in the archive lists no page before its end or its damage"},
+		{"a list of pages cut in the middle of an element", func() *xpstest.Package {
+			pkg := xpstest.New()
+			pkg.Add("FixedDocSeq.fdseq", []byte(sequence))
+			pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`">`+"\n"+`<PageContent Sour`))
+			return pkg
+		}, "documents/1/fixeddoc.fdoc: xmlscan: malformed XML at byte 65"},
+		{"a list of documents cut in the middle of an element, and no fixed document", func() *xpstest.Package {
+			return xpstest.New().Add("FixedDocSeq.fdseq", []byte(`<FixedDocumentSequence xmlns="`+xpstest.XPS+`"><DocumentRefer`))
+		}, "fixeddocseq.fdseq: xmlscan: malformed XML at byte 72"},
+		{"a part named .fdoc that is cut before its root element ends", func() *xpstest.Package {
+			pkg := xpstest.New().Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS))
+			pkg.NoTypes = true
+			return pkg
+		}, "the fixed document found in the archive lists no page before its end or its damage"},
+	} {
+		_, err := extract(c.build().Bytes())
+		if !errors.Is(err, gofastcore.ErrMalformed) || errors.Is(err, gofastcore.ErrUnsupported) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v; want ErrMalformed that says %q", c.name, err, c.want)
+		}
 	}
 	// So is the archive that is cut short, which may have had its pages
 	// in what is gone.

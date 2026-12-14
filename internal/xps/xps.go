@@ -201,6 +201,11 @@ type Document struct {
 	CoreSeveral int
 	// formatOpen is set while the format is not known (OpenXPS).
 	formatOpen bool
+	// rooted is set, while the package is opened, when a part that
+	// lists documents or pages had the root element of one, in the
+	// namespace of XPS or of OpenXPS; listUnread when one of them could
+	// not be read to its end.
+	rooted, listUnread bool
 	// Pages are the pages of all fixed documents of the sequence, in
 	// order.
 	Pages []Page
@@ -474,12 +479,20 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	}
 	d.formatOpen = false
 	if len(d.Pages) == 0 {
-		if d.StartBy != "" && d.Rels != RelsUnread && pkg.Recovered() == nil {
+		if d.StartBy != "" && d.Rels != RelsUnread && pkg.Recovered() == nil && !d.rooted && !d.listUnread {
 			// Nothing said that this is an XPS document but the name or
 			// the content type of a part, and no page was found by
 			// them: a whole archive with a part named .fdoc is no XPS
 			// document for that. One that is cut short, or whose
 			// relationships break off, is told what it lacks, below.
+			//
+			// A part of them that has the root element of an XPS list
+			// of documents or of pages does say it: the package is an
+			// XPS document, and one with no page a malformed one, as
+			// a package whose relationships lead in is. So is one of
+			// them that could not be read to its end: what is wrong
+			// with it, and where, is the error (damage), and not that
+			// there is no document.
 			return nil, nothing(true)
 		}
 		if d.SequenceMissing && d.StartBy == StartNone {
@@ -558,6 +571,7 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 			return nil, nil, fmt.Errorf("%w: %s is not a %s", gofastcore.ErrMalformed, d.pkg.Label(name), root)
 		}
 		if s.Depth() == 1 {
+			d.rooted = true
 			d.noteFormat(s)
 		}
 		if !s.Is(spFixed, item) {
@@ -578,6 +592,7 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 	if err := s.Err(); limitCut(err) {
 		return nil, nil, partError(d.pkg.Label(name), err)
 	} else if err != nil {
+		d.listUnread = true
 		return out, partError(d.pkg.Label(name), err), nil
 	}
 	return out, nil, nil
@@ -683,6 +698,7 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 	if limitCut(err) {
 		return nil, partError(d.pkg.Label(name), err)
 	} else if err != nil {
+		d.listUnread = true
 		return partError(d.pkg.Label(name), err), nil
 	}
 	defer closer.Close()
@@ -700,6 +716,7 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 			return fmt.Errorf("%w: %s is not a FixedDocument", gofastcore.ErrMalformed, d.pkg.Label(name)), nil
 		}
 		if s.Depth() == 1 {
+			d.rooted = true
 			d.noteFormat(s)
 		}
 		switch {
@@ -742,6 +759,7 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 	if err := s.Err(); limitCut(err) {
 		return nil, partError(d.pkg.Label(name), err)
 	} else if err != nil {
+		d.listUnread = true
 		return partError(d.pkg.Label(name), err), nil
 	}
 	return nil, nil
