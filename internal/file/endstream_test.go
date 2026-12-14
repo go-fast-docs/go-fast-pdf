@@ -1,6 +1,7 @@
 package file
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -72,20 +73,66 @@ func TestEndstreamIsFoundInOnePass(t *testing.T) {
 // position.
 func TestEndstreamIndex(t *testing.T) {
 	data := []byte("endstream..endstreamendstream....endstrea endstream")
-	var e endstreams
-	for start := 0; start <= len(data)+1; start++ {
-		want := int64(-1)
-		if start <= len(data) {
-			if i := strings.Index(string(data[start:]), "endstream"); i >= 0 {
-				want = int64(start + i)
+	// With blocks of every size: of one byte, shorter than the keyword,
+	// as long as it, longer than the data.
+	for _, block := range []int{0, 1, 2, 3, 7, 8, 9, 10, 16, 31, len(data) - 1, len(data), len(data) + 1} {
+		e := endstreams{block: block}
+		for start := 0; start <= len(data)+1; start++ {
+			want := int64(-1)
+			if start <= len(data) {
+				if i := strings.Index(string(data[start:]), "endstream"); i >= 0 {
+					want = int64(start + i)
+				}
+			}
+			if got := e.next(data, int64(start)); got != want {
+				t.Errorf("blocks of %d, from %d: %d, want %d", block, start, got, want)
 			}
 		}
-		if got := e.next(data, int64(start)); got != want {
-			t.Errorf("from %d: %d, want %d", start, got, want)
+		if got := e.passes.Load(); got != 1 {
+			t.Errorf("blocks of %d: %d passes", block, got)
 		}
 	}
 	var none endstreams
 	if got := none.next([]byte("no keyword here"), 0); got != -1 {
 		t.Errorf("no keyword: %d", got)
+	}
+}
+
+// The index is as large as the file has blocks, whatever the file
+// holds, and is made at that size at once: a file of nothing but
+// keywords took four bytes for each nine of its own, in a list that
+// grew by doubling. What is searched once it is made is less than a
+// block and a keyword for each stream.
+func TestEndstreamIndexIsBounded(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		data []byte
+	}{
+		{"nothing but keywords", bytes.Repeat([]byte("endstream"), 20000)},
+		{"no keyword", bytes.Repeat([]byte("stream\n"), 20000)},
+		{"one keyword at the end", append(bytes.Repeat([]byte("stream\n"), 20000), "endstream"...)},
+		{"keywords and room", bytes.Repeat([]byte("endstream"+strings.Repeat(" ", 100)), 2000)},
+	} {
+		var e endstreams
+		const asked = 5000
+		for i := range asked {
+			start := int64(i) * int64(len(c.data)) / asked
+			want := int64(bytes.Index(c.data[start:], endstreamKeyword))
+			if want >= 0 {
+				want += start
+			}
+			if got := e.next(c.data, start); got != want {
+				t.Fatalf("%s: from %d: %d, want %d", c.name, start, got, want)
+			}
+		}
+		if got, want := len(e.small), len(c.data)/endstreamBlock+1; got != want || cap(e.small) != want || e.large != nil {
+			t.Errorf("%s: %d entries with room for %d, want %d for a file of %d bytes", c.name, got, cap(e.small), want, len(c.data))
+		}
+		if got, most := e.searched.Load(), int64(asked*(endstreamBlock+len(endstreamKeyword))); got > most {
+			t.Errorf("%s: %d bytes searched for %d streams, want at most %d", c.name, got, asked, most)
+		}
+		if got := e.passes.Load(); got != 1 {
+			t.Errorf("%s: %d passes", c.name, got)
+		}
 	}
 }

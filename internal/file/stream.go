@@ -92,55 +92,121 @@ func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaire
 	return start, end, endByKeyword, nil
 }
 
-// endstreams is the index of the endstream keywords of a file: where
-// each begins, in file order. It is made the first time a stream has to
-// be ended by its keyword, in one pass over the file, and searched by
-// halving after that: a file of many streams with a wrong /Length, or
+// endstreams is the index of the endstream keywords of a file. It is
+// made the first time a stream has to be ended by its keyword, in one
+// pass over the file: a file of many streams with a wrong /Length, or
 // with none, costs one pass and not one for each stream.
 //
-// It takes four bytes for a keyword of nine (eight in a file of 4 GiB or
-// more), and nothing in a file whose lengths are right.
+// The file is taken in blocks of endstreamBlock bytes, and the index
+// keeps, for each block, where the first keyword at or after the
+// beginning of the block begins. The first keyword at or after a
+// position is then that of its block, when it is not before the
+// position; or one found in what is left of the block, a search of
+// less than endstreamBlock+8 bytes; or that of the next block.
+//
+// It takes four bytes for each block (eight in a file of 4 GiB or
+// more): 1/64 of the size of the file, whatever the file holds, made at
+// that size at once. It takes nothing in a file whose lengths are right.
 type endstreams struct {
 	once  sync.Once
-	small []uint32 // a file below 4 GiB
-	large []int64
+	block int      // the size of a block; endstreamBlock when 0
+	small []uint32 // a file below 4 GiB; noEndstream for none
+	large []int64  // -1 for none
 	// passes counts the passes made over the file, for the tests: one.
 	passes atomic.Int32
+	// searched counts the bytes searched for a keyword once the index is
+	// made, for the tests: less than a block and a keyword for a stream.
+	searched atomic.Int64
+}
+
+const (
+	// endstreamBlock is the size of the blocks of the endstream index.
+	endstreamBlock = 256
+	// noEndstream is the entry of a block of a file below 4 GiB with no
+	// keyword at or after its beginning: no keyword begins there, the
+	// file being no longer than that.
+	noEndstream = math.MaxUint32
+)
+
+var endstreamKeyword = []byte("endstream")
+
+// make builds the index, in one pass over data.
+func (e *endstreams) make(data []byte) {
+	e.passes.Add(1)
+	if e.block <= 0 {
+		e.block = endstreamBlock
+	}
+	blocks := len(data)/e.block + 1
+	wide := int64(len(data)) > math.MaxUint32
+	if wide {
+		e.large = make([]int64, blocks)
+	} else {
+		e.small = make([]uint32, blocks)
+	}
+	// The blocks up to that of a keyword that have no entry yet have it
+	// as their first.
+	b := 0
+	set := func(upTo int, at int64) {
+		for ; b <= upTo; b++ {
+			if wide {
+				e.large[b] = at
+			} else {
+				e.small[b] = uint32(at)
+			}
+		}
+	}
+	for pos := 0; ; {
+		i := bytes.Index(data[pos:], endstreamKeyword)
+		if i < 0 {
+			break
+		}
+		set((pos+i)/e.block, int64(pos+i))
+		pos += i + len(endstreamKeyword)
+	}
+	if wide {
+		set(blocks-1, -1)
+	} else {
+		set(blocks-1, noEndstream)
+	}
+}
+
+// first returns the entry of block b: where the first keyword at or
+// after its beginning begins, or -1.
+func (e *endstreams) first(b int64) int64 {
+	if e.large != nil {
+		if b >= int64(len(e.large)) {
+			return -1
+		}
+		return e.large[b]
+	}
+	if b >= int64(len(e.small)) || e.small[b] == noEndstream {
+		return -1
+	}
+	return int64(e.small[b])
 }
 
 // next returns where the first endstream keyword at or after start
 // begins in data, or -1 if there is none.
 func (e *endstreams) next(data []byte, start int64) int64 {
-	e.once.Do(func() {
-		e.passes.Add(1)
-		keyword := []byte("endstream")
-		wide := int64(len(data)) > math.MaxUint32
-		for pos := 0; ; {
-			i := bytes.Index(data[pos:], keyword)
-			if i < 0 {
-				return
-			}
-			if wide {
-				e.large = append(e.large, int64(pos+i))
-			} else {
-				e.small = append(e.small, uint32(pos+i))
-			}
-			pos += i + len(keyword)
-		}
-	})
-	if e.large != nil {
-		if i, _ := slices.BinarySearch(e.large, start); i < len(e.large) {
-			return e.large[i]
-		}
+	e.once.Do(func() { e.make(data) })
+	start = max(start, 0)
+	if start >= int64(len(data)) {
 		return -1
 	}
-	if start > math.MaxUint32 {
-		return -1
+	b := start / int64(e.block)
+	at := e.first(b)
+	if at < 0 || at >= start {
+		return at
 	}
-	if i, _ := slices.BinarySearch(e.small, uint32(start)); i < len(e.small) {
-		return int64(e.small[i])
+	// The first keyword of the block is before start: another may begin
+	// in what is left of the block.
+	if to := min((b+1)*int64(e.block)+int64(len(endstreamKeyword))-1, int64(len(data))); start < to {
+		e.searched.Add(to - start)
+		if i := bytes.Index(data[start:to], endstreamKeyword); i >= 0 {
+			return start + int64(i)
+		}
 	}
-	return -1
+	return e.first(b + 1)
 }
 
 // StreamPlace returns where the data of a stream is in the input, as
