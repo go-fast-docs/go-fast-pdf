@@ -34,7 +34,9 @@ type Bound struct {
 type cutCount struct {
 	bound    *Bound
 	n, bytes int64
-	seen     map[string]bool // the ids counted by AddOnce
+	// seen is what AddOnce counted, by id: n and bytes of each, so that
+	// two counts of the same things add up to them once (AddAll).
+	seen map[string][2]int64
 }
 
 // Add counts n things, and bytes, that the bound left out.
@@ -64,13 +66,13 @@ func (c *Cuts) AddOnce(b *Bound, id string, n, bytes int64) {
 		cc = &cutCount{bound: b}
 		c.by[b.Key] = cc
 	}
-	if cc.seen[id] {
+	if _, ok := cc.seen[id]; ok {
 		return
 	}
 	if cc.seen == nil {
-		cc.seen = map[string]bool{}
+		cc.seen = map[string][2]int64{}
 	}
-	cc.seen[id] = true
+	cc.seen[id] = [2]int64{n, bytes}
 	cc.n += n
 	cc.bytes += bytes
 }
@@ -96,23 +98,19 @@ func (c *Cuts) Warnings() []gofastcore.Warning {
 	return out
 }
 
-// AddAll counts what o counted, o's ids included.
+// AddAll counts what o counted. What o counted by an id (AddOnce) and c
+// has counted by the same id is counted once: an object that two pages
+// read is one object, however the pages were read.
 func (c *Cuts) AddAll(o *Cuts) {
 	for _, oc := range o.by {
-		if len(oc.seen) == 0 {
-			c.Add(oc.bound, oc.n, oc.bytes)
-			continue
+		n, bytes := oc.n, oc.bytes
+		for id, was := range oc.seen {
+			n -= was[0]
+			bytes -= was[1]
+			c.AddOnce(oc.bound, id, was[0], was[1])
 		}
-		c.Add(oc.bound, 0, 0)
-		cc := c.by[oc.bound.Key]
-		if cc.seen == nil {
-			cc.seen = map[string]bool{}
-		}
-		for id := range oc.seen {
-			cc.seen[id] = true
-		}
-		cc.n += oc.n
-		cc.bytes += oc.bytes
+		// What o counted by no id.
+		c.Add(oc.bound, n, bytes)
 	}
 }
 
