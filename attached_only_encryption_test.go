@@ -337,3 +337,45 @@ func TestAttachedFileIsWhatEFNames(t *testing.T) {
 		}
 	}
 }
+
+// A file that encrypts only its attached files can still encrypt a
+// stream that names a crypt filter of its own (ISO 32000-1, 7.6.5): a
+// content stream, here. With no password that stream is not read. The
+// document said all the same that the pages of the file "are not
+// encrypted and were read". It says what the encryption dictionary
+// says, with the exception, and the page says that its content was not
+// read.
+func TestLockedFileWithAStreamEncryptedByItself(t *testing.T) {
+	data := effFileOf("secret", "Identity", "Identity", "StdCF", true, "/Type /EmbeddedFile", "/Filter /Crypt /DecodeParms << /Name /StdCF >>")
+	doc, _, err := effRead(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := effWarning(doc, gofastcore.WarnInputUnreadContent)
+	if strings.Contains(said, "are not encrypted and were read") || strings.Contains(said, "its pages") {
+		t.Errorf("the document says %q of a file whose page was not read", said)
+	}
+	if !strings.Contains(said, "but for a stream that names a crypt filter of its own") || !strings.Contains(said, "such a stream was not") ||
+		!strings.Contains(said, "its attached files are encrypted and were not opened (1 attached files)") {
+		t.Errorf("the document says %q; want the exception of a stream with a crypt filter of its own", said)
+	}
+	if len(doc.Parts) != 1 {
+		t.Fatalf("%d parts", len(doc.Parts))
+	}
+	text, why := "", ""
+	for _, b := range doc.Parts[0].Blocks {
+		text += b.Text
+	}
+	for _, w := range doc.Parts[0].Warnings {
+		why += w.Message + "\n"
+	}
+	if text != "" || !strings.Contains(why, "the stream is encrypted and the file was not opened") {
+		t.Errorf("the page has %q and says %q; want no text, and that its stream is encrypted and was not opened", text, why)
+	}
+	// With the password the page is read. (The stream is written in
+	// the clear here, so what is decrypted of it is not its text: the
+	// test is of what is said without the password.)
+	if _, _, err := effRead(data, "secret"); err != nil {
+		t.Errorf("with the password: %v", err)
+	}
+}

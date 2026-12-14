@@ -343,6 +343,13 @@ func (f *File) Warnings() []gofastcore.Warning {
 // document has to know even if it looks at no attached file. n is how
 // many attached files were not opened for it, when they have been gone
 // through, and -1 before that.
+//
+// It says what the encryption dictionary says, and no more: that the
+// streams are not encrypted is the default of the file, which a stream
+// that names a crypt filter of its own does not follow. Such a stream
+// is encrypted, was not read, and says so where it is used; the
+// warning said of every such file that its pages were not encrypted
+// and were read.
 func (f *File) lockedWarning(n int) (gofastcore.Warning, bool) {
 	if f.f == nil {
 		return gofastcore.Warning{}, false
@@ -352,7 +359,7 @@ func (f *File) lockedWarning(n int) (gofastcore.Warning, bool) {
 		return gofastcore.Warning{}, false
 	}
 	msg := "the file is encrypted and was not opened: " + why.Error() +
-		"; its pages, its strings and its streams other than its attached files are not encrypted and were read; its attached files are encrypted and were not opened"
+		"; its strings are not encrypted, nor are its streams other than its attached files, but for a stream that names a crypt filter of its own: what is not encrypted was read, and such a stream was not; its attached files are encrypted and were not opened"
 	if n >= 0 {
 		msg += fmt.Sprintf(" (%d attached files)", n)
 	}
