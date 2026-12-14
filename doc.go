@@ -923,9 +923,9 @@
 //	                          inside an array or a dictionary that are
 //	                          no part of a value, which were read past;
 //	                          the message counts the objects and the
-//	                          places. In a file read by scanning,
-//	                          objects have a string, an array or a
-//	                          dictionary that is not closed where the
+//	                          places. Objects have a string, an
+//	                          array or a dictionary that is not closed
+//	                          where the
 //	                          next object begins nor, as an object
 //	                          ends, anywhere after, and were read as
 //	                          far as there; the message counts them.
@@ -933,7 +933,11 @@
 //	                          severity warning: the file has more such
 //	                          objects than are read past the next one
 //	                          (twice its size, 4,096 objects), and
-//	                          content of those left may be lost. Also, at
+//	                          content of those left may be lost; or the
+//	                          scan of a file whose cross-reference data
+//	                          is unusable read more than 16 times its
+//	                          size and was ended there, and objects of
+//	                          the file may not have been found. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
 //	                          of the rules of XML, and the document type

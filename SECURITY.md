@@ -34,7 +34,10 @@ The library
     attached files): none of it is read, and the document has `pdf.object_unreadable`;
   - so is each attached file: it is a child with `child.failed`;
   - so is the opening of the file (the header, cross-reference and repair of a PDF file, the package of an
-    XPS document): the file is refused with `ErrMalformed`, and the error says "internal error".
+    XPS document): the file is refused with `ErrMalformed`, and the error says "internal error". A panic of
+    a private key that the caller gave to open a file (`Options.Keys`: a `crypto.Decrypter` can be a token
+    or a service) is not one of the library and nothing wrong with the file: it reaches the caller with the
+    value the key raised.
 
   Outside them runs what reads only blocks already made: the comparison of pages for running headers and
   footers, headings and lists. The fuzz targets fail on "internal error", in a warning or in the error of
@@ -55,7 +58,7 @@ The library
     the four things looked for (cross-reference streams, a catalog, an encryption dictionary, object
     streams), the parsing of those that have one, and the look at objects that are not closed where the next
     begins. The bound is enforced: a file made to take more (objects that each say they are all four, around
-    others that are not closed: 16.0 times is the most such a file was made to take) has the scan ended
+    others that are not closed: 16.3 times is the most such a file was made to take) has the scan ended
     there. It is then read by what was found, and the document says, as a warning (`input.repaired`), that
     objects of it may not have been found. A file as writers damage them takes about 7 times.
   - The scan for an object that usable cross-reference data gets wrong or does not name, made once: at

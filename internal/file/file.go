@@ -1286,6 +1286,11 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 	switch e.kind {
 	case entryOffset:
 		s.v, _, what, err = f.parseAtCut(e.off, num)
+		if isGivenUp(err) {
+			// The search for where the object ends was given up: that
+			// is not that the table is wrong about it.
+			return nil, err
+		}
 		if err == nil {
 			var bad bool
 			if s.v, bad = f.decrypt(s.v, num, e.gen, e.off); bad {

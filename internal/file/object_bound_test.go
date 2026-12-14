@@ -246,3 +246,43 @@ func TestObjectsByTableAfterAComment(t *testing.T) {
 		}
 	}
 }
+
+// The scan for where the objects of a file read by its table begin is
+// given up when the reader's function says so: the object is not kept,
+// nor the scan, and it is not looked for as one that the table is wrong
+// about. The next reader makes the scan and has the object.
+func TestHeadsOfAFileByTableGivenUp(t *testing.T) {
+	bodies := make([]string, 3000)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf("(object %d is a string that is never closed\n", 10+i)
+	}
+	data := byTable(bodies)
+	gone := fmt.Errorf("given up")
+	for _, after := range []int{0, 1, 3} {
+		f, err := Open(data, Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, calls := f.View(), 0
+		v.StopBy(func() error {
+			if calls++; calls > after {
+				return gone
+			}
+			return nil
+		})
+		if got := v.Object(500); !got.IsNull() || !v.GaveUp() {
+			t.Errorf("given up at call %d: the reader has %.40v, gave up: %v", after+1, got, v.GaveUp())
+		}
+		if f.objs[500].Load() != nil || f.rec.built.Load() {
+			t.Errorf("given up at call %d: the object is kept: %v; the file was scanned for an object the table is wrong about: %v",
+				after+1, f.objs[500].Load() != nil, f.rec.built.Load())
+		}
+		if ws := warned(f, "the cross-reference data is wrong"); len(ws) != 0 {
+			t.Errorf("given up at call %d: said %v", after+1, ws)
+		}
+		next := f.View()
+		if got := string(next.Object(500).Data); next.GaveUp() || got != bodies[490][1:] {
+			t.Errorf("given up at call %d: the next reader has %q, gave up: %v", after+1, got, next.GaveUp())
+		}
+	}
+}
