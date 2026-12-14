@@ -64,7 +64,9 @@ func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaire
 		return 0, 0, endAsWritten, errors.New("not a stream")
 	}
 	length, ok := f.resolve(stm.Get("Length"), depth+1).Integer()
-	declared := ok && length >= 0 && start+length <= int64(len(f.data))
+	// Compared without adding: a /Length near the greatest integer
+	// added to start is a negative number, which is "inside the file".
+	declared := ok && length >= 0 && length <= int64(len(f.data))-start
 	if declared {
 		// The length is right if endstream follows the data.
 		if e := syntax.SkipSpace(f.data, int(start+length)); syntax.HasPrefixAt(f.data, e, "endstream") {

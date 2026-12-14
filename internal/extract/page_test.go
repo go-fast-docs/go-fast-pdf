@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -440,6 +441,8 @@ func FuzzExtract(f *testing.F) {
 	})
 	rich.Set(3, "<< /Type /Catalog /Pages 4 0 R /OCProperties << /D << /OFF [2 0 R] >> >> >>")
 	f.Add(rich.Bytes())
+	// A content stream that says it is as long as the greatest integer.
+	f.Add(regexp.MustCompile(`/Length \d+`).ReplaceAll(pdftest.OnePage(pdftest.TextPage("Hello, world")), []byte("/Length 9223372036854775807")))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		file, err := file.Open(data, file.Limits{MaxStreamBytes: 1 << 20, MaxPages: 64})
 		if err != nil {

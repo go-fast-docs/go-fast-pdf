@@ -32,12 +32,14 @@ The library
   - so is each image: its block stays without data, and the page has `part.failed`;
   - so is the catalog (document information, outline, page labels, structure tree, the list of
     attached files): none of it is read, and the document has `pdf.object_unreadable`;
-  - so is each attached file: it is a child with `child.failed`.
+  - so is each attached file: it is a child with `child.failed`;
+  - so is the opening of the file (the header, cross-reference and repair of a PDF file, the package of an
+    XPS document): the file is refused with `ErrMalformed`, and the error says "internal error".
 
-  Outside them run the opening of the file (its header, cross-reference and repair, which the fuzz
-  targets `FuzzOpen` and `FuzzRebuild` exercise most), and what reads only blocks already made: the
-  comparison of pages for running headers and footers, headings and lists. The fuzz targets fail on
-  "internal error", so the recovers hide nothing from them.
+  Outside them runs what reads only blocks already made: the comparison of pages for running headers and
+  footers, headings and lists. The fuzz targets fail on "internal error", in a warning or in the error of
+  opening, so the recovers hide nothing from them; `FuzzOpen` and `FuzzRebuild` of `internal/file` call
+  the opening with no recover around it.
 - **stops.** Every loop over something a file decides is bounded, and the context is honoured: between
   pages, every 1,024 operators inside a page, before each content stream and form of a page is decoded,
   and, in `Extract` and `ExtractFile`, every 64 objects while a file whose cross-reference data is unusable

@@ -197,7 +197,21 @@ func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, err
 }
 
 // openBytes is OpenBytes for Extract (open).
-func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore.Options) (*File, error) {
+//
+// A panic while the file is opened, a defect of the library, is an
+// error that says "internal error" and not the end of the process: the
+// file is refused as malformed input. That covers the header of a PDF
+// file, its cross-reference data and the scan for its objects where
+// that is unusable, and the package of an XPS document.
+func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore.Options) (opened *File, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			opened, err = nil, fmt.Errorf("%w: %s while the file was opened", gofastcore.ErrMalformed, internalError(r))
+		}
+	}()
+	if panicHook != nil {
+		panicHook("open")
+	}
 	if opts == nil {
 		opts = &gofastcore.Options{}
 	}

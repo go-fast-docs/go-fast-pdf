@@ -488,6 +488,9 @@ func FuzzOpen(f *testing.F) {
 	f.Add(doc(nil, "BT (x) Tj ET").Bytes())
 	f.Add(doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT (x) Tj ET").Bytes())
 	f.Add(pdftest.Doc(pdftest.DocOptions{Compress: true, Configure: func(b *pdftest.Builder) { b.XRefStream = true }}, pdftest.PageSpec{Content: "q Q"}).Bytes())
+	// An object stream, in a file read by scanning, that says it is as
+	// long as the greatest integer.
+	f.Add(noXRef("14 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length 9223372036854775807 >>\nstream\n15 0 (in the stream)\nendstream\nendobj\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		file, err := Open(data, Limits{MaxStreamBytes: 1 << 20})
 		if err != nil {
