@@ -81,7 +81,7 @@ func hashBefore(t *glyfTables, g, depth int) uint64 {
 	h := newFNV()
 	if contours >= 0 {
 		t2 := glyfTables{glyf: t.glyf, loca: t.loca, long: t.long, n: t.n}
-		sum, _ := t2.outlineOf(g) // an outline of its own: no part is asked for
+		sum, _, _ := t2.outlineOf(g, 0) // an outline of its own: no part is asked for
 		return sum
 	}
 	h.add('C')
@@ -217,5 +217,136 @@ func TestGlyphHashesAreWhatTheyWere(t *testing.T) {
 	}
 	if nonzero < 1000 || zero < 1000 {
 		t.Errorf("%d glyphs with a hash and %d without: the programs do not try both", nonzero, zero)
+	}
+}
+
+// chainProgram is a program of n glyphs that are each made of the next,
+// down to the last, which is end: glyph 0 is the top of the chain.
+func chainProgram(n int, end []byte) []byte {
+	glyphs := make([][]byte, 0, n+1)
+	for i := 0; i < n; i++ {
+		glyphs = append(glyphs, append(u16s(0xFFFF, 0, 0, 0, 0), u16s(0x0001|0x0002, i+1, 0, 0)...))
+	}
+	return glyfProgram(append(glyphs, end), true)
+}
+
+// A program can nest its glyphs as deep as it has glyphs. The parts of
+// a glyph were followed all the way down, a call for each, before the
+// nesting was compared with the eight levels that a glyph may have: a
+// chain of 65,535 glyphs took a stack of 33.8 MiB. They are followed
+// nine deep at most, and the hashes are what they were: the last nine
+// glyphs of the chain have one, and no other.
+func TestCompositeChainIsNotFollowedToItsEnd(t *testing.T) {
+	const n = 65534
+	g, ok := newGlyfTables(sfntTables(chainProgram(n, triangleShort)))
+	if !ok || g.n != n+1 {
+		t.Fatalf("no tables, or %d glyphs", g.n)
+	}
+	for gid := 0; gid <= n; gid++ {
+		if got, want := g.hash(gid, 0) != 0, gid >= n-maxCompositeDepth; got != want {
+			t.Fatalf("glyph %d of a chain of %d: a hash %v, want %v", gid, n, got, want)
+		}
+	}
+	if g.deepest > maxCompositeDepth {
+		t.Errorf("glyphs were asked for %d deep; want %d at most", g.deepest, maxCompositeDepth)
+	}
+	// Asked for from the top is the order that reads the most: each
+	// glyph is first met eight below the one asked for, where it is
+	// cut, then seven below the next, and so on to itself. That is nine
+	// times, the most a glyph is read in any order.
+	if most := (maxCompositeDepth + 1) * (n + 1); g.read > most {
+		t.Errorf("%d glyphs were read for the hashes of %d, want at most %d", g.read, n+1, most)
+	}
+
+	// From the last glyph up, each is hashed once.
+	up, _ := newGlyfTables(sfntTables(chainProgram(n, triangleShort)))
+	for gid := n; gid >= 0; gid-- {
+		if got, want := up.hash(gid, 0) != 0, gid >= n-maxCompositeDepth; got != want {
+			t.Fatalf("from the last, glyph %d: a hash %v, want %v", gid, got, want)
+		}
+	}
+	if up.read != n+1 || up.deepest > maxCompositeDepth {
+		t.Errorf("from the last: %d glyphs read for %d, %d deep", up.read, n+1, up.deepest)
+	}
+}
+
+// A glyph that has no hash asked for from one glyph has one asked for
+// from another, nearer to it, or by itself: what is found on the way
+// down from one glyph is not what the glyph is. Chains of 0 to 12
+// glyphs, ending in an outline, an empty glyph, a glyph that is not
+// there or the chain itself, asked for in every order tried and at
+// every nesting: each hash is what it was, and no glyph is read more
+// than nine times.
+func TestChainHashesFromEveryRoot(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	orders := 0
+	for length := 0; length <= 12; length++ {
+		for _, end := range []string{"outline", "empty", "missing", "itself", "the top"} {
+			var p []byte
+			switch end {
+			case "outline":
+				p = chainProgram(length, triangleShort)
+			case "empty":
+				p = chainProgram(length, nil)
+			case "missing":
+				p = chainProgram(length, append(u16s(0xFFFF, 0, 0, 0, 0), u16s(0x0001|0x0002, length+7, 0, 0)...))
+			case "itself":
+				p = chainProgram(length, append(u16s(0xFFFF, 0, 0, 0, 0), u16s(0x0001|0x0002, length, 0, 0)...))
+			case "the top":
+				p = chainProgram(length, append(u16s(0xFFFF, 0, 0, 0, 0), u16s(0x0001|0x0002, 0, 0, 0)...))
+			}
+			ref, ok := newGlyfTables(sfntTables(p))
+			if !ok {
+				t.Fatal("no tables")
+			}
+			n := ref.n
+			want := make([][]uint64, n)
+			for g := range want {
+				for depth := 0; depth <= maxCompositeDepth+1; depth++ {
+					want[g] = append(want[g], hashBefore(&ref, g, depth))
+				}
+			}
+			type ask struct{ g, depth int }
+			var asks [][]ask
+			top := make([]ask, n)
+			for g := range top {
+				top[g] = ask{g, 0}
+			}
+			asks = append(asks, top) // from the top of the chain down
+			last := make([]ask, n)
+			for g := range last {
+				last[g] = ask{n - 1 - g, 0}
+			}
+			asks = append(asks, last) // from its end up
+			for range 24 {
+				// In no order, and at every nesting, each several times.
+				var o []ask
+				for range 3 * n {
+					o = append(o, ask{rng.Intn(n), rng.Intn(maxCompositeDepth + 2)})
+				}
+				if rng.Intn(2) == 0 {
+					for i := range o {
+						o[i].depth = 0
+					}
+				}
+				asks = append(asks, o)
+			}
+			for _, order := range asks {
+				orders++
+				g, _ := newGlyfTables(sfntTables(p))
+				for i, a := range order {
+					if got := g.hash(a.g, a.depth); got != want[a.g][a.depth] {
+						t.Fatalf("a chain of %d ending in %s: glyph %d asked for at %d, as number %d of %v: %x, was %x",
+							length, end, a.g, a.depth, i, order, got, want[a.g][a.depth])
+					}
+				}
+				if most := (maxCompositeDepth + 1) * n; g.read > most || g.deepest > maxCompositeDepth {
+					t.Fatalf("a chain of %d ending in %s: %d glyphs read for %d, %d deep", length, end, g.read, n, g.deepest)
+				}
+			}
+		}
+	}
+	if orders < 1000 {
+		t.Errorf("%d orders tried", orders)
 	}
 }

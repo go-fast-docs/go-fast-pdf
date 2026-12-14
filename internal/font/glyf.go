@@ -28,10 +28,15 @@ type glyfTables struct {
 	// memo holds the hash of each glyph hashed so far, made at the first
 	// one: a glyph that is a part of many others is hashed once, so
 	// hashing every glyph of a program costs its size, not the product
-	// of the parts of its nested glyphs.
+	// of the parts of its nested glyphs. A glyph whose parts nest past
+	// maxCompositeDepth from where it was asked for is hashed again
+	// when it is asked for nearer the top, which it can be
+	// maxCompositeDepth times more: a glyph is read nine times at most.
 	memo []glyphHash
-	// read counts the glyphs whose data was read to hash them.
-	read int
+	// read counts the glyphs whose data was read to hash them, and
+	// deepest is the deepest nesting that a glyph was asked for at: for
+	// the tests.
+	read, deepest int
 }
 
 // glyphHash is what is kept of the hash of one glyph.
@@ -43,14 +48,21 @@ type glyphHash struct {
 	// levels is how many glyphs made of others are nested in it: 0 for
 	// a glyph with an outline of its own.
 	levels int32
-	// state says whether sum is known (hashDone) or being made
-	// (hashOpen), which a glyph met among its own parts is.
+	// state says whether sum is known (hashDone), being made (hashOpen),
+	// which a glyph met among its own parts is, or not known because
+	// the parts of the glyph nest past maxCompositeDepth from where it
+	// was asked for (hashCut).
 	state uint8
+	// cut, of a glyph that is hashCut, is the least nesting it was
+	// asked for at: asked for there or deeper it has no hash, and
+	// nearer the top it is hashed again.
+	cut uint8
 }
 
 const (
 	hashOpen uint8 = iota + 1
 	hashDone
+	hashCut
 )
 
 func newGlyfTables(tables map[string][]byte) (glyfTables, bool) {
@@ -107,39 +119,60 @@ func (t *glyfTables) hash(g, depth int) uint64 {
 	if g < 0 || g >= t.n || depth > maxCompositeDepth {
 		return 0
 	}
-	sum, levels := t.outline(g)
+	sum, levels, _ := t.outline(g, depth)
 	if depth+levels > maxCompositeDepth {
 		return 0
 	}
 	return sum
 }
 
-// outline returns the hash of the outline of glyph g of the program, and
-// how many glyphs made of others are nested in it. Each glyph is hashed
-// once (memo). A glyph that is among its own parts has the hash 0, as
-// have the glyphs it is a part of.
-func (t *glyfTables) outline(g int) (sum uint64, levels int) {
+// outline returns the hash of the outline of glyph g of the program,
+// asked for at depth levels of nesting, and how many glyphs made of
+// others are nested in it. A glyph that is among its own parts has the
+// hash 0, as have the glyphs it is a part of.
+//
+// The parts of a glyph are followed no deeper than maxCompositeDepth: a
+// program can nest its glyphs as deep as it has glyphs, 65,535, and
+// following them all the way down took a call for each. whole is false
+// when the parts of the glyph nest deeper than that from depth: it has
+// no hash there, sum is 0, and what it is nearer the top is not known.
+// That is kept as it is (hashCut), and not as the hash of the glyph:
+// asked for nearer the top, the glyph is hashed again. A glyph whose
+// parts were all followed is hashed once (hashDone).
+func (t *glyfTables) outline(g, depth int) (sum uint64, levels int, whole bool) {
+	if depth > maxCompositeDepth {
+		return 0, 0, false
+	}
 	if t.memo == nil {
 		t.memo = make([]glyphHash, t.n)
 	}
 	switch m := &t.memo[g]; m.state {
 	case hashDone:
-		return m.sum, int(m.levels)
+		return m.sum, int(m.levels), true
 	case hashOpen:
-		return 0, 0
+		return 0, 0, true
+	case hashCut:
+		if depth >= int(m.cut) {
+			return 0, 0, false
+		}
 	}
+	t.deepest = max(t.deepest, depth)
 	t.memo[g].state = hashOpen
-	sum, levels = t.outlineOf(g)
-	t.memo[g] = glyphHash{sum: sum, levels: int32(levels), state: hashDone}
-	return sum, levels
+	sum, levels, whole = t.outlineOf(g, depth)
+	if whole {
+		t.memo[g] = glyphHash{sum: sum, levels: int32(levels), state: hashDone}
+	} else {
+		t.memo[g] = glyphHash{state: hashCut, cut: uint8(depth)}
+	}
+	return sum, levels, whole
 }
 
-// outlineOf is outline for a glyph not hashed yet.
-func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
+// outlineOf is outline for a glyph not hashed yet, or not from depth.
+func (t *glyfTables) outlineOf(g, depth int) (sum uint64, levels int, whole bool) {
 	t.read++
 	d := t.data(g)
 	if len(d) < 10 {
-		return 0, 0
+		return 0, 0, true
 	}
 	contours := int(int16(binary.BigEndian.Uint16(d)))
 	h := newFNV()
@@ -148,7 +181,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 		h.add(contours)
 		p := 10
 		if contours == 0 || p+2*contours+2 > len(d) {
-			return 0, 0
+			return 0, 0, true
 		}
 		points := 0
 		for i := 0; i < contours; i++ {
@@ -158,21 +191,21 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 			points = end + 1
 		}
 		if points > maxGlyphPoints {
-			return 0, 0
+			return 0, 0, true
 		}
 		p += 2 + int(binary.BigEndian.Uint16(d[p:])) // the instructions
 		// The flags, then the x coordinates, then the y ones.
 		flags := make([]byte, 0, points)
 		for len(flags) < points {
 			if p >= len(d) {
-				return 0, 0
+				return 0, 0, true
 			}
 			f := d[p]
 			p++
 			n := 1
 			if f&8 != 0 {
 				if p >= len(d) {
-					return 0, 0
+					return 0, 0, true
 				}
 				n += int(d[p])
 				p++
@@ -188,7 +221,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 				switch {
 				case f&short != 0:
 					if p >= len(d) {
-						return 0, 0
+						return 0, 0, true
 					}
 					if f&same != 0 {
 						v += int(d[p])
@@ -198,7 +231,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 					p++
 				case f&same == 0:
 					if p+2 > len(d) {
-						return 0, 0
+						return 0, 0, true
 					}
 					v += int(int16(binary.BigEndian.Uint16(d[p:])))
 					p += 2
@@ -217,15 +250,18 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 		p := 10
 		for more := true; more; {
 			if p+4 > len(d) {
-				return 0, 0
+				return 0, 0, true
 			}
 			flags := binary.BigEndian.Uint16(d[p:])
-			part, below := uint64(0), 0
+			part, below, all := uint64(0), 0, true
 			if pg := int(binary.BigEndian.Uint16(d[p+2:])); pg < t.n {
-				part, below = t.outline(pg)
+				part, below, all = t.outline(pg, depth+1)
 			}
 			if part == 0 {
-				return 0, 0
+				// A part with no hash: the glyph has none. Whether that
+				// is so wherever the glyph is asked for is what the
+				// part says of itself.
+				return 0, 0, all
 			}
 			levels = max(levels, below+1)
 			p += 4
@@ -235,7 +271,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 			var a1, a2 int
 			if flags&1 != 0 {
 				if p+4 > len(d) {
-					return 0, 0
+					return 0, 0, true
 				}
 				a1, a2 = int(binary.BigEndian.Uint16(d[p:])), int(binary.BigEndian.Uint16(d[p+2:]))
 				if flags&2 != 0 {
@@ -244,7 +280,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 				p += 4
 			} else {
 				if p+2 > len(d) {
-					return 0, 0
+					return 0, 0, true
 				}
 				a1, a2 = int(d[p]), int(d[p+1])
 				if flags&2 != 0 {
@@ -266,7 +302,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 			h.add(scales)
 			for ; scales > 0; scales-- {
 				if p+2 > len(d) {
-					return 0, 0
+					return 0, 0, true
 				}
 				h.add(int(int16(binary.BigEndian.Uint16(d[p:]))))
 				p += 2
@@ -277,7 +313,7 @@ func (t *glyfTables) outlineOf(g int) (sum uint64, levels int) {
 	if h == 0 {
 		h = 1
 	}
-	return uint64(h), levels
+	return uint64(h), levels, true
 }
 
 // OutlineHashes returns the hash of the outline of each glyph of a
