@@ -130,14 +130,20 @@
 // that namespace its default. Relationships that are whole and name the
 // main part of a document of another kind (an Office document, a Visio
 // drawing, a 3MF model) say what the package is, and it is not read by
-// the names of its parts. Relationships of the package that break off after they
+// the names of its parts; neither is one whose relationships are whole
+// and lead to a part that it holds by a relationship that is none of
+// XPS and none of the package relationships of the Open Packaging
+// Conventions. Relationships of the package that break off after they
 // name that part are read up to the damage (input.stream_damaged). A zip
 // archive in which none of this finds a document is read as a PDF file,
 // which a zip archive can hold unpacked, and when it is none either it
 // is refused as a zip archive that holds no XPS document:
 // ErrUnsupported, or ErrMalformed when the archive is cut short. So is
 // a whole archive in which nothing but the name or the content type of
-// a part says XPS and no page is found by it. The message says what is
+// a part says XPS and no page is found by it; a part that lists
+// documents or pages and has the root element of one says XPS, and
+// such a package with no page is a malformed XPS document. The message
+// says what is
 // the case: no relationships part, relationships that name no fixed
 // representation, the main part of a document of another kind, or
 // parts that lead to no page. The
