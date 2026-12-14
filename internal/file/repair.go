@@ -93,40 +93,47 @@ func scanHeaders(data []byte, pos, maxObjects int, stop func() error, yield func
 		}
 		k := pos + i
 		pos = k + 3
-		// The keyword must end here ("object" does not count) and be
-		// preceded by white space ("endobj" does not count).
-		if k+3 < len(data) && syntax.IsRegular(data[k+3]) {
-			continue
-		}
-		j := k
-		for j > 0 && syntax.IsSpace(data[j-1]) {
-			j--
-		}
-		if j == k {
-			continue
-		}
-		gen, j, ok := digitsBefore(data, j, 5)
-		if !ok {
-			continue
-		}
-		sep := j
-		for j > 0 && syntax.IsSpace(data[j-1]) {
-			j--
-		}
-		if j == sep {
-			continue
-		}
-		num, j, ok := digitsBefore(data, j, 10)
-		if !ok || (j > 0 && syntax.IsRegular(data[j-1])) {
-			continue
-		}
-		if num <= 0 || num >= int64(maxObjects) {
-			continue
-		}
-		if !yield(found{num: num, gen: uint16(min(gen, 65535)), off: int64(j)}) {
+		if o, ok := headerBefore(data, k, maxObjects); ok && !yield(o) {
 			return nil
 		}
 	}
+}
+
+// headerBefore returns the object header whose keyword obj is at k, if
+// there is one: a number, a generation and the keyword, separated by
+// white space and standing on their own.
+func headerBefore(data []byte, k, maxObjects int) (found, bool) {
+	// The keyword must end here ("object" does not count) and be
+	// preceded by white space ("endobj" does not count).
+	if k+3 < len(data) && syntax.IsRegular(data[k+3]) {
+		return found{}, false
+	}
+	j := k
+	for j > 0 && syntax.IsSpace(data[j-1]) {
+		j--
+	}
+	if j == k {
+		return found{}, false
+	}
+	gen, j, ok := digitsBefore(data, j, 5)
+	if !ok {
+		return found{}, false
+	}
+	sep := j
+	for j > 0 && syntax.IsSpace(data[j-1]) {
+		j--
+	}
+	if j == sep {
+		return found{}, false
+	}
+	num, j, ok := digitsBefore(data, j, 10)
+	if !ok || (j > 0 && syntax.IsRegular(data[j-1])) {
+		return found{}, false
+	}
+	if num <= 0 || num >= int64(maxObjects) {
+		return found{}, false
+	}
+	return found{num: num, gen: uint16(min(gen, 65535)), off: int64(j)}, true
 }
 
 // digitsBefore reads the run of at most max digits that ends at end and
@@ -147,9 +154,13 @@ func digitsBefore(data []byte, end, max int) (value int64, start int, ok bool) {
 
 // mentions reports whether the first part of the object at off, up to
 // its stream data or its end, contains the given name. It is a cheap
-// test that spares parsing every object of a large file.
-func (f *File) mentions(off int64, name string) bool {
-	window := f.data[off:min(int64(len(f.data)), off+1024)]
+// test that spares parsing every object of a large file. The object
+// ends at next at the latest, where the header after it begins: the
+// test looks at no more, so that a pass over the objects of a file
+// looks at each byte once, however short the objects are.
+func (f *File) mentions(off, next int64, name string) bool {
+	window := f.data[off:min(int64(len(f.data)), off+1024, max(next, off))]
+	f.rec.scan.looked.Add(int64(len(window)))
 	if i := bytes.Index(window, []byte("stream")); i >= 0 {
 		window = window[:i]
 	}
@@ -184,6 +195,11 @@ type scanned struct {
 	// searched counts the bytes searched for a header past those kept,
 	// for the tests.
 	searched atomic.Int64
+	// looked counts the bytes that the scan itself looked at: the two
+	// passes that find the headers, the search for the trailers, and
+	// the beginnings of the objects that are tested for what they say
+	// they are (mentions).
+	looked atomic.Int64
 
 	// mu guards from and to, the last search for a header past those
 	// kept: no header begins after from and before to, where one does,
@@ -196,6 +212,10 @@ type scanned struct {
 
 	past past
 }
+
+// work is what the scan and the reading of the objects it found have
+// cost so far: the bytes parsed, searched and looked at, added.
+func (s *scanned) work() int64 { return s.parsed.Load() + s.searched.Load() + s.looked.Load() }
 
 // headsKept is how many headers are kept of a file of size bytes.
 func headsKept(size int) int { return max(1<<16, size/32) }
@@ -479,6 +499,34 @@ func headerAt(data []byte, at, maxObjects int) bool {
 	return i+3 >= len(data) || !syntax.IsRegular(data[i+3])
 }
 
+// headerWithin reports whether the header of an object begins after
+// off and before end, where the object whose header begins at off was
+// read to: text that reads as a header, in a string of the object, or
+// the header of the object after it, which the object runs into. The
+// bytes looked at are those of the object, and the digits and white
+// space after it, which a header that begins in it can go on in.
+func headerWithin(data []byte, off int64, end, maxObjects int) bool {
+	if int64(end) <= off {
+		return false
+	}
+	to := end
+	for to < len(data) && (syntax.IsSpace(data[to]) || data[to] >= '0' && data[to] <= '9') {
+		to++
+	}
+	to = min(len(data), to+4) // obj, and what follows it
+	for pos := int(off) + 1; ; {
+		i := bytes.Index(data[pos:to], []byte("obj"))
+		if i < 0 {
+			return false
+		}
+		k := pos + i
+		pos = k + 3
+		if o, ok := headerBefore(data, k, maxObjects); ok && o.off > off {
+			return o.off < int64(end)
+		}
+	}
+}
+
 // stopped asks, for one in 64 of the steps of a loop, counted by n,
 // whether the reading was given up, and returns the error of that.
 func (f *File) stopped(n int) error {
@@ -527,9 +575,13 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 	var candidates []candidate
 	keyword := []byte("trailer")
 	next := bytes.Index(f.data, keyword)
+	f.rec.scan.looked.Add(int64(len(f.data))) // for the keyword, all in all
 	for n := 0; next >= 0; n++ {
 		if err := f.stopped(n); err != nil {
 			return syntax.Value{}, err
+		}
+		if f.spent() {
+			break
 		}
 		at := next + len(keyword)
 		// A trailer dictionary ends before the next trailer keyword and
@@ -558,7 +610,10 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 		if err := f.stopped(n); err != nil {
 			return syntax.Value{}, err
 		}
-		if !f.mentions(o.off, "/XRef") {
+		if f.spent() {
+			break
+		}
+		if !f.mentions(o.off, nextOff(objects, n), "/XRef") {
 			continue
 		}
 		if v, err := f.parseAt(o.off, o.num); err == nil && v.Kind == syntax.Stream && v.Get("Type").IsName("XRef") {
@@ -581,8 +636,11 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 			if err := f.stopped(i); err != nil {
 				return syntax.Value{}, err
 			}
+			if f.spent() {
+				break
+			}
 			o := objects[i]
-			if !f.mentions(o.off, "/Catalog") {
+			if !f.mentions(o.off, nextOff(objects, i), "/Catalog") {
 				continue
 			}
 			if v, err := f.parseAt(o.off, o.num); err == nil && v.Kind == syntax.Dict && v.Get("Type").IsName("Catalog") {
@@ -599,8 +657,11 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 			if err := f.stopped(i); err != nil {
 				return syntax.Value{}, err
 			}
+			if f.spent() {
+				break
+			}
 			o := objects[i]
-			if !f.mentions(o.off, "/Standard") {
+			if !f.mentions(o.off, nextOff(objects, i), "/Standard") {
 				continue
 			}
 			v, err := f.parseAt(o.off, o.num)
@@ -652,7 +713,10 @@ func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 		if err := f.stopped(n); err != nil {
 			return nil, err
 		}
-		if !f.mentions(o.off, "/ObjStm") {
+		if f.spent() {
+			break
+		}
+		if !f.mentions(o.off, nextOff(objects, n), "/ObjStm") {
 			continue
 		}
 		s, _, err := f.objStmAt(o, depth)
@@ -670,6 +734,45 @@ func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 		}
 	}
 	return index, nil
+}
+
+// nextOff returns where the header after that of objects[i] begins, of
+// the objects of a scan, in file order: the end of the file, as far as
+// a test of a few bytes goes, after the last.
+func nextOff(objects []found, i int) int64 {
+	if i+1 < len(objects) {
+		return objects[i+1].off
+	}
+	return math.MaxInt64
+}
+
+// scanWork is how many times the size of a file its opening by a scan
+// (rebuild) may parse and search, bytes parsed and bytes searched
+// added: the two passes that find the headers, the search for the
+// trailers, a look at the beginning of each object for each of the
+// four things that are looked for (cross-reference streams, a catalog,
+// an encryption dictionary, object streams), the parsing of those
+// that have one, and of the objects not closed where the next begins
+// (closes). A file made of objects that each say they are all four,
+// around others that are not closed, takes more: the scan then ends
+// what it is looking for, the file is read by what was found, and it
+// says that objects of it may not have been found (spent). What is
+// under way when the bound is reached is finished: one object more.
+var scanWork int64 = 16
+
+// spent reports whether the opening of the file by a scan has parsed
+// and searched more than scanWork times its size, and notes it. It
+// says so only while a file is opened by a scan, which one goroutine
+// does: what is found is the same every time.
+func (f *File) spent() bool {
+	if !f.rebuilding {
+		return false
+	}
+	s := &f.rec.scan
+	if !f.rec.spent && s.work() > scanWork*int64(len(f.data)) {
+		f.rec.spent = true
+	}
+	return f.rec.spent
 }
 
 // objStmAt loads the object stream whose header the scan found. It is
@@ -703,6 +806,10 @@ func (f *File) rebuild() error {
 		return malformed("the file contains no objects")
 	}
 	f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
+	f.rec.scan.looked.Add(2 * int64(len(f.data))) // the two passes for the headers
+	f.rec.scanned.Store(true)
+	f.rebuilding = true
+	defer func() { f.rebuilding = false }()
 	// First the objects found directly, which is enough to read the
 	// trailer and the encryption dictionary; then, with decryption in
 	// place, the objects inside object streams.
@@ -755,6 +862,9 @@ func (f *File) rebuild() error {
 		if err := f.stopped(n); err != nil {
 			return err
 		}
+		if f.spent() {
+			break
+		}
 		if v := f.Object(num); v.Kind == syntax.Dict && v.Get("Type").IsName("Catalog") {
 			f.trailer.List = append([]syntax.Value{{Kind: syntax.Name, Data: []byte("Root")}, {Kind: syntax.Ref, N: num}}, f.trailer.List...)
 			return nil
@@ -800,7 +910,13 @@ type recovery struct {
 	mu     sync.Mutex
 	built  atomic.Bool
 	gaveUp error
-	index  map[int64]located
+	// scanned is set once scan holds where the headers of the file
+	// begin (rebuild, index, heads).
+	scanned atomic.Bool
+	// spent is set when the opening of the file by a scan reached its
+	// bound of work (File.spent).
+	spent bool
+	index map[int64]located
 	// used is what building index used and found, through a view of its
 	// own: every object stream of the file, as far as the limit goes.
 	used *Record
@@ -831,7 +947,11 @@ func (f *File) index() error {
 	var index map[int64]located
 	var used *Record
 	if err == nil {
-		f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
+		if !f.rec.scanned.Load() {
+			f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
+			f.rec.scanned.Store(true)
+		}
+		f.rec.scan.looked.Add(2 * int64(len(f.data)))
 		used = f.Record(func(v *File) {
 			v.log.stop = stop
 			index, err = v.locate(objects, noResolve)
@@ -845,6 +965,39 @@ func (f *File) index() error {
 	}
 	f.rec.index, f.rec.used = index, used
 	f.rec.built.Store(true)
+	return nil
+}
+
+// heads makes sure that where the headers of the objects of the file
+// begin is known (rec.scan): by a scan of the file, made for the first
+// object that is not closed within longObject bytes, or that holds
+// what reads as a header (parseAtCut). A file read by its
+// cross-reference data whose objects are all closed, with no such
+// text in them, is never scanned. The error is that of a reading given
+// up: nothing is kept then, and the next reader that needs the scan
+// makes it.
+func (f *File) heads() error {
+	if f.rec.scanned.Load() {
+		return nil
+	}
+	f.rec.mu.Lock()
+	defer f.rec.mu.Unlock()
+	if f.rec.scanned.Load() {
+		return nil
+	}
+	if f.rec.gaveUp != nil {
+		return givenUp{f.rec.gaveUp}
+	}
+	objects, err := scanObjectsStop(f.data, f.limits.MaxObjects, f.stopper())
+	if err != nil {
+		if f.stop != nil {
+			f.rec.gaveUp = err
+		}
+		return f.gaveUp(err)
+	}
+	f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
+	f.rec.scan.looked.Add(2 * int64(len(f.data)))
+	f.rec.scanned.Store(true)
 	return nil
 }
 

@@ -46,20 +46,40 @@ The library
   is scanned for its objects (`Open`, which takes no context, is not stopped there). The same holds while a
   file is scanned for an object that its cross-reference data gets wrong or does not name: while the file is
   opened the error of the context is the error of the opening, and after that a page that is given up gives up
-  the scan it set off, which the next page that needs it makes. What a scan parses is bounded by the size of
-  the file: at most five times it, for all the passes of the scan and one reading of each object. An object
-  that the scan found is parsed no further than the next object it found, unless it is not closed there
-  and closes further on as an object does (a string can hold what reads as the header of an object): it is
-  then read to where it closes. What is parsed past the next object is bounded for the file, by twice its
-  size and by 4,096 objects, used in file order; past that, objects are read as far as the next object, and
-  the document says, as a warning, that content of theirs may be lost.
+  the scan it set off, which the next page that needs it makes. The search for the next object past those
+  whose place is kept, and the look at the objects that are not closed where the next begins, ask the same.
 
-  One cost is not bounded by the size of the file. An object that is reached through cross-reference data
-  that is usable, and that opens a string, an array or a dictionary and never closes it, is parsed to the
-  end of the file; a file of many such objects costs their number times its size. 8,000 of them in a file
-  of 534 KB take 1.3 seconds on one core, and twice as many four times that. Where such an object should
-  end is not known without the scan, which a file with usable cross-reference data is not given: bounding
-  it means finding, for every object of every file, where the next one begins. The context is looked at
+  What reading the objects of a file costs is bounded by its size, in bytes parsed and bytes searched, added:
+  - Opening a file by scanning it: at most 16 times its size, and one object more. That is the two passes
+    that find the objects, the search for the trailers, a look at the beginning of each object for each of
+    the four things looked for (cross-reference streams, a catalog, an encryption dictionary, object
+    streams), the parsing of those that have one, and the look at objects that are not closed where the next
+    begins. The bound is enforced: a file made to take more (objects that each say they are all four, around
+    others that are not closed: 16.0 times is the most such a file was made to take) has the scan ended
+    there. It is then read by what was found, and the document says, as a warning (`input.repaired`), that
+    objects of it may not have been found. A file as writers damage them takes about 7 times.
+  - The scan for an object that usable cross-reference data gets wrong or does not name, made once: at
+    most 11 times its size (6.0 is the most a file was made to take).
+  - After that, reading every object once: at most 8 times its size (2.4 is the most a file was made to
+    take). An object that is read again, because it is numbered beyond what the cross-reference data covers
+    and is not kept, costs what it holds again.
+
+  An object is parsed no further than the next object, unless it is not closed there and closes further on
+  as an object does (a string can hold what reads as the header of an object): it is then read to where it
+  closes. What is parsed past the next object is bounded for the file, by twice its size and by 4,096
+  objects, used in file order; past that, objects are read as far as the next object, and the document
+  says, as a warning, that content of theirs may be lost. This holds for a file read by scanning and for one
+  read by its cross-reference data. An object that usable cross-reference data leads to, and that opens a
+  string, an array or a dictionary and never closes it, was parsed to the end of the file, and a file of
+  many of them cost their number times its size (8,000 in 534 KB: 1.3 seconds on one core). A file read by
+  its cross-reference data is scanned for where its objects begin, once, when an object of it is first found
+  not closed within 1 MiB, or holding what reads as the header of an object; a file whose objects are
+  closed, with no such text in them, is not scanned and is read as before.
+
+  One cost is not bounded by the size of the file. The objects inside an object stream have no headers:
+  one that opens a string, an array or a dictionary and never closes it is parsed to the end of the decoded
+  stream, and a stream of many of them costs their number times its decoded size, which
+  `MaxDecodedBytes` bounds for one stream and nothing bounds for their number. The context is looked at
   between such objects only where the list above says, and a caller that reads untrusted files should
   bound the time of a call from outside as well.
 - **bounds its memory** by the limits below. Each is a number that a caller can lower.

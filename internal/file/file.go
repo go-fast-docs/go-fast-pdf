@@ -150,6 +150,8 @@ type core struct {
 	// stop, while a file is opened, says whether the reading was given
 	// up (OpenStop): it is asked while the file is scanned.
 	stop func() error
+	// rebuilding is set while the file is opened by a scan (rebuild).
+	rebuilding bool
 	// password is what the caller gave to open an encrypted file, and
 	// keys the private keys for a file encrypted for a certificate.
 	password string
@@ -285,6 +287,10 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 	}
 	f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
 		"the cross-reference data is unusable; the objects were found by scanning the file")
+	if f.rec.spent {
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputRepaired, fmt.Sprintf(
+			"the scan of the file for its objects read more than %d times its size, and was ended there: the file is read by what was found, and objects of it may not have been found", scanWork))
+	}
 	return f.finish(), nil
 }
 
@@ -956,18 +962,89 @@ var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, p
 // numbered num, rather than counting it: that it had more elements than
 // maxElems, and was cut there, and where bytes of it were read past.
 //
-// In a file read by scanning, the object at an offset is one the scan
-// found, and ends where the next one begins (scanned.end).
+// An object ends where the header of the next one begins, at the
+// latest, unless it closes further on as an object does (parseBounded):
+// in a file read by scanning, and in one read by its cross-reference
+// data. An object that opens a string and never closes it was read to
+// the end of the file when a table led to it, and a file of them cost
+// their number times its size.
+//
+// Where the next header begins is known from a scan of the file, which
+// a file with sound objects does not need: an object that is closed
+// within longObject bytes, and holds nothing that reads as a header, is
+// closed before the next header, and is read as it stands. The first
+// object that is not makes the scan (heads); from then on every object
+// is read by it. What an object is does not depend on which was read
+// first: the two ways give the same.
 func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
-	end := len(f.data)
-	if f.rebuilt && offset >= 0 {
-		var err error
-		if end, err = f.rec.scan.end(offset, f.stopper()); err != nil {
+	if offset < 0 || offset >= int64(len(f.data)) {
+		return f.parseBounded(offset, want, len(f.data)) // the error of that
+	}
+	if f.rebuilt {
+		// The offset is that of a header the scan found.
+		end, err := f.rec.scan.end(offset, f.stopper())
+		if err != nil {
 			return syntax.Value{}, 0, faults{}, f.gaveUp(err)
 		}
+		return f.parseBounded(offset, want, end)
 	}
-	return f.parseBounded(offset, want, end)
+	// The offset is one the cross-reference data gives: white space or
+	// a comment can come before the header there, and the header is
+	// what the parser reads as one. Where it is, is where its keyword
+	// is: the next header is the first that begins after that.
+	var keyword int64
+	if !f.rec.scanned.Load() {
+		end := int(min(int64(len(f.data)), offset+longObject))
+		v, num, found, pos, kw, err := f.parseFrom(offset, want, end)
+		if err != nil {
+			return v, num, found, err
+		}
+		if !found.short && (pos < end || end == len(f.data)) && !headerWithin(f.data, int64(kw), pos, f.limits.MaxObjects) {
+			return v, num, found, nil
+		}
+		if err := f.heads(); err != nil {
+			return syntax.Value{}, 0, faults{}, err
+		}
+		keyword = int64(kw)
+	} else {
+		var ok bool
+		if keyword, ok = f.keywordAt(offset); !ok {
+			return f.parseBounded(offset, want, len(f.data)) // the error of that
+		}
+	}
+	end, err := f.rec.scan.end(keyword, f.stopper())
+	if err != nil {
+		return syntax.Value{}, 0, faults{}, f.gaveUp(err)
+	}
+	// The object is known to the scan by where its header begins.
+	key := keyword
+	if o, ok := headerBefore(f.data, int(keyword), f.limits.MaxObjects); ok {
+		key = o.off
+	}
+	return f.parseBoundedAt(offset, key, want, end)
 }
+
+// keywordAt returns where the keyword obj of the header at offset is,
+// as the parser reads the header there.
+func (f *File) keywordAt(offset int64) (int64, bool) {
+	p := syntax.NewParser(f.data, int(offset), f.limits.MaxNesting)
+	for range 2 {
+		if v, err := p.Object(); err != nil || v.Kind != syntax.Int {
+			return 0, false
+		}
+	}
+	if kw, err := p.Object(); err != nil || kw.Kind != syntax.Keyword || !kw.Equal("obj") {
+		return 0, false
+	}
+	return int64(p.Pos()) - 3, true
+}
+
+// longObject is how far an object of a file read by its cross-reference
+// data is read before the file is scanned for the headers of its
+// objects (parseAtCut): an object that is not closed by then is either
+// very long or not closed at all, and where the next header begins
+// says which.
+const longObject = 1 << 20
 
 // parseBounded is parseAtCut of an object that ends at end at the
 // latest, which is where the next header that a scan found begins, or
@@ -975,12 +1052,20 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 // when it closes further on (File.closes); nothing past end is parsed
 // as part of the object otherwise.
 func (f *File) parseBounded(offset int64, want int64, end int) (v syntax.Value, num int64, found faults, err error) {
+	return f.parseBoundedAt(offset, offset, want, end)
+}
+
+// parseBoundedAt is parseBounded of the object read from offset whose
+// header the scan found at key: the same place in a file read by
+// scanning, and after offset where the cross-reference data leads to
+// white space or a comment before the header.
+func (f *File) parseBoundedAt(offset, key int64, want int64, end int) (v syntax.Value, num int64, found faults, err error) {
 	v, num, found, _, err = f.parseTo(offset, want, end)
 	if !found.short || end >= len(f.data) {
 		found.short = false // the end of the file is no bound
 		return v, num, found, err
 	}
-	to, how, err := f.closes(offset)
+	to, how, err := f.closes(key)
 	if err != nil {
 		return syntax.Value{}, 0, faults{}, err
 	}
@@ -999,11 +1084,18 @@ func (f *File) parseBounded(offset int64, want int64, end int) (v syntax.Value, 
 // dictionary of it was not closed at end, and pos where the parser
 // stopped.
 func (f *File) parseTo(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, pos int, _ error) {
+	v, num, found, pos, _, err := f.parseFrom(offset, want, end)
+	return v, num, found, pos, err
+}
+
+// parseFrom is parseTo, and says where the keyword obj of the header
+// was read.
+func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, pos, keyword int, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
-		return syntax.Value{}, 0, faults{}, 0, fmt.Errorf("offset %d is outside the file", offset)
+		return syntax.Value{}, 0, faults{}, 0, 0, fmt.Errorf("offset %d is outside the file", offset)
 	}
 	p := syntax.NewParser(f.data[:end], int(offset), f.limits.MaxNesting)
-	if end < len(f.data) || f.rebuilt {
+	if f.rebuilt || f.rec.scanned.Load() {
 		defer func() { f.rec.scan.parsed.Add(int64(p.Pos()) - offset) }()
 	}
 	n, err1 := p.Object()
@@ -1011,30 +1103,31 @@ func (f *File) parseTo(offset int64, want int64, end int) (_ syntax.Value, num i
 	kw, err3 := p.Object()
 	if err1 != nil || err2 != nil || err3 != nil || n.Kind != syntax.Int || gen.Kind != syntax.Int ||
 		kw.Kind != syntax.Keyword || !kw.Equal("obj") {
-		return syntax.Value{}, 0, faults{}, p.Pos(), fmt.Errorf("no object at offset %d", offset)
+		return syntax.Value{}, 0, faults{}, p.Pos(), 0, fmt.Errorf("no object at offset %d", offset)
 	}
 	if want >= 0 && n.N != want {
-		return syntax.Value{}, 0, faults{}, p.Pos(), fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
+		return syntax.Value{}, 0, faults{}, p.Pos(), 0, fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
 	}
+	keyword = p.Pos() - 3
 	p.Limit(f.maxElems())
 	p.Skipped, p.Unclosed = 0, false
 	v, err := p.Object()
 	num, found, pos = n.N, faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed}, p.Pos()
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
-		return syntax.Value{}, num, found, pos, nil // "N G obj endobj" and the like: null
+		return syntax.Value{}, num, found, pos, keyword, nil // "N G obj endobj" and the like: null
 	}
 	if err != nil {
-		return syntax.Value{}, num, found, pos, err
+		return syntax.Value{}, num, found, pos, keyword, err
 	}
 	if v.Kind == syntax.Keyword {
-		return syntax.Value{}, num, found, pos, nil // endobj directly: null
+		return syntax.Value{}, num, found, pos, keyword, nil // endobj directly: null
 	}
 	if v.Kind == syntax.Dict {
 		if start, ok := syntax.StreamData(f.data, p.Pos()); ok {
 			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(n.N), Gen: generation(gen.N)}
 		}
 	}
-	return v, num, found, pos, nil
+	return v, num, found, pos, keyword, nil
 }
 
 // Object returns object number num. A free or missing object is null, as

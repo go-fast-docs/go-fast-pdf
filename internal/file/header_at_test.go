@@ -25,6 +25,18 @@ func TestHeaderAtIsWhatTheScanFinds(t *testing.T) {
 				t.Fatalf("round %d: %q at %d: headerAt says %v, the scan %v", round, b, i, got, at[i])
 			}
 		}
+		// A header within an object that was read to end is one that
+		// begins after the first and before end.
+		for range 20 {
+			off, end := rng.Intn(len(b)), rng.Intn(len(b)+1)
+			want := false
+			for h := range at {
+				want = want || h > off && h < end
+			}
+			if got := headerWithin(b, int64(off), end, maxObjects); got != want {
+				t.Fatalf("round %d: %q from %d to %d: headerWithin says %v, the scan %v", round, b, off, end, got, want)
+			}
+		}
 	}
 	if headers < 2000 {
 		t.Errorf("%d headers in all: the data does not try them", headers)

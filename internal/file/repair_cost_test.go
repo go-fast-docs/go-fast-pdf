@@ -23,12 +23,17 @@ func noXRef(tail string) []byte {
 		tail)
 }
 
-// scanTimes is how many times the size of a file read by scanning may
-// be parsed, at most, by the scan and by reading each of its objects
-// once: twice for the passes of the scan over what they look at; once
-// for looking at the objects before one that is not closed at the next
+// scanTimes is how many times the size of the files of these tests may
+// be parsed, by the scan and by reading each of their objects once:
+// twice for the passes of the scan over what they look at; once for
+// looking at the objects before one that is not closed at the next
 // header, each as far as that header; and pastTimes for parsing such
-// objects past it.
+// objects past it. Their objects each say they are one thing the scan
+// looks for, at most. It is no bound for every file: an object that
+// says it is all four, and closes past the next header, is parsed for
+// each (12.75 times the size of the file, for two of them around
+// 20,000 others). The bound is on all that a scan parses and searches
+// (scanWork, TestScanWorkIsBounded).
 const scanTimes = 2 + 1 + pastTimes
 
 // unclosed is n objects, numbered from 10, that each open a string and
@@ -117,17 +122,31 @@ func TestScannedObjectEndsAtTheNext(t *testing.T) {
 	}
 }
 
-// A file read by its cross-reference data is not bounded by what a scan
-// would find: the scan has not been made.
-func TestObjectByTableIsNotBounded(t *testing.T) {
+// A file read by its cross-reference data whose objects are sound is
+// not scanned: an object that is closed, and holds nothing that reads
+// as a header, is closed before the next header wherever that is. An
+// object that holds such text is read whole as it was, and the file is
+// scanned for it: where the next header begins says how it is read
+// (TestObjectsByTableEndAtTheNext).
+func TestObjectByTableWithNoScan(t *testing.T) {
+	f := open(t, doc(nil, "one").Bytes())
+	for num := int64(1); num <= 5; num++ { // those the table names
+		f.Object(num)
+	}
+	if got := f.rec.scan.work(); got != 0 || f.rec.scanned.Load() {
+		t.Errorf("a file of sound objects: scanned %v, %d bytes counted for a scan", f.rec.scanned.Load(), got)
+	}
 	b := doc(nil, "one")
 	n := b.Add("(a string that holds 5 0 obj in it)")
-	f := open(t, b.Bytes())
+	f = open(t, b.Bytes())
 	if got := string(f.Object(int64(n)).Data); got != "a string that holds 5 0 obj in it" {
 		t.Errorf("object %d is %q", n, got)
 	}
-	if got := f.rec.scan.parsed.Load(); got != 0 {
-		t.Errorf("%d bytes counted for a scan that was not made", got)
+	if !f.rec.scanned.Load() {
+		t.Error("an object that holds what reads as a header: the file was not scanned for its headers")
+	}
+	if ws := append(warned(f, saidShort), warned(f, saidLost)...); len(ws) != 0 {
+		t.Errorf("said %v of an object that is closed", ws)
 	}
 }
 
