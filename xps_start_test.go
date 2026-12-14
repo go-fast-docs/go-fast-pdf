@@ -44,14 +44,17 @@ func repairedHas(doc *gofastcore.Document, parts ...string) bool {
 // archive was told, with its documents and pages whole. The part is now
 // found by its content type, else by its name, else the FixedDocument
 // parts the archive holds are the documents; the document says which
-// (input.repaired), and that the core properties are not read.
+// (input.repaired). Of the core properties, which the relationships
+// name too, it said that they "are not read" whether the package had
+// any or not: these have none, and nothing is said of them
+// (TestXPSCorePropertiesWithoutRelationships has those that do).
 func TestXPSPackageRelationshipsDoNotLeadIn(t *testing.T) {
 	const (
 		missing = "the package has no relationships part (_rels/.rels), which names the part that lists its documents"
 		byType  = "that part was found by its content type"
 		byName  = "that part was found by its name (.fdseq)"
 		none    = "the archive has no part of that content type or named .fdseq either"
-		noCore  = "the core properties, which only the relationships name, are not read"
+		noCore  = "the core properties"
 	)
 	read := func(t *testing.T, data []byte, format, text string, said ...string) *gofastcore.Document {
 		t.Helper()
@@ -63,25 +66,30 @@ func TestXPSPackageRelationshipsDoNotLeadIn(t *testing.T) {
 		if !repairedHas(doc, said...) {
 			t.Errorf("input.repaired: %q\nwant one with %q", withCode(doc.Warnings, gofastcore.WarnInputRepaired), said)
 		}
+		// These packages have no core properties part: nothing is said
+		// of one.
+		if repairedHas(doc, noCore) {
+			t.Errorf("input.repaired: %q\nwant nothing of core properties, which the package does not have", withCode(doc.Warnings, gofastcore.WarnInputRepaired))
+		}
 		return doc
 	}
 
 	t.Run("no relationships part", func(t *testing.T) {
 		data := xpsOne(xpstest.XPS, "No package relationships.").Remove("_rels/.rels").Bytes()
-		read(t, data, gofastpdf.FormatXPS, "No package relationships.", missing, byType, noCore)
+		read(t, data, gofastpdf.FormatXPS, "No package relationships.", missing, byType)
 	})
 	t.Run("OpenXPS, by the namespace of the list", func(t *testing.T) {
 		data := xpsOne(xpstest.OpenXPS, "An OpenXPS document.").Remove("_rels/.rels").Bytes()
-		read(t, data, gofastpdf.FormatOpenXPS, "An OpenXPS document.", missing, byType, noCore)
+		read(t, data, gofastpdf.FormatOpenXPS, "An OpenXPS document.", missing, byType)
 	})
 	t.Run("no table of content types either", func(t *testing.T) {
 		pkg := xpsOne(xpstest.XPS, "Found by its name.").Remove("_rels/.rels")
 		pkg.NoTypes = true
-		read(t, pkg.Bytes(), gofastpdf.FormatXPS, "Found by its name.", missing, byName, noCore)
+		read(t, pkg.Bytes(), gofastpdf.FormatXPS, "Found by its name.", missing, byName)
 	})
 	t.Run("no part that lists the documents", func(t *testing.T) {
 		data := xpsOne(xpstest.OpenXPS, "Only a fixed document.").Remove("_rels/.rels").Remove("FixedDocSeq.fdseq").Bytes()
-		doc := read(t, data, gofastpdf.FormatOpenXPS, "Only a fixed document.", missing, none, noCore)
+		doc := read(t, data, gofastpdf.FormatOpenXPS, "Only a fixed document.", missing, none)
 		if got := withCode(doc.Warnings, gofastcore.WarnInputStreamDamaged); len(got) != 1 ||
 			!strings.Contains(got[0], "the part that lists the documents of the sequence is missing; the 1 fixed document found in the archive is read") {
 			t.Errorf("input.stream_damaged: %q", got)
@@ -100,7 +108,7 @@ func TestXPSPackageRelationshipsDoNotLeadIn(t *testing.T) {
 		pkg := xpsOne(xpstest.XPS, "Broken before.")
 		pkg.Add("_rels/.rels", xpsRels(`<Relationship Id="R9" = "x"/>`, xpsRel("R1", "fixedrepresentation", "/FixedDocSeq.fdseq")))
 		read(t, pkg.Bytes(), gofastpdf.FormatXPS, "Broken before.",
-			"the relationships of the package (_rels/.rels), which name the part that lists its documents, cannot be read to their end and name no such part before the damage", byType, noCore)
+			"the relationships of the package (_rels/.rels), which name the part that lists its documents, cannot be read to their end and name no such part before the damage", byType)
 	})
 	t.Run("relationships that break off after they name it", func(t *testing.T) {
 		pkg := xpsOne(xpstest.XPS, "Broken after.")
@@ -126,7 +134,7 @@ func TestXPSPackageRelationshipsDoNotLeadIn(t *testing.T) {
 		}
 		// Cut inside the padding: everything before it is whole.
 		cut := data[:bytes.Index(data, []byte("Resources/padding.bin"))+2000]
-		read(t, cut, gofastpdf.FormatXPS, "Relationships stored last.", missing, byType, noCore)
+		read(t, cut, gofastpdf.FormatXPS, "Relationships stored last.", missing, byType)
 	})
 	t.Run("a sound package says nothing of it", func(t *testing.T) {
 		doc := xpsExtract(t, nil, xpsOne(xpstest.XPS, "Sound.").Bytes())
@@ -183,5 +191,62 @@ func TestZipThatHoldsNoXPSDocument(t *testing.T) {
 	doc, err := extract(archive(map[string][]byte{"a.pdf": pdf}, "a.pdf"))
 	if err != nil || len(doc.Parts) != 1 || !strings.Contains(doc.Parts[0].Blocks[0].Text, "A PDF file in a zip archive.") {
 		t.Errorf("a PDF file in a zip archive: %v", err)
+	}
+}
+
+// A package whose relationships do not lead in has its core properties
+// all the same, when it has the part: they were not read, and the
+// document said so whether the package had the part or not. The part
+// is found as the list of documents is, by its content type or else by
+// its name, and read; the document says how it was found. When several
+// parts could be it, none is read, and that is said with how many.
+func TestXPSCorePropertiesWithoutRelationships(t *testing.T) {
+	const core = `<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Found without relationships</dc:title><dc:creator>Someone</dc:creator></cp:coreProperties>`
+	const (
+		byType  = "the core properties were found by their content type"
+		byName  = "the core properties were found by their name (.psmdcp)"
+		several = "parts have the content type or the name of the core properties, and nothing says which of them holds them: they are not read"
+	)
+	for _, c := range []struct {
+		name  string
+		build func() *xpstest.Package
+		title string
+		said  string
+	}{
+		{"by its content type", func() *xpstest.Package {
+			return xpsOne(xpstest.XPS, "Text.").Remove("_rels/.rels").Add("docProps/core.xml", []byte(core))
+		}, "Found without relationships", byType},
+		{"by its content type, with relationships that name nothing of XPS", func() *xpstest.Package {
+			pkg := xpsOne(xpstest.XPS, "Text.").Add("docProps/core.xml", []byte(core))
+			return pkg.Add("_rels/.rels", xpsRels(`<Relationship Id="R0" Type="http://example.com/other" Target="/Other.xml"/>`))
+		}, "Found without relationships", byType},
+		{"by its name, with no table of content types", func() *xpstest.Package {
+			pkg := xpsOne(xpstest.XPS, "Text.").Remove("_rels/.rels").Add("package/services/metadata/core-properties/0a1b.psmdcp", []byte(core))
+			pkg.NoTypes = true
+			return pkg
+		}, "Found without relationships", byName},
+		{"two parts of its content type", func() *xpstest.Package {
+			return xpsOne(xpstest.XPS, "Text.").Remove("_rels/.rels").Add("docProps/core.xml", []byte(core)).Add("docProps/other.xml", []byte(core))
+		}, "", "2 " + several},
+		{"relationships that name it", func() *xpstest.Package {
+			return xpsOne(xpstest.XPS, "Text.").Add("docProps/core.xml", []byte(core))
+		}, "Found without relationships", ""},
+	} {
+		doc := xpsExtract(t, nil, c.build().Bytes())
+		wantBlocks(t, &doc.Parts[0], "paragraph: Text.")
+		if doc.Metadata.Title != c.title {
+			t.Errorf("%s: the title is %q, want %q", c.name, doc.Metadata.Title, c.title)
+		}
+		if c.title != "" && (len(doc.Metadata.Authors) != 1 || doc.Metadata.Authors[0] != "Someone") {
+			t.Errorf("%s: the authors are %q", c.name, doc.Metadata.Authors)
+		}
+		for _, phrase := range []string{byType, byName, several} {
+			if got, want := repairedHas(doc, phrase), c.said != "" && strings.HasSuffix(c.said, phrase); got != want {
+				t.Errorf("%s: %q said: %v, want %v\n%q", c.name, phrase, got, want, withCode(doc.Warnings, gofastcore.WarnInputRepaired))
+			}
+		}
+		if c.said != "" && !repairedHas(doc, c.said) {
+			t.Errorf("%s: input.repaired %q, want %q in it", c.name, withCode(doc.Warnings, gofastcore.WarnInputRepaired), c.said)
+		}
 	}
 }

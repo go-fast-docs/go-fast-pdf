@@ -313,8 +313,15 @@ func (f *File) fixedWarnings(outside xps.Externals, doctypes doctypeCounts) []go
 			xps.StartByName: "that part was found by its name (.fdseq)",
 			xps.StartNone:   "the archive has no part of that content type or named .fdseq either",
 		}[by]
-		if f.x.Rels != xps.RelsSilent && f.x.Core == "" {
-			how += "; the core properties, which only the relationships name, are not read"
+		// The core properties, which the relationships name too: found
+		// as that part was, when the package has them.
+		switch f.x.CoreBy {
+		case xps.CoreByType:
+			how += "; the core properties were found by their content type"
+		case xps.CoreByName:
+			how += "; the core properties were found by their name (.psmdcp)"
+		case xps.CoreSeveral:
+			how += fmt.Sprintf("; %d parts have the content type or the name of the core properties, and nothing says which of them holds them: they are not read", f.x.CoreSeveral)
 		}
 		ws = repaired(ws, why+"; "+how)
 	} else if f.x.Rels == xps.RelsUnread {

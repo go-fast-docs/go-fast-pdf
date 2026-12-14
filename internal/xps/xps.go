@@ -34,6 +34,8 @@ const (
 	// and that of a FixedDocumentSequence part.
 	typeFixedDocument = "application/vnd.ms-package.xps-fixeddocument+xml"
 	typeFixedSequence = "application/vnd.ms-package.xps-fixeddocumentsequence+xml"
+	// The content type of the core properties part of a package.
+	typeCore = "application/vnd.openxmlformats-package.core-properties+xml"
 )
 
 // The media types of the two formats.
@@ -124,6 +126,19 @@ const (
 	RelsSilent = "silent"
 )
 
+// How the core properties part was found when the relationships of the
+// package do not lead in and do not name it (Document.CoreBy).
+const (
+	// CoreByType: by its content type.
+	CoreByType = "type"
+	// CoreByName: by its name, which ends in .psmdcp.
+	CoreByName = "name"
+	// CoreSeveral: several parts have its content type, or else its
+	// kind of name, and nothing says which of them it is: none is read
+	// (Document.CoreSeveral is how many).
+	CoreSeveral = "several"
+)
+
 // Limits bounds what reading a document may cost.
 type Limits struct {
 	// MaxDecodedBytes is the number of bytes that may be decompressed
@@ -143,9 +158,14 @@ type Document struct {
 	// for nothing (RelsMissing, RelsUnread, RelsSilent), and StartBy how
 	// the part that lists the documents was found when they do not name
 	// it, "" when they do (StartByType, StartByName, StartNone). The
-	// core properties, which only the relationships name, are then read
-	// only if they are named before the damage.
-	Rels, StartBy string
+	// core properties, which the relationships name too, are then found
+	// as that part is when they are not named before the damage: CoreBy
+	// says how (CoreByType, CoreByName), "" when the relationships name
+	// them or the package has none.
+	Rels, StartBy, CoreBy string
+	// CoreSeveral is the number of parts that could be the core
+	// properties, when CoreBy is CoreSeveral.
+	CoreSeveral int
 	// formatOpen is set while the format is not known (OpenXPS).
 	formatOpen bool
 	// Pages are the pages of all fixed documents of the sequence, in
@@ -323,6 +343,9 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		}
 		start, d.StartBy = d.sequence()
 		d.formatOpen = true
+		if d.Core == "" {
+			d.Core, d.CoreBy, d.CoreSeveral = d.coreProperties()
+		}
 	}
 	// nothing is the error of a package in which no document is found.
 	nothing := func() error {
@@ -527,6 +550,42 @@ func (d *Document) sequence() (name, by string) {
 		}
 	}
 	return "", StartNone
+}
+
+// coreProperties finds the core properties part when the relationships
+// of the package do not name it, as sequence finds the list of
+// documents: by its content type, or else by its name, which ends in
+// .psmdcp as the writers of XPS documents name it. It is the part only
+// when it is the one part of that type, or of that kind of name: a
+// table of content types can give the type to every part of an
+// extension, and nothing then says which of them holds the properties
+// (CoreSeveral, with how many).
+func (d *Document) coreProperties() (name, by string, several int) {
+	names := d.pkg.Names()
+	pick := func(by string, is func(name string) bool) (string, string, int) {
+		found, n := "", 0
+		for _, name := range names {
+			// The table of content types is no part, whatever type its
+			// own extension has in it.
+			if strings.EqualFold(name, "[Content_Types].xml") || !is(name) {
+				continue
+			}
+			if n++; n == 1 {
+				found = name
+			}
+		}
+		switch n {
+		case 0:
+			return "", "", 0
+		case 1:
+			return found, by, 0
+		}
+		return "", CoreSeveral, n
+	}
+	if name, by, several = pick(CoreByType, func(name string) bool { return d.pkg.ContentType(name) == typeCore }); by != "" {
+		return name, by, several
+	}
+	return pick(CoreByName, func(name string) bool { return strings.HasSuffix(name, ".psmdcp") })
 }
 
 // noteFormat takes the format of the document from the root element of
