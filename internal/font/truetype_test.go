@@ -2,6 +2,7 @@ package font
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
@@ -9,10 +10,14 @@ import (
 
 // sfnt makes a TrueType program of the tables given.
 func sfnt(tables map[string][]byte) []byte {
+	// In the order of their tags, as a font program has its tables,
+	// and the same program every time: the order of a map put a table
+	// of no bytes last in some runs, where it is no table.
 	tags := []string{}
 	for tag := range tables {
 		tags = append(tags, tag)
 	}
+	slices.Sort(tags)
 	out := binary.BigEndian.AppendUint32(nil, 0x00010000)
 	out = binary.BigEndian.AppendUint16(out, uint16(len(tags)))
 	out = append(out, make([]byte, 6)...)
