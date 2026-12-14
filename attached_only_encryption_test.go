@@ -191,11 +191,34 @@ func TestAttachedFilesOnlyEncrypted(t *testing.T) {
 				t.Errorf("password %q: child %q, %d parts, warnings %v; want note.txt, no part and child.encrypted (error) that says %q",
 					password, c.Source.Name, len(c.Parts), c.Warnings, want)
 			}
+			// The document says so itself, for a reader that looks at no
+			// attached file.
+			said := effWarning(doc, gofastcore.WarnInputUnreadContent)
+			if !strings.Contains(said, "the file is encrypted and was not opened") || !strings.Contains(said, want) ||
+				!strings.Contains(said, "its attached files are encrypted and were not opened (1 attached files)") {
+				t.Errorf("password %q: input.unread_content %q; want it to say that the file was not opened, why, and for how many attached files", password, said)
+			}
 			// Nothing was decrypted, and the document does not say that
 			// something was.
 			if msg := effWarning(doc, gofastcore.WarnInputDecrypted); msg != "" {
 				t.Errorf("password %q: input.decrypted %q for a file of which nothing was decrypted", password, msg)
 			}
+		}
+		// A file that is opened and not made a document of says it too,
+		// before its attached files are gone through: with no count.
+		opened, err := gofastpdf.OpenBytes(data, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := ""
+		for _, w := range opened.Warnings() {
+			if w.Code == gofastcore.WarnInputUnreadContent {
+				said = w.Message
+			}
+		}
+		opened.Close()
+		if !strings.HasSuffix(said, "its attached files are encrypted and were not opened") {
+			t.Errorf("File.Warnings: input.unread_content %q", said)
 		}
 		// Without an extractor for the attached files it is said too.
 		doc, err := gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), nil)
@@ -206,6 +229,9 @@ func TestAttachedFilesOnlyEncrypted(t *testing.T) {
 	t.Run("the password", func(t *testing.T) {
 		data := effFile("the user", "Identity", "Identity", "StdCF", true, "")
 		for _, password := range []string{"the user", "the owner"} {
+			if d, _, err := effRead(data, password); err == nil && effWarning(d, gofastcore.WarnInputUnreadContent) != "" {
+				t.Errorf("password %q: %q for a file that was opened", password, effWarning(d, gofastcore.WarnInputUnreadContent))
+			}
 			doc, got, err := effRead(data, password)
 			if err != nil {
 				t.Fatal(err)

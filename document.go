@@ -887,6 +887,7 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 			code, msg = gofastcore.WarnChildFailed, "the attached file is encrypted by the file that holds it, which cannot be opened: "
 		}
 		d.Warn(gofastcore.SeverityError, code, cleanString(msg+why.Error()))
+		st.attachmentsLocked++
 		return d
 	}
 	if opts.Child == nil || int64(opts.Depth) >= gofastcore.ResolveLimit(int64(opts.Limits.MaxDepth), gofastcore.DefaultMaxDepth) {

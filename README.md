@@ -283,7 +283,10 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   (`ErrPasswordRequired`, `ErrWrongPassword`, `ErrKeyRequired`), with one exception: a file that encrypts
   only its attached files (`/StmF` and `/StrF` are `Identity`) is read, since everything else in it is in the
   clear, and each attached file is listed by its name with `child.encrypted` (error), with or without a child
-  extractor; nothing of it is handed on. `Metadata.Encrypted` is set for every file that has an encryption
+  extractor; nothing of it is handed on. The document says so itself too, for a consumer that looks at no
+  attached file: `input.unread_content` (warning), "the file is encrypted and was not opened", with why, what
+  was read and how many attached files were not opened. An attached file is the stream that a file
+  specification names in its `/EF`, whatever the stream's `/Type` says. `Metadata.Encrypted` is set for every file that has an encryption
   dictionary, this one included; `input.decrypted` is there when a password or a key opened the file, and
   names the ciphers, that of the attached files where it is another. A crypt filter of the public-key
   handler whose attached files are for other recipients than the rest of the file is not read: those files

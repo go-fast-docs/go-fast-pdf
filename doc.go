@@ -645,7 +645,12 @@
 //     file streams) is read when no password and no key opens it: all
 //     of it but those files is in the clear. Each of them is then
 //     listed by its name with child.encrypted (error), with or without
-//     Child, and nothing of it is handed on.
+//     Child, and nothing of it is handed on; the document has
+//     input.unread_content (warning), which says that the file is
+//     encrypted and was not opened, why, what of it was read, and how
+//     many attached files were not opened. An attached file is the
+//     stream that a file specification names in its /EF, whatever the
+//     /Type of the stream says.
 //
 //   - Parts: a range of pages, for Extract, File.Parts and
 //     File.Document. A range that holds no page of the file is
@@ -1035,8 +1040,9 @@
 //	                          also for the one that encrypts only its
 //	                          attached files and that nothing opened,
 //	                          which has no input.decrypted, as nothing
-//	                          of it was decrypted, and child.encrypted
-//	                          on each of those files
+//	                          of it was decrypted, child.encrypted on
+//	                          each of those files, and
+//	                          input.unread_content on the document
 //	text.control_characters_removed
 //	                          control characters were removed from the
 //	                          strings outside the pages' content; see

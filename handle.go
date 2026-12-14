@@ -327,11 +327,36 @@ func (f *File) Warnings() []gofastcore.Warning {
 	active, external, unread, doctypes := maps.Clone(f.active), maps.Clone(f.external), maps.Clone(f.unread), maps.Clone(f.doctypes)
 	f.externalMu.Unlock()
 	ws := f.warnings([]actives{d.active, active}, []places{d.external, external}, []unreads{d.unread, unread}, doctypes)
+	if w, ok := f.lockedWarning(-1); ok {
+		ws = append(ws, w)
+	}
 	if d.outlineCut {
 		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnLimitExceeded, Severity: gofastcore.SeverityError,
 			Message: gofastcore.TextLimitMessage(fmt.Sprintf("the outline ends after %d entries", len(d.outline)))})
 	}
 	return ws
+}
+
+// lockedWarning is the warning of a file that is encrypted and that no
+// password or key opened, and that is read all the same, because it
+// encrypts only its attached files (file.Locked): what a reader of the
+// document has to know even if it looks at no attached file. n is how
+// many attached files were not opened for it, when they have been gone
+// through, and -1 before that.
+func (f *File) lockedWarning(n int) (gofastcore.Warning, bool) {
+	if f.f == nil {
+		return gofastcore.Warning{}, false
+	}
+	why := f.f.Locked()
+	if why == nil {
+		return gofastcore.Warning{}, false
+	}
+	msg := "the file is encrypted and was not opened: " + why.Error() +
+		"; its pages, its strings and its streams other than its attached files are not encrypted and were read; its attached files are encrypted and were not opened"
+	if n >= 0 {
+		msg += fmt.Sprintf(" (%d attached files)", n)
+	}
+	return gofastcore.Warning{Code: gofastcore.WarnInputUnreadContent, Severity: gofastcore.SeverityWarning, Message: cleanString(msg)}, true
 }
 
 // warnings returns the warnings of the file itself, in an order that
@@ -436,6 +461,9 @@ type state struct {
 	// imagesLong and attachmentsLong count what was left out because
 	// one stream decodes to more than MaxStreamBytes.
 	imagesLong, attachmentsLong int
+	// attachmentsLocked counts the attached files that were not opened
+	// because the file that encrypts them was not (lockedWarning).
+	attachmentsLocked int
 	// partCuts counts what bounds left out of the images of a part, and
 	// unsizedDamaged the images of a part of an XPS document whose size
 	// is not read because they are damaged where it is written, by ID.
@@ -1249,6 +1277,9 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	}
 
 	doc.Warnings = append(f.warnings([]actives{d.active, active}, []places{d.external, external}, []unreads{d.unread, unread}, doctypes), doc.Warnings...)
+	if w, ok := f.lockedWarning(st.attachmentsLocked); ok {
+		doc.Warnings = append(doc.Warnings, w)
+	}
 	if f.tooMany {
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("%d pages were asked for and the limit is %d; the pages after it are not read", f.asked, f.hi-f.lo))
