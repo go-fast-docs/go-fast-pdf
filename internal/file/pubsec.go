@@ -235,10 +235,38 @@ func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, w
 	return nil, 0, fmt.Errorf("%w: none of the %d keys opens any of the %d envelopes of the file", gofastcore.ErrKeyRequired, len(keys), len(recipients))
 }
 
+// CallerPanic is the value of a panic that began in a function of the
+// caller: a method of a private key given to open a file (a
+// crypto.Decrypter can be a token, or a service). It is not a defect of
+// this library and not a fault of the file, and the opening of a file,
+// which makes "malformed input" of a panic of its own, hands this one
+// on as the caller's function raised it (Value).
+type CallerPanic struct{ Value any }
+
+// publicOf is key.Public(), with a panic of it marked as the caller's.
+func publicOf(key crypto.Decrypter) crypto.PublicKey {
+	defer callers()
+	return key.Public()
+}
+
+// decryptWith is key.Decrypt, with a panic of it marked as the caller's.
+func decryptWith(key crypto.Decrypter, msg []byte, opts crypto.DecrypterOpts) ([]byte, error) {
+	defer callers()
+	return key.Decrypt(rand.Reader, msg, opts)
+}
+
+// callers, deferred around a call of a function of the caller, marks a
+// panic of it (CallerPanic).
+func callers() {
+	if r := recover(); r != nil {
+		panic(CallerPanic{Value: r})
+	}
+}
+
 // openEnvelope opens one envelope (a CMS ContentInfo of EnvelopedData)
 // with a key. It returns errNotOpened when the key is not for it.
 func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
-	pub, ok := key.Public().(*rsa.PublicKey)
+	pub, ok := publicOf(key).(*rsa.PublicKey)
 	if !ok {
 		return nil, errNotOpened
 	}
@@ -313,7 +341,7 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 		default:
 			continue
 		}
-		cek, err := key.Decrypt(rand.Reader, encryptedKey, opts)
+		cek, err := decryptWith(key, encryptedKey, opts)
 		if err != nil {
 			continue
 		}
