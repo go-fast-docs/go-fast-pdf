@@ -116,3 +116,30 @@ func TestToUnicodeStreamNotReadWholeIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// A stream whose only keywords are those of the sections for codes that
+// have no glyph, or the end of a CMap, is a CMap: it was told that it
+// "holds no CMap". Data with only the keyword that ends a section is
+// none.
+func TestCMapKeywordsOfNotdefSections(t *testing.T) {
+	const font = "the font of object 4"
+	for raw, isCMap := range map[string]bool{
+		"1 beginnotdefrange <00> <1F> 1 endnotdefrange": true,
+		"1 beginnotdefchar <00> 1 endnotdefchar":        true,
+		"end end endcmap":                               true,
+		"1 endnotdefrange endbfchar endcodespacerange":  false,
+		"notdefrange beginnotdef":                       false,
+	} {
+		if got := parseCMap([]byte(raw)).written; got != isCMap {
+			t.Errorf("%q: a keyword of a CMap found: %v, want %v", raw, got, isCMap)
+		}
+		_, f := toUnicodeFont(t, "", []byte(raw), 0)
+		said := false
+		for _, w := range f.Warnings() {
+			said = said || w.Message == "the ToUnicode stream of "+font+" holds no CMap, and the text of the font is read without it"
+		}
+		if said == isCMap {
+			t.Errorf("%q: \"holds no CMap\" said: %v, want %v", raw, said, !isCMap)
+		}
+	}
+}
