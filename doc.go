@@ -145,7 +145,12 @@
 // limit.exceeded. Text in a font that the package lacks is read all the
 // same, with WarnFontUnreadable. The envelope of an encrypted package,
 // which a document under rights management is in, is refused with
-// ErrUnsupported and what it is.
+// ErrUnsupported and what it is. A package with an encrypted zip member
+// that the document is not read without (its table of content types,
+// its relationships, a list of its documents or of its pages) is
+// refused with ErrUnsupported too: the archive is whole, and zip
+// encryption is not read. A page that is such a member is a part with
+// part.failed.
 //
 // The paths of a page are followed as those of a PDF page are: the thin
 // boxes and lines that run along its axes are the rules of tables, and
@@ -1075,8 +1080,9 @@
 // PDF, including one without pages; ErrPasswordRequired and
 // ErrWrongPassword; ErrKeyRequired for a file encrypted for a
 // certificate that no key of Options.Keys opens; ErrUnsupported for an
-// encryption this package does not have, and for a zip archive that
-// holds no XPS document and is no PDF file; ErrLimitExceeded for input larger than MaxInputBytes;
+// encryption this package does not have, for an XPS package with an
+// encrypted zip member that the document is not read without, and for
+// a zip archive that holds no XPS document and is no PDF file; ErrLimitExceeded for input larger than MaxInputBytes;
 // ErrNoPartsSelected. A file that can be read in part is not an error:
 // a page that cannot be read is a part with part.failed, in its place.
 package gofastpdf

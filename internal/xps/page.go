@@ -349,7 +349,7 @@ func (d *Document) ReadPage(i int, opts extract.Options, res *extract.Result, w 
 		if errors.Is(err, opc.ErrNotFound) {
 			return fmt.Errorf("%w: the document names a page %q that the package does not have", gofastcore.ErrMalformed, d.pkg.Label(name))
 		}
-		return fmt.Errorf("%w: %v", gofastcore.ErrMalformed, err)
+		return fmt.Errorf("%w: %v", unread(err), err)
 	}
 	defer closer.Close()
 	fx := extract.NewFixed(opts, res)

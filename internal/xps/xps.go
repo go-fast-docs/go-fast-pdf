@@ -277,7 +277,7 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		case errors.Is(err, opc.ErrBudget), errors.Is(err, opc.ErrTooManyParts):
 			return nil, fmt.Errorf("%w: %v", gofastcore.ErrLimitExceeded, err)
 		}
-		return nil, fmt.Errorf("%w: %v", gofastcore.ErrMalformed, err)
+		return nil, fmt.Errorf("%w: %v", unread(err), err)
 	}
 	d := &Document{pkg: pkg, limit: lim.MaxDecodedBytes}
 	// Asked once, here: the answer takes a look at every part of the
@@ -445,7 +445,18 @@ func partError(what string, err error) error {
 	if errors.Is(err, opc.ErrBudget) {
 		return fmt.Errorf("%w: %s: %v", gofastcore.ErrLimitExceeded, what, err)
 	}
-	return fmt.Errorf("%w: %s: %v", gofastcore.ErrMalformed, what, err)
+	return fmt.Errorf("%w: %s: %v", unread(err), what, err)
+}
+
+// unread is the error of the shared model for a part that cannot be
+// read for err: ErrUnsupported for a member of the archive that is
+// encrypted, which is whole and is not read (zip encryption is not), as
+// go-fast-ooxml has it, and ErrMalformed for the rest.
+func unread(err error) error {
+	if errors.Is(err, opc.ErrEncryptedMember) {
+		return gofastcore.ErrUnsupported
+	}
+	return gofastcore.ErrMalformed
 }
 
 // sources reads the part name, whose root element is root, and returns

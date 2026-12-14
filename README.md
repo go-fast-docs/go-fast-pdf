@@ -424,7 +424,10 @@ command take one as they take a PDF file. What a file is, is told by its content
   declaration in any part, the table of content types and the relationships included, is passed over,
   nothing it declares read (`input.repaired` says so); text in a font
   the package lacks is still read (`xps.font_unreadable`); an encrypted package (rights management)
-  is refused with what it is
+  is refused with what it is, and so is a package with an encrypted zip member that the document is not
+  read without, its table of content types, its relationships or a list of its documents or pages
+  (`ErrUnsupported`, as go-fast-ooxml refuses an Office package with one; zip encryption is not read); a
+  page that is an encrypted member is a part that failed, and the other pages are read
 - **Not read** - print tickets and thumbnails (printer settings, and a picture of a page); the signer,
   date and place of a signature definition; digital signatures; `.dwfx` and OpenXPS 3D. Neither XPS nor
   OpenXPS has audio, video or a model of its own, so an XPS document raises no `input.unread_content`
