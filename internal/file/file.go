@@ -618,6 +618,14 @@ func (f *File) putFar(num int64, e entry) {
 	f.far[num] = e
 }
 
+// generation is a generation number of the file as it is kept, in 16
+// bits: one that is more than they hold is the greatest they hold, as
+// the parser has it for a reference and the scan for a header, and a
+// negative one is 0. Cut to 16 bits, 65536 would be generation 0.
+func generation(n int64) uint16 {
+	return uint16(max(0, min(n, math.MaxUint16)))
+}
+
 // entryOf returns the entry of object num, and false when there is none.
 func (f *File) entryOf(num int64) (entry, bool) {
 	if num >= 0 && num < int64(len(f.xref)) && f.xref[num].kind != entryMissing {
@@ -690,7 +698,7 @@ func (f *File) readXRefTable(pos int) (syntax.Value, error) {
 					fmt.Sprintf("cross-reference entry for object %d is not readable", first.N+i))
 				continue
 			}
-			e := entry{kind: entryFree, gen: uint16(gen.N)}
+			e := entry{kind: entryFree, gen: generation(gen.N)}
 			if kind.Equal("n") {
 				e.kind, e.off = entryOffset, off.N
 			}
@@ -800,7 +808,7 @@ func (f *File) readXRefStream(offset int64) (syntax.Value, error) {
 			case 0:
 				e = entry{kind: entryFree}
 			case 1:
-				e = entry{kind: entryOffset, off: f2, gen: uint16(f3)}
+				e = entry{kind: entryOffset, off: f2, gen: generation(f3)}
 			case 2:
 				e = entry{kind: entryCompressed, off: f2, idx: int32(f3)}
 			default:
@@ -951,7 +959,7 @@ func (f *File) parseBounded(offset int64, want int64, end int) (_ syntax.Value, 
 	}
 	if v.Kind == syntax.Dict {
 		if start, ok := syntax.StreamData(f.data, p.Pos()); ok {
-			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(n.N), Gen: uint16(gen.N)}
+			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(n.N), Gen: generation(gen.N)}
 		}
 	}
 	return v, num, found, nil
@@ -978,7 +986,14 @@ func (f *File) object(num int64, depth int) syntax.Value {
 	}
 	var slot *atomic.Pointer[objSlot]
 	if num < int64(len(f.xref)) {
-		slot = &f.objs[num]
+		// While the cross-reference data is read there is no slot to
+		// keep an object in: a cross-reference stream can be reached
+		// after a table has named objects, and its /Length or its
+		// filters can be references to them. Such an object is read as
+		// the data read so far finds it, and is not kept.
+		if num < int64(len(f.objs)) {
+			slot = &f.objs[num]
+		}
 	} else if _, ok := f.far[num]; !ok {
 		// Beyond what the cross-reference data covers.
 		s, _ := f.recovered(num, depth)

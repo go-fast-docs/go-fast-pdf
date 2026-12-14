@@ -15,6 +15,13 @@ func truncated(dst []byte, base int, limit int64) bool {
 	return int64(len(dst)-base) >= limit
 }
 
+// over reports whether more than limit bytes were appended to dst after
+// base. It is not truncated(dst, base, limit+1): a limit of the greatest
+// integer, which is what no limit resolves to, has no successor.
+func over(dst []byte, base int, limit int64) bool {
+	return int64(len(dst)-base) > limit
+}
+
 // asciiHexDecode decodes pairs of hexadecimal digits up to '>'. Anything
 // that is not a digit is ignored, white space among the digits included,
 // and an odd final digit is the high half of a byte. The limit is on the
@@ -67,7 +74,7 @@ func ascii85Decode(dst, src []byte, limit int64) ([]byte, error) {
 			if n >= 2 {
 				flush(n)
 			}
-			if truncated(dst, base, limit+1) {
+			if over(dst, base, limit) {
 				return dst[:base+int(limit)], ErrTruncated
 			}
 			return dst, nil
@@ -83,14 +90,14 @@ func ascii85Decode(dst, src []byte, limit int64) ([]byte, error) {
 		default:
 			return dst, fmt.Errorf("%w: byte %#x in ASCII85 data", gofastcore.ErrMalformed, c)
 		}
-		if truncated(dst, base, limit+1) {
+		if over(dst, base, limit) {
 			return dst[:base+int(limit)], ErrTruncated
 		}
 	}
 	if n >= 2 {
 		flush(n)
 	}
-	if truncated(dst, base, limit+1) {
+	if over(dst, base, limit) {
 		return dst[:base+int(limit)], ErrTruncated
 	}
 	return dst, nil
@@ -120,7 +127,7 @@ func runLengthDecode(dst, src []byte, limit int64) ([]byte, error) {
 			}
 			i++
 		}
-		if truncated(dst, base, limit+1) {
+		if over(dst, base, limit) {
 			return dst[:base+int(limit)], ErrTruncated
 		}
 	}
@@ -171,7 +178,7 @@ func lzwDecode(dst, src []byte, limit int64, earlyChange bool) ([]byte, error) {
 				// The limit holds here as after any other code: data
 				// that is a clear code before every byte never comes to
 				// the check below.
-				if truncated(dst, base, limit+1) {
+				if over(dst, base, limit) {
 					return dst[:base+int(limit)], ErrTruncated
 				}
 				continue
@@ -206,7 +213,7 @@ func lzwDecode(dst, src []byte, limit int64, earlyChange bool) ([]byte, error) {
 				}
 			}
 			prev = code
-			if truncated(dst, base, limit+1) {
+			if over(dst, base, limit) {
 				return dst[:base+int(limit)], ErrTruncated
 			}
 		}

@@ -192,7 +192,9 @@ func sfntTables(data []byte) map[string][]byte {
 		if off >= len(data) {
 			continue
 		}
-		out[string(data[rec:rec+4])] = data[off:min(len(data), off+length)]
+		// The length is cut to what there is before it is added: on a
+		// system of 32 bits the sum can be more than an int holds.
+		out[string(data[rec:rec+4])] = data[off : off+min(length, len(data)-off)]
 	}
 	return out
 }

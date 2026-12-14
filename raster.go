@@ -785,9 +785,9 @@ func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha
 		alpha = make([]byte, w*h)
 		decoded += int64(len(alpha))
 		for y := 0; y < h; y++ {
-			my := y * ms.height / h
+			my := scaled(y, ms.height, h)
 			for x := 0; x < w; x++ {
-				alpha[y*w+x] = lut[ms.at(x*ms.width/w, my, 0)]
+				alpha[y*w+x] = lut[ms.at(scaled(x, ms.width, w), my, 0)]
 			}
 		}
 		return alpha, decoded
@@ -806,9 +806,9 @@ func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha
 		alpha = make([]byte, w*h)
 		decoded += int64(len(alpha))
 		for y := 0; y < h; y++ {
-			my := y * ms.height / h
+			my := scaled(y, ms.height, h)
 			for x := 0; x < w; x++ {
-				alpha[y*w+x] = out[ms.at(x*ms.width/w, my, 0)]
+				alpha[y*w+x] = out[ms.at(scaled(x, ms.width, w), my, 0)]
 			}
 		}
 		return alpha, decoded
@@ -851,4 +851,12 @@ func btou8(v bool) uint8 {
 		return 1
 	}
 	return 0
+}
+
+// scaled returns i*n/d, the row or column of a mask of n for the row or
+// column i of an image of d. The product is made in 64 bits: both can be
+// 1<<20, and on a system of 32 bits their product is more than an int
+// holds.
+func scaled(i, n, d int) int {
+	return int(int64(i) * int64(n) / int64(d))
 }

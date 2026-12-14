@@ -656,7 +656,10 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 		}
 		pos = end2
 		s.nums = append(s.nums, a.N)
-		s.offs = append(s.offs, int32(b.N))
+		// An offset past what an int32 holds is past the stream, and is
+		// kept as that: cut to 32 bits it would be another offset, 0
+		// for 4294967296, and the object would be read from there.
+		s.offs = append(s.offs, int32(min(b.N, math.MaxInt32)))
 	}
 
 	c.mu.Lock()
@@ -717,11 +720,13 @@ func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faul
 		}
 		found.moved = true
 	}
-	pos := s.first + int(s.offs[idx])
-	if pos > len(s.data) {
+	// Added as int64: on a system of 32 bits the sum of two numbers of
+	// the file can be more than an int holds.
+	at := int64(s.first) + int64(s.offs[idx])
+	if at > int64(len(s.data)) {
 		return syntax.Value{}, faults{}, fmt.Errorf("object %d lies outside its object stream", num)
 	}
-	p := syntax.NewParser(s.data, pos, f.limits.MaxNesting)
+	p := syntax.NewParser(s.data, int(at), f.limits.MaxNesting)
 	p.Limit(f.maxElems())
 	v, err := p.Object()
 	found.cut, found.skipped = p.Cut, p.Skipped

@@ -7,6 +7,7 @@ import (
 	"image"
 	_ "image/png" // the sizes of PNG images
 	"io"
+	"math"
 )
 
 // ImageInfo is what is known of an image part without decoding it.
@@ -251,7 +252,9 @@ func tiffSize(data []byte) (width, height int) {
 		order = binary.BigEndian
 	}
 	off := int(order.Uint32(data[4:]))
-	if off < 8 || off+2 > len(data) {
+	// Compared without adding: on a system of 32 bits an offset near
+	// the greatest int plus 2 is a negative number.
+	if off < 8 || off > len(data)-2 {
 		return 0, 0
 	}
 	n := int(order.Uint16(data[off:]))
@@ -293,7 +296,13 @@ func (d *Document) ImageData(name string, limit int64) (data []byte, over bool, 
 		return nil, false, err
 	}
 	defer rc.Close()
-	data, err = io.ReadAll(io.LimitReader(rc, limit+1))
+	// One byte more than the limit is read, to tell that there is more;
+	// the greatest integer, which is no limit, has no successor.
+	most := limit
+	if most < math.MaxInt64 {
+		most++
+	}
+	data, err = io.ReadAll(io.LimitReader(rc, most))
 	if int64(len(data)) > limit {
 		return nil, true, nil
 	}

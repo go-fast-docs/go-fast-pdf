@@ -176,7 +176,7 @@ func NewFaceOf(data []byte, index int, cut bool) (f *Face, past bool) {
 // of data: data is then the first bytes of a longer program, and the
 // table is cut short.
 func tablesPast(data []byte, at int) bool {
-	if at < 0 || at+12 > len(data) {
+	if at < 0 || at > len(data)-12 {
 		return false
 	}
 	n := int(binary.BigEndian.Uint16(data[at+4:]))
@@ -204,7 +204,7 @@ func sfntTablesAt(data []byte, at int) map[string][]byte {
 	if at == 0 {
 		return sfntTables(data)
 	}
-	if at < 0 || at+12 > len(data) {
+	if at < 0 || at > len(data)-12 {
 		return nil
 	}
 	n := int(binary.BigEndian.Uint16(data[at+4:]))
@@ -219,7 +219,9 @@ func sfntTablesAt(data []byte, at int) map[string][]byte {
 		if off >= len(data) {
 			continue
 		}
-		out[string(data[rec:rec+4])] = data[off:min(len(data), off+length)]
+		// The length is cut to what there is before it is added: on a
+		// system of 32 bits the sum can be more than an int holds.
+		out[string(data[rec:rec+4])] = data[off : off+min(length, len(data)-off)]
 	}
 	return out
 }

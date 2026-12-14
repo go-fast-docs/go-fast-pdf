@@ -260,12 +260,14 @@ func (d *decoder) run(white bool) (int, bool) {
 // the data, it reads zeros.
 type reader struct {
 	data []byte
-	pos  int // in bits
+	// pos is in bits, and in 64 of them: on a system of 32 bits the
+	// bits of 256 MiB of data are more than an int counts.
+	pos int64
 }
 
 func (r *reader) peek(n int) uint32 {
 	var v uint32
-	i, shift := r.pos/8, r.pos%8
+	i, shift := int(r.pos/8), uint(r.pos%8)
 	// Four bytes from where the bits start hold any n up to 25.
 	for k := 0; k < 4; k++ {
 		v <<= 8
@@ -276,7 +278,7 @@ func (r *reader) peek(n int) uint32 {
 	return v << shift >> (32 - n)
 }
 
-func (r *reader) skip(n int) { r.pos += n }
+func (r *reader) skip(n int) { r.pos += int64(n) }
 
 func (r *reader) bit() uint32 {
 	v := r.peek(1)
@@ -287,7 +289,7 @@ func (r *reader) bit() uint32 {
 func (r *reader) align() { r.pos = (r.pos + 7) &^ 7 }
 
 // done reports whether every bit has been read.
-func (r *reader) done() bool { return r.pos >= 8*len(r.data) }
+func (r *reader) done() bool { return r.pos >= 8*int64(len(r.data)) }
 
 // over reports whether more bits were read than there are.
-func (r *reader) over() bool { return r.pos > 8*len(r.data) }
+func (r *reader) over() bool { return r.pos > 8*int64(len(r.data)) }
