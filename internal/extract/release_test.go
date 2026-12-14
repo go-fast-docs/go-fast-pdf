@@ -3,6 +3,7 @@ package extract
 import (
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,5 +72,38 @@ func TestAnnotGivenEachOnce(t *testing.T) {
 	want := []string{"0 true Widget true", "1 false  false", "2 true Text false", "3 true Popup false"}
 	if fmt.Sprint(got) != fmt.Sprint(want) || len(res.Shown) != 4 || !res.Shown[0] {
 		t.Errorf("%q, shown %v\nwant %q", got, res.Shown, want)
+	}
+}
+
+// The buffers that content streams are decoded into are kept for the
+// next page and the next document, with what was decoded into them. The
+// content of a stream is given to the scanner in a slice with no room
+// past its end, so that no index can reach what the buffer held before;
+// the buffer itself keeps its room.
+func TestContentIsReadWithNoRoomPastIt(t *testing.T) {
+	const content = "BT /F1 12 Tf 72 700 Td (short) Tj ET"
+	src := pdftest.Doc(pdftest.DocOptions{}, pdftest.PageSpec{Content: content}).Bytes()
+	f, err := file.Open(src, file.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stm := f.Resolve(f.Pages()[0].Dict(f).Get("Contents"))
+	if stm.Kind != syntax.Stream {
+		t.Fatalf("the content is a %s", stm.Kind)
+	}
+	held := []byte(strings.Repeat("the content of another document ", 64))
+	in := &interp{f: f, res: &Result{}, opts: Options{MaxDecodedBytes: 1 << 20}}
+	for _, bufs := range []*[][]byte{&in.pageBufs, &in.formBufs} {
+		*bufs = [][]byte{append([]byte{}, held...)}
+		data := in.decodeContent(bufs, 0, stm)
+		if string(data) != content {
+			t.Fatalf("decoded %q", data)
+		}
+		if cap(data) != len(data) {
+			t.Errorf("the content has room for %d bytes past its %d: %q", cap(data)-len(data), len(data), data[len(data):cap(data)])
+		}
+		if kept := (*bufs)[0]; cap(kept) < len(held) || string(kept) != content {
+			t.Errorf("the buffer kept for the next stream has room for %d bytes, want the %d it had", cap(kept), len(held))
+		}
 	}
 }

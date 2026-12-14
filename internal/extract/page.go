@@ -842,6 +842,12 @@ func (in *interp) decodeContent(bufs *[][]byte, i int, stm syntax.Value) []byte 
 	data, err := in.f.Decode(stm, (*bufs)[i][:0], most)
 	in.opts.Ticket.give(most - int64(len(data)))
 	(*bufs)[i] = data
+	// The buffer is kept for the next stream, of this document or of
+	// another, and the room past what was decoded holds what was decoded
+	// into it before. The content is read through a slice that ends
+	// where the decoded bytes end: nothing can be read past them, and
+	// an index past them fails as one past the end of any slice does.
+	data = data[:len(data):len(data)]
 	in.res.Decoded += int64(len(data))
 	if err != nil {
 		switch {
