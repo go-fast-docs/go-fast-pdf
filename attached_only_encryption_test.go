@@ -38,6 +38,14 @@ var effPadding = []byte{
 // no /EFF); the attached file is written encrypted if sealed, with the
 // entries own in its dictionary.
 func effFile(user, stmF, strF, eff string, sealed bool, own string) []byte {
+	return effFileOf(user, stmF, strF, eff, sealed, "/Type /EmbeddedFile "+own, "")
+}
+
+// effFileOf is effFile with the whole dictionary of the attached file's
+// stream but its /Length, and that of the content stream: own, which
+// has the /Type of an embedded file stream or leaves it out, as the
+// format allows (ISO 32000-1, Table 45), and contentDict.
+func effFileOf(user, stmF, strF, eff string, sealed bool, own, contentDict string) []byte {
 	pad := func(pw string) []byte { return append([]byte(pw), effPadding...)[:32] }
 	rc4Rounds := func(key, data []byte) []byte {
 		out := append([]byte(nil), data...)
@@ -99,14 +107,14 @@ func effFile(user, stmF, strF, eff string, sealed bool, own string) []byte {
 	if stmF != "Identity" {
 		text = seal(content, text)
 	}
-	b.Set(content, pdftest.Stream("", text))
+	b.Set(content, pdftest.Stream(contentDict, text))
 	b.Set(page, fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>", pages, font, content))
 	b.Set(spec, fmt.Sprintf("<< /Type /Filespec /F <6e6f74652e747874> /EF << /F %d 0 R >> >>", file))
 	attached := effAttached
 	if sealed {
 		attached = seal(file, attached)
 	}
-	b.Set(file, pdftest.Stream("/Type /EmbeddedFile /Subtype /text#2Fplain "+own, attached))
+	b.Set(file, pdftest.Stream(own+" /Subtype /text#2Fplain", attached))
 	if eff != "" {
 		eff = " /EFF /" + eff
 	}
@@ -249,4 +257,57 @@ func TestAttachedFilesOnlyEncrypted(t *testing.T) {
 			t.Errorf("%v; want ErrPasswordRequired", err)
 		}
 	})
+}
+
+// Which stream is an attached file's is decided by how it is reached,
+// through the /EF of a file specification, and not by the /Type of the
+// stream, which is optional and the stream's own word. Decided by
+// /Type, an attached file without it was handed on as its ciphertext,
+// with no warning when no password was given, and with input.decrypted
+// saying that the attached files are decrypted when one was; and a
+// content stream that says /Type /EmbeddedFile, in a file that leaves
+// its attached files in the clear, would be read without decryption.
+func TestAttachedFileIsWhatEFNames(t *testing.T) {
+	for _, own := range []string{"/Type /EmbeddedFile", "", "/Type /Other"} {
+		// Only the attached files are encrypted.
+		data := effFileOf("the user", "Identity", "Identity", "StdCF", true, own, "")
+		for _, password := range []string{"", "a guess"} {
+			doc, got, err := effRead(data, password)
+			if err != nil {
+				t.Fatalf("%q, password %q: %v", own, password, err)
+			}
+			if len(got) != 0 {
+				t.Errorf("%q, password %q: handed on %q of an attached file that was not decrypted", own, password, got)
+			}
+			if len(doc.Children) != 1 || len(doc.Children[0].Warnings) != 1 || doc.Children[0].Warnings[0].Code != gofastcore.WarnChildEncrypted {
+				t.Errorf("%q, password %q: the attached file is not listed with child.encrypted: %+v", own, password, doc.Children)
+			}
+		}
+		doc, got, err := effRead(data, "the user")
+		if err != nil || len(got) != 1 || string(got[0]) != effAttached {
+			t.Errorf("%q, the password: %v, handed on %q; want the file as it was attached", own, err, got)
+		}
+		if err == nil && !strings.Contains(pageText(&doc.Parts[0]), "The body of the file") {
+			t.Errorf("%q, the password: the body is not read", own)
+		}
+
+		// The attached files are left in the clear, and all else is
+		// encrypted: the content stream too, whatever it says it is.
+		for _, contentDict := range []string{"", "/Type /EmbeddedFile"} {
+			data := effFileOf("the user", "StdCF", "StdCF", "Identity", false, own, contentDict)
+			if _, _, err := effRead(data, ""); !errors.Is(err, gofastcore.ErrPasswordRequired) {
+				t.Errorf("%q, content stream %q, no password: %v; want ErrPasswordRequired", own, contentDict, err)
+			}
+			doc, got, err := effRead(data, "the user")
+			if err != nil {
+				t.Fatalf("%q, content stream %q: %v", own, contentDict, err)
+			}
+			if !strings.Contains(pageText(&doc.Parts[0]), "The body of the file") {
+				t.Errorf("%q, content stream %q: the content stream is not decrypted: %q", own, contentDict, pageText(&doc.Parts[0]))
+			}
+			if len(got) != 1 || string(got[0]) != effAttached {
+				t.Errorf("%q, content stream %q: handed on %q; want the file as it was attached", own, contentDict, got)
+			}
+		}
+	}
 }

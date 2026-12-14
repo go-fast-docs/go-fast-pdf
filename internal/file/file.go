@@ -745,7 +745,7 @@ func (f *File) readXRefStream(offset int64) (syntax.Value, error) {
 	}
 	// A cross-reference stream is never encrypted, and f.enc is not set
 	// up yet in any case.
-	data, err := f.decode(stm, nil, f.limits.MaxStreamBytes, false, 0)
+	data, err := f.decode(stm, nil, f.limits.MaxStreamBytes, asWritten, 0)
 	if err != nil && len(data) == 0 {
 		return syntax.Value{}, malformed("cross-reference stream: %v", err)
 	}

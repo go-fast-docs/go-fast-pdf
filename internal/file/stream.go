@@ -165,8 +165,34 @@ func (f *File) Decode(stm syntax.Value, dst []byte, limit int64) ([]byte, error)
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	return f.decode(stm, dst, limit, true, 0)
+	return f.decode(stm, dst, limit, asStream, 0)
 }
+
+// DecodeAttached is Decode for the stream of an attached file: one that
+// a file specification names in its /EF. In an encrypted file it is
+// decrypted as the file encrypts its attached files (/EFF), which need
+// not be how it encrypts its other streams; Decode decrypts as those.
+// Which of the two a stream is, is decided by how it is reached and not
+// by what the stream says of itself (cipherOf).
+func (f *File) DecodeAttached(stm syntax.Value, dst []byte, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = f.limits.MaxStreamBytes
+	}
+	return f.decode(stm, dst, limit, asAttached, 0)
+}
+
+// reached says how a stream that is decoded was reached, which decides
+// how it is decrypted.
+type reached uint8
+
+const (
+	// asWritten: it is not decrypted (a cross-reference stream).
+	asWritten reached = iota
+	// asStream: as any stream of the file.
+	asStream
+	// asAttached: through the /EF of a file specification.
+	asAttached
+)
 
 // DecodeImage is Decode for the data of an image. An image can end its
 // chain of filters with a codec of its own: JPEG (DCTDecode), JPEG 2000
@@ -177,15 +203,15 @@ func (f *File) DecodeImage(stm syntax.Value, dst []byte, limit int64) (data []by
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	data, err = f.decodeTo(stm, dst, limit, true, 0, &codec)
+	data, err = f.decodeTo(stm, dst, limit, asStream, 0, &codec)
 	return data, codec, err
 }
 
-func (f *File) decode(stm syntax.Value, dst []byte, limit int64, decrypt bool, depth int) ([]byte, error) {
-	return f.decodeTo(stm, dst, limit, decrypt, depth, nil)
+func (f *File) decode(stm syntax.Value, dst []byte, limit int64, how reached, depth int) ([]byte, error) {
+	return f.decodeTo(stm, dst, limit, how, depth, nil)
 }
 
-func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, decrypt bool, depth int, codec *string) ([]byte, error) {
+func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, depth int, codec *string) ([]byte, error) {
 	raw, err := f.rawStream(stm, depth)
 	if err != nil {
 		return dst, err
@@ -193,8 +219,8 @@ func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, decrypt bool,
 	// A stream damaged in its encryption is decrypted as far as it goes;
 	// the error is returned with whatever the filters make of the rest.
 	var damage error
-	if decrypt && f.enc != nil && !stm.Get("Type").IsName("XRef") {
-		kind, err := f.streamCipher(stm, depth)
+	if how != asWritten && f.enc != nil && !stm.Get("Type").IsName("XRef") {
+		kind, err := f.streamCipher(stm, depth, how == asAttached)
 		if err != nil {
 			return dst, err
 		}
@@ -578,7 +604,7 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 			return
 		}
 		obj = int64(stm.Obj)
-		data, err = v.decode(stm, nil, v.limits.MaxStreamBytes, true, depth+1)
+		data, err = v.decode(stm, nil, v.limits.MaxStreamBytes, asStream, depth+1)
 		n, _ = v.resolve(stm.Get("N"), depth+1).Integer()
 		first, _ = v.resolve(stm.Get("First"), depth+1).Integer()
 	})

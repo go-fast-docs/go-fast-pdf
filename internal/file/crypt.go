@@ -613,34 +613,47 @@ func (d *decrypter) decrypt(kind cipherKind, data []byte, obj uint32, gen uint16
 }
 
 // streamCipher says how a stream is encrypted: by the default for
-// streams, or for embedded file streams (/EFF), unless the stream names
-// a crypt filter of its own or is the metadata stream of a file that
-// leaves metadata in the clear. A stream that is encrypted, in a file
-// that nothing opened, gives the error of that (locked).
-func (f *File) streamCipher(stm syntax.Value, depth int) (cipherKind, error) {
-	kind, err := f.cipherOf(stm, depth)
+// streams, or, for the stream of an attached file, by that for embedded
+// file streams (/EFF), unless the stream names a crypt filter of its own
+// or is the metadata stream of a file that leaves metadata in the clear.
+// A stream that is encrypted, in a file that nothing opened, gives the
+// error of that (locked).
+func (f *File) streamCipher(stm syntax.Value, depth int, attached bool) (cipherKind, error) {
+	kind, err := f.cipherOf(stm, depth, attached)
 	if err == nil && kind != cipherNone && f.enc.locked != nil {
 		return 0, fmt.Errorf("the stream is encrypted and the file was not opened: %w", f.enc.locked)
 	}
 	return kind, err
 }
 
-// Unopened returns, for a stream that is encrypted in a file that
-// nothing opened (Locked), the error of that; nil for any other stream,
-// and for one whose crypt filter is not usable, which has an error of
-// its own when it is decoded.
-func (f *File) Unopened(stm syntax.Value) error {
+// UnopenedAttached returns, for the stream of an attached file
+// (DecodeAttached) that is encrypted in a file that nothing opened
+// (Locked), the error of that; nil for any other, and for one whose
+// crypt filter is not usable, which has an error of its own when it is
+// decoded.
+func (f *File) UnopenedAttached(stm syntax.Value) error {
 	if f.enc == nil || f.enc.locked == nil {
 		return nil
 	}
-	if kind, err := f.cipherOf(stm, 0); err != nil || kind == cipherNone {
+	if kind, err := f.cipherOf(stm, 0, true); err != nil || kind == cipherNone {
 		return nil
 	}
 	return f.enc.locked
 }
 
 // cipherOf is streamCipher, whether or not the file was opened.
-func (f *File) cipherOf(stm syntax.Value, depth int) (cipherKind, error) {
+//
+// attached says that the stream was reached through the /EF of a file
+// specification, which is what makes a stream an embedded file stream
+// (ISO 32000-1, 7.11.4): such a stream is encrypted as /EFF says, and
+// any other as /StmF says. The /Type of the stream does not decide it.
+// It is optional (Table 45), so an attached file may not have it; and
+// it is the stream's word about itself, which a file could put on a
+// content stream to have it read without decryption where /EFF is
+// Identity, or leave off an attached file to have its ciphertext
+// handed on as the file. A stream that says /Type /EmbeddedFile and is
+// reached in another way is read as any stream.
+func (f *File) cipherOf(stm syntax.Value, depth int, attached bool) (cipherKind, error) {
 	d := f.enc
 	if !d.encryptMetadata && stm.Get("Type").IsName("Metadata") {
 		return cipherNone, nil
@@ -672,7 +685,7 @@ func (f *File) cipherOf(stm syntax.Value, depth int) (cipherKind, error) {
 		}
 		return kind, nil
 	}
-	if f.resolve(stm.Get("Type"), depth+1).IsName("EmbeddedFile") {
+	if attached {
 		return d.eff, d.effErr
 	}
 	return d.stm, nil

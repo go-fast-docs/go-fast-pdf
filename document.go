@@ -874,7 +874,7 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	}
 
 	opts := &st.f.opts
-	if why := f.Unopened(stream); why != nil {
+	if why := f.UnopenedAttached(stream); why != nil {
 		// The file encrypts its attached files, and no password or key
 		// opened it. The file is listed, as an embedded document that
 		// its own extractor could not open is (Options.ExtractChild),
@@ -910,7 +910,7 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 		return opts.ExtractChild(ctx, name, mime, nil, size)
 	}
 	perStream := f.Limits().MaxStreamBytes < st.budget
-	data, err := f.Decode(stream, []byte{}, min(st.budget, f.Limits().MaxStreamBytes))
+	data, err := f.DecodeAttached(stream, []byte{}, min(st.budget, f.Limits().MaxStreamBytes))
 	st.budget -= int64(len(data))
 	if err != nil {
 		switch {
