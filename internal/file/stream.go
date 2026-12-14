@@ -26,14 +26,15 @@ func (f *File) rawStream(stm syntax.Value, depth int) ([]byte, error) {
 	}
 	if repaired {
 		f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
-			"some streams have a wrong /Length; their end was found by their endstream keyword")
+			"some streams have a wrong or missing /Length; their end was found by their endstream keyword")
 	}
 	return f.data[start:end], nil
 }
 
 // rawBounds returns where the data of a stream is in f.data, as written
-// (still encoded and encrypted); repaired says its /Length was wrong and
-// its end was found by its endstream keyword.
+// (still encoded and encrypted); repaired says its /Length was wrong, or
+// was missing, not a number or past the end of the file, and its end was
+// found by its endstream keyword.
 func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaired bool, err error) {
 	start = stm.N
 	if stm.Kind != syntax.Stream || start < 0 || start > int64(len(f.data)) {
@@ -64,7 +65,7 @@ func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaire
 	if end > start && f.data[end-1] == '\r' {
 		end--
 	}
-	return start, end, declared, nil
+	return start, end, true, nil
 }
 
 // StreamPlace returns where the data of a stream is in the input, as
