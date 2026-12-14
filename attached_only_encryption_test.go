@@ -46,6 +46,13 @@ func effFile(user, stmF, strF, eff string, sealed bool, own string) []byte {
 // has the /Type of an embedded file stream or leaves it out, as the
 // format allows (ISO 32000-1, Table 45), and contentDict.
 func effFileOf(user, stmF, strF, eff string, sealed bool, own, contentDict string) []byte {
+	return effFileMeta(user, stmF, strF, eff, sealed, own, contentDict, false)
+}
+
+// effFileMeta is effFileOf, with /EncryptMetadata false in its
+// encryption dictionary if clearMetadata, and a metadata stream that
+// its catalog names, written in the clear then.
+func effFileMeta(user, stmF, strF, eff string, sealed bool, own, contentDict string, clearMetadata bool) []byte {
 	pad := func(pw string) []byte { return append([]byte(pw), effPadding...)[:32] }
 	rc4Rounds := func(key, data []byte) []byte {
 		out := append([]byte(nil), data...)
@@ -74,6 +81,9 @@ func effFileOf(user, stmF, strF, eff string, sealed bool, own, contentDict strin
 	h.Write(o)
 	h.Write([]byte{byte(p), byte(p >> 8), byte(p >> 16), byte(p >> 24)})
 	h.Write(id)
+	if clearMetadata {
+		h.Write([]byte{0xFF, 0xFF, 0xFF, 0xFF}) // Algorithm 2, step f
+	}
 	key := h.Sum(nil)
 	for i := 0; i < 50; i++ {
 		sum = md5.Sum(key[:16])
@@ -100,7 +110,13 @@ func effFileOf(user, stmF, strF, eff string, sealed bool, own, contentDict strin
 	b := pdftest.New()
 	catalog, pages, font, content, page, spec, file, enc := b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve(), b.Reserve()
 	b.Root = catalog
-	b.Set(catalog, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R /Names << /EmbeddedFiles << /Names [<6e6f7465> %d 0 R] >> >> >>", pages, spec))
+	metadata := ""
+	if clearMetadata {
+		meta := b.Reserve()
+		b.Set(meta, pdftest.Stream("/Type /Metadata /Subtype /XML", effPacket))
+		metadata = fmt.Sprintf(" /Metadata %d 0 R", meta)
+	}
+	b.Set(catalog, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R /Names << /EmbeddedFiles << /Names [<6e6f7465> %d 0 R] >> >>%s >>", pages, spec, metadata))
 	b.Set(pages, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", page))
 	b.Set(font, pdftest.FontHelvetica)
 	text := "BT /F1 12 Tf 72 720 Td (The body of the file) Tj ET"
@@ -118,6 +134,9 @@ func effFileOf(user, stmF, strF, eff string, sealed bool, own, contentDict strin
 	if eff != "" {
 		eff = " /EFF /" + eff
 	}
+	if clearMetadata {
+		eff += " /EncryptMetadata false"
+	}
 	b.Set(enc, fmt.Sprintf("<< /Filter /Standard /V 4 /R 4 /Length 128 /P -1852 /O <%x> /U <%x> /CF << /StdCF << /Type /CryptFilter /CFM /AESV2 /Length 16 /AuthEvent /DocOpen >> >> /StmF /%s /StrF /%s%s >>",
 		o, u, stmF, strF, eff))
 	b.Trailer = fmt.Sprintf("/ID [<%x> <%x>] /Encrypt %d 0 R", id, id, enc)
@@ -125,6 +144,9 @@ func effFileOf(user, stmF, strF, eff string, sealed bool, own, contentDict strin
 }
 
 const effAttached = "The attached file, in its own words.\n"
+
+// effPacket is the metadata packet of effFileMeta.
+const effPacket = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">A title left in the clear</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>`
 
 // effRead reads data, and returns the document, the bytes handed to the
 // extractor of its attached files, and the error.
@@ -377,5 +399,55 @@ func TestLockedFileWithAStreamEncryptedByItself(t *testing.T) {
 	// test is of what is said without the password.)
 	if _, _, err := effRead(data, "secret"); err != nil {
 		t.Errorf("with the password: %v", err)
+	}
+}
+
+// /EncryptMetadata false leaves the metadata stream of the document in
+// the clear: the stream that the catalog's /Metadata names (ISO
+// 32000-1, 7.6.1). Which stream that is was decided by the stream's own
+// /Type /Metadata, before how it was reached was looked at: an attached
+// file that says so, in a file that encrypts its attached files, was
+// handed on as its ciphertext, with the password and without it, with
+// no child.encrypted, and the document counted no attached file as not
+// opened. An attached file is what /EF names, whatever it says it is;
+// and the packet of the catalog is still read as written.
+func TestAttachedFileThatSaysItIsMetadata(t *testing.T) {
+	for _, stmF := range []string{"Identity", "StdCF"} {
+		for _, own := range []string{"/Type /Metadata", "/Type /Metadata /Subtype /XML"} {
+			data := effFileMeta("the user", stmF, stmF, "StdCF", true, own, "", true)
+			doc, got, err := effRead(data, "the user")
+			if err != nil {
+				t.Fatalf("StmF %s, %q: %v", stmF, own, err)
+			}
+			if len(got) != 1 || string(got[0]) != effAttached {
+				t.Errorf("StmF %s, %q, the password: handed on %q; want the file as it was attached", stmF, own, got)
+			}
+			if !strings.Contains(pageText(&doc.Parts[0]), "The body of the file") {
+				t.Errorf("StmF %s, %q: the body is not read", stmF, own)
+			}
+			// The metadata of the catalog is in the clear, and read.
+			if doc.Metadata.Title != "A title left in the clear" {
+				t.Errorf("StmF %s, %q: the title is %q; want that of the packet, which is not encrypted", stmF, own, doc.Metadata.Title)
+			}
+			if stmF != "Identity" {
+				continue // not opened without its password
+			}
+			doc, got, err = effRead(data, "")
+			if err != nil {
+				t.Fatalf("StmF %s, %q, no password: %v", stmF, own, err)
+			}
+			if len(got) != 0 {
+				t.Errorf("StmF %s, %q, no password: handed on %d bytes of an attached file that was not decrypted", stmF, own, len(got[0]))
+			}
+			if len(doc.Children) != 1 || len(doc.Children[0].Warnings) != 1 || doc.Children[0].Warnings[0].Code != gofastcore.WarnChildEncrypted {
+				t.Errorf("StmF %s, %q, no password: the attached file is not listed with child.encrypted: %+v", stmF, own, doc.Children)
+			}
+			if said := effWarning(doc, gofastcore.WarnInputUnreadContent); !strings.Contains(said, "(1 attached files)") {
+				t.Errorf("StmF %s, %q, no password: the document says %q; want 1 attached file not opened", stmF, own, said)
+			}
+			if doc.Metadata.Title != "A title left in the clear" {
+				t.Errorf("StmF %s, %q, no password: the title is %q", stmF, own, doc.Metadata.Title)
+			}
+		}
 	}
 }

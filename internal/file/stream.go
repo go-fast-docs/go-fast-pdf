@@ -247,6 +247,19 @@ func (f *File) DecodeAttached(stm syntax.Value, dst []byte, limit int64) ([]byte
 	return f.decode(stm, dst, limit, asAttached, 0)
 }
 
+// DecodeMetadata is Decode for the metadata stream of the document: the
+// stream that the /Metadata of the catalog names. In a file whose
+// encryption dictionary says /EncryptMetadata false it is not
+// encrypted, and is read as written; in any other it is decrypted as
+// any stream. Which stream that is, is decided by how it is reached and
+// not by what the stream says of itself (cipherOf).
+func (f *File) DecodeMetadata(stm syntax.Value, dst []byte, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = f.limits.MaxStreamBytes
+	}
+	return f.decode(stm, dst, limit, asMetadata, 0)
+}
+
 // reached says how a stream that is decoded was reached, which decides
 // how it is decrypted.
 type reached uint8
@@ -258,6 +271,8 @@ const (
 	asStream
 	// asAttached: through the /EF of a file specification.
 	asAttached
+	// asMetadata: through the /Metadata of the catalog.
+	asMetadata
 )
 
 // DecodeImage is Decode for the data of an image. An image can end its
@@ -286,7 +301,7 @@ func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, 
 	// the error is returned with whatever the filters make of the rest.
 	var damage error
 	if how != asWritten && f.enc != nil && !stm.Get("Type").IsName("XRef") {
-		kind, err := f.streamCipher(stm, depth, how == asAttached)
+		kind, err := f.streamCipher(stm, depth, how)
 		if err != nil {
 			return dst, err
 		}

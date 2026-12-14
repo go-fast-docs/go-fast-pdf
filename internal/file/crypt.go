@@ -618,8 +618,8 @@ func (d *decrypter) decrypt(kind cipherKind, data []byte, obj uint32, gen uint16
 // or is the metadata stream of a file that leaves metadata in the clear.
 // A stream that is encrypted, in a file that nothing opened, gives the
 // error of that (locked).
-func (f *File) streamCipher(stm syntax.Value, depth int, attached bool) (cipherKind, error) {
-	kind, err := f.cipherOf(stm, depth, attached)
+func (f *File) streamCipher(stm syntax.Value, depth int, how reached) (cipherKind, error) {
+	kind, err := f.cipherOf(stm, depth, how)
 	if err == nil && kind != cipherNone && f.enc.locked != nil {
 		return 0, fmt.Errorf("the stream is encrypted and the file was not opened: %w", f.enc.locked)
 	}
@@ -635,7 +635,7 @@ func (f *File) UnopenedAttached(stm syntax.Value) error {
 	if f.enc == nil || f.enc.locked == nil {
 		return nil
 	}
-	if kind, err := f.cipherOf(stm, 0, true); err != nil || kind == cipherNone {
+	if kind, err := f.cipherOf(stm, 0, asAttached); err != nil || kind == cipherNone {
 		return nil
 	}
 	return f.enc.locked
@@ -653,9 +653,23 @@ func (f *File) UnopenedAttached(stm syntax.Value) error {
 // Identity, or leave off an attached file to have its ciphertext
 // handed on as the file. A stream that says /Type /EmbeddedFile and is
 // reached in another way is read as any stream.
-func (f *File) cipherOf(stm syntax.Value, depth int, attached bool) (cipherKind, error) {
+//
+// The same holds for the metadata that /EncryptMetadata false leaves in
+// the clear. The entry is about "the document-level metadata stream"
+// (ISO 32000-1, 7.6.1, Table 20, and 7.6.3.2, Algorithm 2, step f):
+// the stream that the /Metadata of the catalog names (14.3.2), and it
+// is that stream, reached there (asMetadata), which is read as written.
+// A page, a font or any other object can have a /Metadata of its own
+// (14.3.2); the entry does not speak of those, they are encrypted as
+// any stream, and this package reads none of them. The stream's own
+// /Type /Metadata decided it: an attached file that says so, in a file
+// that encrypts its attached files, was handed on as its ciphertext,
+// with or without the password, and a content stream that says so in a
+// file that encrypts its streams was read without decryption.
+func (f *File) cipherOf(stm syntax.Value, depth int, how reached) (cipherKind, error) {
 	d := f.enc
-	if !d.encryptMetadata && stm.Get("Type").IsName("Metadata") {
+	attached := how == asAttached
+	if how == asMetadata && !d.encryptMetadata {
 		return cipherNone, nil
 	}
 	filters := f.resolve(stm.Get("Filter"), depth+1)

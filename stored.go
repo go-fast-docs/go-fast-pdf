@@ -63,6 +63,10 @@ type reader struct {
 	room    int
 	rm      *removed
 	damaged bool
+	// metadata is set for the reader of the metadata packet of the
+	// catalog: its stream is the one that a file can leave in the clear
+	// (file.DecodeMetadata).
+	metadata bool
 }
 
 // text reads a text string, trimmed, and counts the control characters
@@ -148,7 +152,11 @@ func (r *reader) bytes(v syntax.Value) (data []byte, ok bool) {
 		if r.room <= 0 {
 			return nil, false
 		}
-		decoded, err := r.f.Decode(v, []byte{}, int64(min(r.room, int(min(r.f.Limits().MaxStreamBytes, 1<<30)))))
+		decode := r.f.Decode
+		if r.metadata {
+			decode = r.f.DecodeMetadata
+		}
+		decoded, err := decode(v, []byte{}, int64(min(r.room, int(min(r.f.Limits().MaxStreamBytes, 1<<30)))))
 		if err == file.ErrTruncated {
 			return nil, false
 		}
