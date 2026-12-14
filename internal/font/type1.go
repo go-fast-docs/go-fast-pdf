@@ -85,20 +85,21 @@ func type1Encoding(f *file.File, descriptor syntax.Value, decoded *int64) (names
 
 // type1Tokens splits the clear text of a Type 1 program into its tokens
 // at white space, and before each slash, which begins a name wherever
-// it stands.
+// it stands. The tokens are made in one pass over the fields: a program
+// in which every field is split costs its size.
 func type1Tokens(data []byte) [][]byte {
-	tokens := bytes.Fields(data)
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
-		if len(tok) < 2 {
-			continue
+	fields := bytes.Fields(data)
+	tokens := make([][]byte, 0, len(fields))
+	for _, tok := range fields {
+		for len(tok) > 1 {
+			at := bytes.IndexByte(tok[1:], '/')
+			if at < 0 {
+				break
+			}
+			tokens = append(tokens, tok[:at+1])
+			tok = tok[at+1:]
 		}
-		if at := bytes.IndexByte(tok[1:], '/'); at >= 0 {
-			// The rest is looked at in its turn.
-			tokens = append(tokens, nil)
-			copy(tokens[i+2:], tokens[i+1:])
-			tokens[i], tokens[i+1] = tok[:at+1], tok[at+1:]
-		}
+		tokens = append(tokens, tok)
 	}
 	return tokens
 }
