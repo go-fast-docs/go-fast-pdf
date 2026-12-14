@@ -236,6 +236,8 @@ func TestAppendUntilIsAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A checkout may end its lines with CR LF.
+	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
 	// The loop of a function: from the line that takes the next code to
 	// the line that adds the advance of a CID, without the indentation.
 	loop := func(fn string) string {

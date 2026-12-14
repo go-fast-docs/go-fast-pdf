@@ -10,6 +10,7 @@ import (
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 	"github.com/go-fast-docs/go-fast-pdf/internal/xpstest"
 )
 
@@ -74,7 +75,9 @@ func TestXPSDoctypesAreCountedByPart(t *testing.T) {
 		// 8 bytes a declaration would be 160,000 bytes: a count takes
 		// none, and a place for each took over 100 times that.
 		t.Logf("%s: %d declarations: %d bytes allocated, %d without an internal subset", where, n, got, base)
-		if got > base+160000 {
+		// Not under the race detector, which changes what is allocated
+		// (pdftest.RaceEnabled): the count above is checked there too.
+		if !pdftest.RaceEnabled && got > base+160000 {
 			t.Errorf("%s: %d declarations with an internal subset allocate %d bytes, and %d with none: %d bytes each", where, n, got, base, (got-base)/n)
 		}
 	}
