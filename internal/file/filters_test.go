@@ -176,6 +176,16 @@ func TestFilterDamage(t *testing.T) {
 		{"85: no end marker", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURDZ"), 99) }, "Hello", false},
 		{"85: invalid byte", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cUR\x7fDZ~>"), 99) }, "Hell", true},
 		{"85: single trailing character", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cUR8~>"), 99) }, "Hell", false},
+		// A group stands for 32 bits: one that says more is a fault of
+		// the data, and was taken modulo 2^32 with nothing said.
+		{"85: the greatest group", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-!DZ~>"), 99) }, "Hell\xff\xff\xff\xffo", false},
+		{"85: a group past 32 bits", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-\"DZ~>"), 99) }, "Hell", true},
+		{"85: the highest digits", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURuuuuuDZ~>"), 99) }, "Hell", true},
+		{"85: a group past 32 bits, and the limit before it", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-\"DZ~>"), 4) }, "Hell", true},
+		{"85: a short last group for three bytes of 255", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W*~>"), 99) }, "Hell\xff\xff\xff", false},
+		{"85: a short last group filled up past 32 bits", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-~>"), 99) }, "Hell", true},
+		{"85: a short last group past 32 bits as written", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURuuuu~>"), 99) }, "Hell", true},
+		{"85: a short last group past 32 bits, no end marker", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURuuuu"), 99) }, "Hell", true},
 		{"run length: no end marker", func() ([]byte, error) { return runLengthDecode(nil, []byte{2, 'a', 'b', 'c', 254, 'x'}, 99) }, "abcxxx", false},
 		{"run length: literal cut short", func() ([]byte, error) { return runLengthDecode(nil, []byte{9, 'a', 'b'}, 99) }, "ab", false},
 		{"run length: repeat cut short", func() ([]byte, error) { return runLengthDecode(nil, []byte{0, 'a', 200}, 99) }, "a", false},
@@ -560,4 +570,41 @@ func FuzzFilters(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Every group that an encoder writes is decoded, the short last one
+// too: for one to four bytes of every value at the ends of the range,
+// what is written by the rule of the format (the bytes filled up with
+// zeros, the first characters of the group kept) is read back.
+func TestASCII85EveryShortGroup(t *testing.T) {
+	encode := func(b []byte) []byte {
+		var four [4]byte
+		copy(four[:], b)
+		v := uint32(four[0])<<24 | uint32(four[1])<<16 | uint32(four[2])<<8 | uint32(four[3])
+		var out [5]byte
+		for i := 4; i >= 0; i-- {
+			out[i] = byte(v%85) + '!'
+			v /= 85
+		}
+		return out[:len(b)+1]
+	}
+	values := []byte{0, 1, 84, 85, 127, 128, 254, 255}
+	for n := 1; n <= 4; n++ {
+		b := make([]byte, n)
+		var each func(i int)
+		each = func(i int) {
+			if i == n {
+				src := append(encode(b), '~', '>')
+				if got, err := ascii85Decode(nil, src, 99); err != nil || string(got) != string(b) {
+					t.Fatalf("% x written as %q is read as % x, %v", b, src, got, err)
+				}
+				return
+			}
+			for _, v := range values {
+				b[i] = v
+				each(i + 1)
+			}
+		}
+		each(0)
+	}
 }
