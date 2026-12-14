@@ -788,7 +788,7 @@ func objStmGet(o found) func(*File) syntax.Value {
 		if err != nil || !val.Get("Type").IsName("ObjStm") {
 			return syntax.Value{}
 		}
-		return v.decryptObject(val, int64(val.Obj), val.Gen)
+		return v.decryptObject(val, int64(val.Obj), val.Gen, o.off)
 	}
 }
 
@@ -813,7 +813,7 @@ func (f *File) rebuild() error {
 	// First the objects found directly, which is enough to read the
 	// trailer and the encryption dictionary; then, with decryption in
 	// place, the objects inside object streams.
-	f.xref, f.far, f.set = nil, nil, 0
+	f.xref, f.far, f.set, f.xrefStms = nil, nil, 0, nil
 	f.rebuilt = true
 	f.disagree = 0 // the cross-reference data is not what is read
 	for _, o := range objects {
@@ -1073,7 +1073,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 		var end int
 		if end, err = f.rec.scan.end(loc.e.off, f.stopper()); err == nil {
 			if s.v, _, what, err = f.parseBounded(loc.e.off, num, end); err == nil {
-				s.v, bad = f.decrypt(s.v, num, loc.e.gen)
+				s.v, bad = f.decrypt(s.v, num, loc.e.gen, loc.e.off)
 			}
 		}
 	case entryCompressed:

@@ -159,7 +159,12 @@ type core struct {
 	// decrypted says how the file was decrypted (Decrypted).
 	decrypted string
 	encObj    int64 // object number of the encryption dictionary, -1 if none
-	stms      objStmCache
+	// xrefStms is where the cross-reference streams begin that the
+	// cross-reference data of the file was read from: the objects that
+	// are not encrypted in an encrypted file (isXRefStm). It is made
+	// while the file is opened, and read after that.
+	xrefStms []int64
+	stms     objStmCache
 	// left is what is left of Limits.MaxDecodedBytes (charge). chargeMu
 	// is held while the file is charged for object streams and while
 	// what views read is done to it (Apply).
@@ -845,8 +850,24 @@ func (f *File) readXRefStream(offset int64) (syntax.Value, error) {
 			f.setEntry(first+k, e)
 		}
 	}
+	if !slices.Contains(f.xrefStms, offset) {
+		f.xrefStms = append(f.xrefStms, offset)
+	}
 	return stm.AsDict(), nil
 }
+
+// isXRefStm reports whether the object at offset is a cross-reference
+// stream: one that the cross-reference data of the file was read from,
+// by a startxref, a /Prev or an /XRefStm that leads there. Such a
+// stream is not encrypted, and neither are the strings of its
+// dictionary (ISO 32000-1, 7.5.8.2). What the object says it is does
+// not decide it: /Type /XRef on an attached file had it handed on as
+// its ciphertext with the right password, and on a content stream
+// written in the clear had it read in a file that encrypts its
+// streams. A file read by scanning has no such stream: the trailer is
+// taken from what says it is one, as written, and the object itself
+// is decrypted as any other if it is read.
+func (f *File) isXRefStm(offset int64) bool { return slices.Contains(f.xrefStms, offset) }
 
 // --- objects ---
 
@@ -1228,7 +1249,7 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 		s.v, _, what, err = f.parseAtCut(e.off, num)
 		if err == nil {
 			var bad bool
-			if s.v, bad = f.decrypt(s.v, num, e.gen); bad {
+			if s.v, bad = f.decrypt(s.v, num, e.gen, e.off); bad {
 				warns = append(warns, undecryptable)
 			}
 		}
@@ -1338,8 +1359,8 @@ func values(v *syntax.Value, depth int) int64 {
 
 // decryptObject decrypts the strings of an object read from the file
 // itself. Objects from object streams are not encrypted individually.
-func (f *File) decryptObject(v syntax.Value, num int64, gen uint16) syntax.Value {
-	v, bad := f.decrypt(v, num, gen)
+func (f *File) decryptObject(v syntax.Value, num int64, gen uint16, offset int64) syntax.Value {
+	v, bad := f.decrypt(v, num, gen, offset)
 	if bad {
 		f.Warn(undecryptable.Severity, undecryptable.Code, undecryptable.Message)
 	}
@@ -1347,9 +1368,12 @@ func (f *File) decryptObject(v syntax.Value, num int64, gen uint16) syntax.Value
 }
 
 // decrypt is decryptObject, and reports damaged strings rather than
-// warning of them.
-func (f *File) decrypt(v syntax.Value, num int64, gen uint16) (_ syntax.Value, bad bool) {
-	if f.enc == nil || num == f.encObj || v.Get("Type").IsName("XRef") {
+// warning of them. offset is where the object was read. The strings of
+// the encryption dictionary are not encrypted, nor are those of a
+// cross-reference stream: both are known by how the file leads to
+// them, the trailer's /Encrypt and the cross-reference data (isXRefStm).
+func (f *File) decrypt(v syntax.Value, num int64, gen uint16, offset int64) (_ syntax.Value, bad bool) {
+	if f.enc == nil || num == f.encObj || f.isXRefStm(offset) {
 		return v, false
 	}
 	v, n := f.enc.decryptStrings(v, uint32(num), gen)

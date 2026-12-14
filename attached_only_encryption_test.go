@@ -316,7 +316,10 @@ func TestAttachedFilesOnlyEncrypted(t *testing.T) {
 // content stream that says /Type /EmbeddedFile, in a file that leaves
 // its attached files in the clear, would be read without decryption.
 func TestAttachedFileIsWhatEFNames(t *testing.T) {
-	for _, own := range []string{"/Type /EmbeddedFile", "", "/Type /Other"} {
+	// /Type /XRef: what a cross-reference stream says, which is not
+	// encrypted. It is one by the cross-reference data being read from
+	// it, and not by saying so.
+	for _, own := range []string{"/Type /EmbeddedFile", "", "/Type /Other", "/Type /XRef"} {
 		// Only the attached files are encrypted.
 		data := effFileOf("the user", "Identity", "Identity", "StdCF", true, own, "")
 		for _, password := range []string{"", "a guess"} {
@@ -341,7 +344,7 @@ func TestAttachedFileIsWhatEFNames(t *testing.T) {
 
 		// The attached files are left in the clear, and all else is
 		// encrypted: the content stream too, whatever it says it is.
-		for _, contentDict := range []string{"", "/Type /EmbeddedFile"} {
+		for _, contentDict := range []string{"", "/Type /EmbeddedFile", "/Type /XRef"} {
 			data := effFileOf("the user", "StdCF", "StdCF", "Identity", false, own, contentDict)
 			if _, _, err := effRead(data, ""); !errors.Is(err, gofastcore.ErrPasswordRequired) {
 				t.Errorf("%q, content stream %q, no password: %v; want ErrPasswordRequired", own, contentDict, err)

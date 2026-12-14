@@ -265,7 +265,9 @@ func (f *File) DecodeMetadata(stm syntax.Value, dst []byte, limit int64) ([]byte
 type reached uint8
 
 const (
-	// asWritten: it is not decrypted (a cross-reference stream).
+	// asWritten: it is not decrypted: a cross-reference stream, which
+	// is one because the cross-reference data is read from it
+	// (readXRefStream), and not because it says /Type /XRef.
 	asWritten reached = iota
 	// asStream: as any stream of the file.
 	asStream
@@ -300,7 +302,7 @@ func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, 
 	// A stream damaged in its encryption is decrypted as far as it goes;
 	// the error is returned with whatever the filters make of the rest.
 	var damage error
-	if how != asWritten && f.enc != nil && !stm.Get("Type").IsName("XRef") {
+	if how != asWritten && f.enc != nil {
 		kind, err := f.streamCipher(stm, depth, how)
 		if err != nil {
 			return dst, err
