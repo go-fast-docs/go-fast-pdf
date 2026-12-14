@@ -352,7 +352,7 @@ func (p *lineEnd) gap() float64 {
 func (in *interp) show(scan *content.Scanner, o content.Operand) {
 	// The text of a pattern's cell repeats where the tiling puts it, and
 	// is not read (pattern.go).
-	if !o.IsString() || in.full || in.spent || in.patternFill != nil {
+	if !o.IsString() || in.full || in.spent || in.stopped || in.patternFill != nil {
 		return
 	}
 	in.str = scan.AppendString(in.str[:0], o)
@@ -470,14 +470,34 @@ func (in *interp) showCodes(f *font.Font, raw []byte) {
 		}
 		// The glyphs the replacement stands for are not kept; they are
 		// decoded for what they use of the font (its program).
-		in.silent, sh = f.Append(in.silent[:0], raw)
+		if len(raw) > font.StopEvery && in.opts.Stop != nil {
+			in.silent, sh = f.AppendUntil(in.silent[:0], raw, in.opts.Stop, &in.stopped)
+		} else {
+			in.silent, sh = f.Append(in.silent[:0], raw)
+		}
 		if most != 0 || sh.Program && f != in.programOf {
 			in.programUsed(f, sh.Program, most)
 		}
+		if in.stopped {
+			return
+		}
 	} else {
-		in.text, sh = f.Append(in.text, raw)
+		// A long string of a composite font can be called off as it is
+		// read (font.AppendUntil); any other is read by Append itself,
+		// which is not handed what it takes to be called off: that cost
+		// every string.
+		if len(raw) > font.StopEvery && in.opts.Stop != nil {
+			in.text, sh = f.AppendUntil(in.text, raw, in.opts.Stop, &in.stopped)
+		} else {
+			in.text, sh = f.Append(in.text, raw)
+		}
 		if most != 0 || sh.Program && f != in.programOf {
 			in.programUsed(f, sh.Program, most)
+		}
+		if in.stopped {
+			// The page is abandoned (finish): what the string was to add
+			// is not worked out.
+			return
 		}
 		in.unmapped += sh.Unmapped
 		in.assumed += sh.Assumed
@@ -776,7 +796,10 @@ func (in *interp) markClusters(f *font.Font, raw []byte, start int) {
 		return // the string is not character codes (fixed.go)
 	}
 	off := start
-	for len(raw) > 0 && len(in.clusters) < maxRunsPerPage {
+	for codes := 1; len(raw) > 0 && len(in.clusters) < maxRunsPerPage; codes++ {
+		if in.calledOff(codes) {
+			return
+		}
 		n := min(max(f.CodeLen(raw), 1), len(raw))
 		in.silent, _ = f.Append(in.silent[:0], raw[:n])
 		if utf8.RuneCount(in.silent) > 1 {
@@ -785,6 +808,17 @@ func (in *interp) markClusters(f *font.Font, raw []byte, start int) {
 		off += len(in.silent)
 		raw = raw[n:]
 	}
+}
+
+// calledOff reports whether the page was called off (Options.Stop),
+// looked at every 4,096th of the codes of a string that are gone through
+// one by one, and notes it: one string can hold millions of codes.
+func (in *interp) calledOff(codes int) bool {
+	if codes&4095 != 0 || in.opts.Stop == nil || !in.opts.Stop.Load() {
+		return false
+	}
+	in.stopped = true
+	return true
 }
 
 // markSpaces notes the spaces in the text of the string raw, which has
@@ -798,7 +832,10 @@ func (in *interp) markSpaces(f *font.Font, raw []byte) {
 	}
 	var sh font.Shown
 	off := 0
-	for len(raw) > 0 {
+	for codes := 1; len(raw) > 0; codes++ {
+		if in.calledOff(codes) {
+			return
+		}
 		n := min(max(f.CodeLen(raw), 1), len(raw))
 		var one font.Shown
 		in.silent, one = f.Append(in.silent[:0], raw[:n])

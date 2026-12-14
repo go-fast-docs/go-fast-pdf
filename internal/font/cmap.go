@@ -25,6 +25,14 @@ type cmap struct {
 	space   codespace
 	entries []entry // sorted by length of code, then first code
 	text    []byte  // the texts of the entries, UTF-8
+	// over is made when a range begins inside an earlier one (finish),
+	// and nil otherwise: over the entries in their order, a tree of the
+	// greatest last code of each stretch of them, by which the range
+	// around a code is found in as many steps as the tree is high,
+	// however many ranges lie inside each other.
+	over []uint32
+	// leaves is the number of leaves of over, a power of two.
+	leaves int
 	// vertical is set by /WMode 1.
 	vertical bool
 	// parent is the name given to usecmap, if any.
@@ -123,9 +131,6 @@ type entry struct {
 	tlen uint16
 	n    uint8 // bytes in the code
 	kind uint8
-	// outer is the index of the nearest earlier entry that contains lo,
-	// or -1. A range that lies inside another is found through it.
-	outer int32
 }
 
 const (
@@ -134,24 +139,61 @@ const (
 	kindCID
 )
 
-// find returns the entry for a code of n bytes, or nil.
+// find returns the entry for a code of n bytes, or nil: of the ranges
+// of that length that hold the code, the one that begins last, and of
+// those that begin with the same code the one that comes last in the
+// file. So a range inside another is read before the one around it, and
+// a code stated twice has what was stated last.
 func (c *cmap) find(code uint32, n int) *entry {
 	es := c.entries
 	i := sort.Search(len(es), func(i int) bool {
 		e := &es[i]
 		return int(e.n) > n || int(e.n) == n && e.lo > code
 	}) - 1
-	for i >= 0 {
-		e := &es[i]
-		if int(e.n) != n {
-			return nil
-		}
-		if code <= e.hi {
-			return e
-		}
-		i = int(e.outer)
+	if i < 0 || int(es[i].n) != n {
+		return nil
+	}
+	if code <= es[i].hi {
+		return &es[i]
+	}
+	if c.over == nil {
+		return nil // no range begins inside another
+	}
+	// The last entry before i that ends at the code or after it. Every
+	// entry before i begins at the code or before it; those of shorter
+	// codes come first and are not looked at.
+	q := overQuery{c: c, from: sort.Search(i, func(k int) bool { return int(es[k].n) >= n }), to: i, code: code}
+	if k := q.last(1, 0, c.leaves); k >= 0 {
+		return &es[k]
 	}
 	return nil
+}
+
+// overQuery looks in the tree of a CMap (cmap.over) for the greatest
+// index in [from, to) of an entry whose last code is code or more.
+type overQuery struct {
+	c        *cmap
+	from, to int
+	code     uint32
+	// looked counts the nodes of the tree looked at.
+	looked int
+}
+
+// last returns the index asked for within the node that covers the
+// entries [lo, hi), or -1.
+func (q *overQuery) last(node, lo, hi int) int {
+	q.looked++
+	if hi <= q.from || lo >= q.to || q.c.over[node] < q.code {
+		return -1
+	}
+	if hi-lo == 1 {
+		return lo
+	}
+	mid := (lo + hi) / 2
+	if k := q.last(2*node+1, mid, hi); k >= 0 {
+		return k
+	}
+	return q.last(2*node, lo, mid)
 }
 
 // findAny is find, and when the code has no entry of its own length, the
@@ -244,7 +286,8 @@ func (c *cmap) addText(lo, hi uint32, n int, text []byte, kind uint8) {
 	c.text = append(c.text, text...)
 }
 
-// finish sorts the entries and links each to the range around it.
+// finish sorts the entries and, when a range begins inside an earlier
+// one, makes the tree by which the range around a code is found (over).
 func (c *cmap) finish() {
 	es := c.entries
 	// Stable: of two entries for the same code, the later one in the
@@ -255,21 +298,27 @@ func (c *cmap) finish() {
 		}
 		return es[i].lo < es[j].lo
 	})
-	var open []int32 // entries that may contain the ones that follow
-	for i := range es {
-		e := &es[i]
-		for len(open) > 0 {
-			top := &es[open[len(open)-1]]
-			if top.n == e.n && top.hi >= e.lo {
-				break
-			}
-			open = open[:len(open)-1]
+	c.over, c.leaves = nil, 0
+	inside := false
+	for i := 1; i < len(es) && !inside; i++ {
+		// The entries are in the order of their first codes, so the one
+		// before ends the latest of those that can hold this one's first
+		// code, unless one before that ends later still: and then that
+		// one holds the first code of the one before, which was seen.
+		inside = es[i-1].n == es[i].n && es[i-1].hi >= es[i].lo
+	}
+	if inside {
+		c.leaves = 1
+		for c.leaves < len(es) {
+			c.leaves *= 2
 		}
-		e.outer = -1
-		if len(open) > 0 {
-			e.outer = open[len(open)-1]
+		c.over = make([]uint32, 2*c.leaves)
+		for i := range es {
+			c.over[c.leaves+i] = es[i].hi
 		}
-		open = append(open, int32(i))
+		for k := c.leaves - 1; k >= 1; k-- {
+			c.over[k] = max(c.over[2*k], c.over[2*k+1])
+		}
 	}
 	c.space.finish()
 }

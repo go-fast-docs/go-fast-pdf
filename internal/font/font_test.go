@@ -718,10 +718,23 @@ func FuzzCMap(f *testing.F) {
 		if d := time.Since(start); d > 5*time.Second {
 			t.Fatalf("%d bytes took %v", len(data), d)
 		}
-		// The entries are sorted and their links point backwards.
+		// The entries are sound, and each code shown is found where the
+		// walk from range to the range around it found it (findBefore).
+		outer := outerBefore(c.entries)
+		for n := 1; n <= 4; n++ {
+			for i := 0; i+n <= len(shown) && i < 64; i++ {
+				var code uint32
+				for _, b := range shown[i : i+n] {
+					code = code<<8 | uint32(b)
+				}
+				if got, want := c.find(code, n), findBefore(c, outer, code, n); got != want {
+					t.Fatalf("code %#x of %d bytes: entry %+v, was %+v", code, n, got, want)
+				}
+			}
+		}
 		for i := range c.entries {
 			e := &c.entries[i]
-			if e.hi < e.lo || e.n < 1 || e.n > 4 || int(e.outer) >= i {
+			if e.hi < e.lo || e.n < 1 || e.n > 4 {
 				t.Fatalf("entry %d: %+v", i, *e)
 			}
 			if e.kind != kindCID && int(e.val)+int(e.tlen) > len(c.text) {
