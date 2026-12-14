@@ -164,8 +164,18 @@ func (f *File) describeFixed() {
 		md.Keywords = []string{k}
 	}
 	md.Created, md.Modified = f.fixedDate(md, p.Created, "created"), f.fixedDate(md, p.Modified, "modified")
+	// When the document was last printed is kept as the file writes it,
+	// under the key go-fast-rtf gives an RTF file's \printim, and the
+	// identifier under the key go-fast-html gives an e-book's
+	// dc:identifier, as go-fast-ooxml keeps an Office document's. A
+	// value that is not a date that can be read is kept as written too,
+	// and the document says so, as of the other dates (fixedWarnings).
+	printed := strings.TrimSpace(val(p.LastPrinted))
+	if printed != "" && packageTime(p.LastPrinted).IsZero() {
+		f.fixedBadDates = append(f.fixedBadDates, "printed")
+	}
 	for _, e := range [][2]string{{"description", p.Description}, {"last_modified_by", p.LastModifiedBy}, {"revision", p.Revision},
-		{"category", p.Category}, {"content_status", p.ContentStatus}} {
+		{"category", p.Category}, {"content_status", p.ContentStatus}, {"printed", printed}, {"identifier", p.Identifier}} {
 		if v := val(e[1]); v != "" {
 			if md.Extra == nil {
 				md.Extra = map[string]string{}
@@ -365,7 +375,11 @@ func (f *File) fixedWarnings(external []places, doctypes doctypeCounts) []gofast
 			gofastcore.DecodeLimitMessage("the core properties of the document are read as far as the limit goes; the properties after that are not read"))
 	}
 	for _, key := range f.fixedBadDates {
-		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo, dateMessage("the dcterms:"+key+" of the core properties", key))
+		what := "the dcterms:" + key + " of the core properties"
+		if key == "printed" {
+			what = "the cp:lastPrinted of the core properties"
+		}
+		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo, dateMessage(what, key))
 	}
 	if n := f.fixedPropsCut; n == 1 {
 		add(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf("1 core property is longer than %d bytes and is cut there", xps.MaxPropertyBytes))

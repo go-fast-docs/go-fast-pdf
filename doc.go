@@ -571,7 +571,11 @@
 // document says so (input.repaired, info); so is a date of the packet
 // (xmp:CreateDate, xmp:ModifyDate, as "createdate", "modifydate"), and
 // one of the core properties of an XPS document (dcterms:created,
-// dcterms:modified, as "created", "modified"). The
+// dcterms:modified, as "created", "modified"). When an XPS document was
+// last printed (cp:lastPrinted) is in Extra["printed"] as the file
+// writes it, with the same warning when it is not a date that can be
+// read, and the dc:identifier of its core properties in
+// Extra["identifier"]; their cp:version is not read. The
 // metadata packet (XMP) adds to it. Its lists of authors (dc:creator)
 // and of keywords (dc:subject) are the authors and the keywords, an
 // entry for each item as the file declares it, unless the information

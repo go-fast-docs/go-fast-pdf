@@ -321,7 +321,11 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
 - **Dates** - a date of the document information, the metadata packet or an XPS document's core properties
   that is not a date that can be read is kept as written in `Metadata.Extra`, under the name of its entry
   in lower case (`creationdate`, `moddate`; `createdate`, `modifydate`; `created`, `modified`), with
-  `input.repaired`
+  `input.repaired`. When an XPS document was last printed (`cp:lastPrinted`) is in
+  `Metadata.Extra["printed"]`, go-fast-rtf's key for it, as the file writes it (`2026-03-01T09:21:44Z`);
+  one that is not a date that can be read is there as written too, with the same warning. The core
+  properties' `dc:identifier` is in `Metadata.Extra["identifier"]`, go-fast-html's key for an e-book's;
+  their `cp:version` is not read
 - **Trees repaired are said** - page labels out of the order of the pages are read for the pages they
   name; a page tree that leads back to itself, lists a page again or has a `/Count` that is not its
   pages, and an outline that leads back to an entry, are read as written: each says so with
