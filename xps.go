@@ -44,11 +44,21 @@ const WarnFontUnreadable = xps.WarnFontUnreadable
 
 var compoundSignature = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 
+// noFixedError is the error of a zip archive in which no XPS document is
+// found. Such an input is still read as a PDF file, which may have a zip
+// archive around it or before it; when it is none either, this is its
+// error, and not what a PDF file lacks.
+type noFixedError struct{ err error }
+
+func (e *noFixedError) Error() string { return e.err.Error() }
+func (e *noFixedError) Unwrap() error { return e.err }
+
 // openFixed opens data when it is an XPS or OpenXPS document. It returns
-// nil and no error for anything else, which is then read as a PDF file;
-// and an error for an XPS document that cannot be read, or for the
-// envelope that holds an encrypted package, which an XPS document under
-// rights management is in.
+// nil and no error for what is no zip archive, which is then read as a
+// PDF file; a noFixedError for a zip archive that holds no XPS document
+// (OpenBytes); and another error for an XPS document that cannot be
+// read, or for the envelope that holds an encrypted package, which an
+// XPS document under rights management is in.
 func openFixed(data []byte, budget int64) (*xps.Document, error) {
 	switch {
 	case bytes.HasPrefix(data, compoundSignature):
@@ -65,10 +75,16 @@ func openFixed(data []byte, budget int64) (*xps.Document, error) {
 		return nil, nil
 	case bytes.HasPrefix(data, []byte("PK")):
 		d, err := xps.Open(bytes.NewReader(data), int64(len(data)), xps.Limits{MaxDecodedBytes: budget})
-		if errors.Is(err, xps.ErrNotXPS) {
+		switch {
+		case errors.Is(err, xps.ErrNotXPS):
 			return nil, nil
-		}
-		if err != nil {
+		case errors.Is(err, xps.ErrNoDocument):
+			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that holds no XPS document: its relationships name no fixed representation, and it has no part that lists documents and no fixed document",
+				gofastcore.ErrUnsupported)}
+		case errors.Is(err, xps.ErrNothingLeft):
+			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that is cut short or damaged, and what is left of it holds no XPS document: no relationships that name a fixed representation, no part that lists documents and no fixed document",
+				gofastcore.ErrMalformed)}
+		case err != nil:
 			return nil, fmt.Errorf("gofastpdf: %w", err)
 		}
 		return d, nil
@@ -268,6 +284,26 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 	if !pkg.Typed() {
 		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo,
 			"the package has no table of content types ([Content_Types].xml); its parts were read by the relationships and references that lead to them and by their names")
+	}
+	// A package whose relationships do not lead to the part that lists
+	// its documents: how that part was found, or that there is none.
+	if by := f.x.StartBy; by != "" {
+		why := map[string]string{
+			xps.RelsMissing: "the package has no relationships part (_rels/.rels), which names the part that lists its documents",
+			xps.RelsUnread:  "the relationships of the package (_rels/.rels), which name the part that lists its documents, cannot be read to their end and name no such part before the damage",
+			xps.RelsSilent:  "the relationships of the package (_rels/.rels) name no part that lists its documents (no fixed representation)",
+		}[f.x.Rels]
+		how := map[string]string{
+			xps.StartByType: "that part was found by its content type",
+			xps.StartByName: "that part was found by its name (.fdseq)",
+			xps.StartNone:   "the archive has no part of that content type or named .fdseq either",
+		}[by]
+		if f.x.Rels != xps.RelsSilent && f.x.Core == "" {
+			how += "; the core properties, which only the relationships name, are not read"
+		}
+		ws = repaired(ws, why+"; "+how)
+	} else if f.x.Rels == xps.RelsUnread {
+		damage("the relationships of the package (_rels/.rels) cannot be read to their end; what they name after the damage is not read")
 	}
 	if n := pkg.Ambiguous(); n > 0 {
 		add(gofastcore.SeverityWarning, gofastcore.WarnInputAmbiguous,

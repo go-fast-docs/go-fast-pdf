@@ -30,8 +30,10 @@ const (
 
 	// The content type of a font whose first 32 bytes are obfuscated.
 	typeObfuscated = "application/vnd.ms-package.obfuscated-opentype"
-	// The content type of a FixedDocument part, in XPS and OpenXPS alike.
+	// The content type of a FixedDocument part, in XPS and OpenXPS alike,
+	// and that of a FixedDocumentSequence part.
 	typeFixedDocument = "application/vnd.ms-package.xps-fixeddocument+xml"
+	typeFixedSequence = "application/vnd.ms-package.xps-fixeddocumentsequence+xml"
 )
 
 // The media types of the two formats.
@@ -86,9 +88,41 @@ const (
 	unbounded = math.MaxInt64 / 2
 )
 
-// ErrNotXPS is the error of an input that is no XPS document: not a zip
-// archive, or one whose relationships name no fixed representation.
+// ErrNotXPS is the error of an input that is not a zip archive, and so
+// no XPS document.
 var ErrNotXPS = errors.New("not an XPS document")
+
+// ErrNoDocument is the error of a zip archive that holds no XPS
+// document: its relationships name no fixed representation, and it has
+// no part that lists documents and no FixedDocument part. ErrNothingLeft
+// is the same of an archive that is cut short or damaged, of which the
+// members that could be recovered are read.
+var (
+	ErrNoDocument  = errors.New("a zip archive that holds no XPS document")
+	ErrNothingLeft = errors.New("a zip archive cut short or damaged, with no XPS document in what is left of it")
+)
+
+// How the part that lists the documents of the sequence was found when
+// the relationships of the package do not name it (Document.StartBy).
+const (
+	// StartByType: by its content type.
+	StartByType = "type"
+	// StartByName: by its name, which ends in .fdseq.
+	StartByName = "name"
+	// StartNone: the archive has no such part; its FixedDocument parts
+	// are the documents (SequenceMissing).
+	StartNone = "none"
+)
+
+// What is wrong with the relationships of the package (Document.Rels).
+const (
+	// RelsMissing: the package has no relationships part (_rels/.rels).
+	RelsMissing = "missing"
+	// RelsUnread: the part cannot be read to its end.
+	RelsUnread = "unread"
+	// RelsSilent: the part is read and names no fixed representation.
+	RelsSilent = "silent"
+)
 
 // Limits bounds what reading a document may cost.
 type Limits struct {
@@ -102,8 +136,18 @@ type Document struct {
 	pkg *opc.Package
 	// OpenXPS is set for an OpenXPS document (ECMA-388); otherwise it is
 	// XPS 1.0. The start part's relationship says which, never the name
-	// of the file.
+	// of the file; where no relationship names the start part (StartBy),
+	// the namespace of the first list of documents or of pages read.
 	OpenXPS bool
+	// Rels says what is wrong with the relationships of the package, ""
+	// for nothing (RelsMissing, RelsUnread, RelsSilent), and StartBy how
+	// the part that lists the documents was found when they do not name
+	// it, "" when they do (StartByType, StartByName, StartNone). The
+	// core properties, which only the relationships name, are then read
+	// only if they are named before the damage.
+	Rels, StartBy string
+	// formatOpen is set while the format is not known (OpenXPS).
+	formatOpen bool
 	// Pages are the pages of all fixed documents of the sequence, in
 	// order.
 	Pages []Page
@@ -211,8 +255,9 @@ type Page struct {
 	Doc int
 }
 
-// Open opens a document. The error is ErrNotXPS when the input is not
-// one at all, and otherwise wraps an error of gofastcore.
+// Open opens a document. The error is ErrNotXPS when the input is not a
+// zip archive, ErrNoDocument or ErrNothingLeft when it is one and holds
+// no XPS document, and otherwise wraps an error of gofastcore.
 func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	// The package counts every byte it decompresses, whichever worker
 	// asks for it, and so cannot say which page of a document is the one
@@ -239,10 +284,24 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	// package, and every page asks for it (marks).
 	d.noFragments = pkg.Typed() && !pkg.HasContentType(typeFragments)
 	pkg.SetDoctypesFunc(d.notePackageDoctypes)
+	// The relationships of the package name the part that lists its
+	// documents. Writers often store them last, so an archive that is cut
+	// has none, or part of them: what they name before the damage is
+	// read, and a package they do not lead into is read by the part that
+	// lists its documents, found by its content type or its name, or
+	// else by the FixedDocument parts it holds. Only the limit on
+	// decompressed bytes and an encrypted member end the reading here.
 	rels, err := pkg.Rels("")
-	if err != nil {
+	switch {
+	case err == nil && !pkg.Has(opc.RelsName("")):
+		d.Rels = RelsMissing
+	case err == nil:
+	case limitCut(err), errors.Is(err, opc.ErrEncryptedMember):
 		return nil, partError("the relationships of the package", err)
+	default:
+		d.Rels = RelsUnread
 	}
+	relsErr := err
 	start := ""
 	for i := range rels {
 		rel := &rels[i]
@@ -259,7 +318,21 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		}
 	}
 	if start == "" {
-		return nil, ErrNotXPS
+		if d.Rels == "" {
+			d.Rels = RelsSilent
+		}
+		start, d.StartBy = d.sequence()
+		d.formatOpen = true
+	}
+	// nothing is the error of a package in which no document is found.
+	nothing := func() error {
+		switch {
+		case d.Rels == RelsUnread:
+			return partError("the relationships of the package", relsErr)
+		case pkg.Recovered() != nil:
+			return ErrNothingLeft
+		}
+		return ErrNoDocument
 	}
 	var s xmlscan.Scanner
 	// What of the lists of documents and of pages stands before damage
@@ -269,7 +342,7 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	// last) has for its documents the FixedDocument parts it stores.
 	var docs []string
 	var damage error
-	if pkg.Has(start) {
+	if d.StartBy != StartNone && pkg.Has(start) {
 		docs, damage, err = d.sources(&s, start, "FixedDocumentSequence", "DocumentReference", maxDocuments, &d.DocsCut)
 		if err != nil {
 			return nil, err
@@ -278,6 +351,9 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	} else {
 		d.SequenceMissing = true
 		docs = d.stored()
+		if len(docs) == 0 && d.StartBy == StartNone {
+			return nil, nothing()
+		}
 		if len(docs) == 0 {
 			return nil, fmt.Errorf("%w: the package names %q as the list of its documents and has no such part, and the archive holds no fixed document to read in its place",
 				gofastcore.ErrMalformed, pkg.Label(start))
@@ -330,7 +406,15 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 			}
 		}
 	}
+	d.formatOpen = false
 	if len(d.Pages) == 0 {
+		if d.SequenceMissing && d.StartBy == StartNone {
+			found := "the fixed document found in the archive lists no page before its end or its damage"
+			if len(docs) > 1 {
+				found = fmt.Sprintf("the %d fixed documents found in the archive list no page before their end or their damage", len(docs))
+			}
+			return nil, fmt.Errorf("%w: the package has no part that lists its documents, and %s", gofastcore.ErrMalformed, found)
+		}
 		if d.SequenceMissing {
 			found := "the fixed document found in the archive lists no page before its end or its damage"
 			if len(docs) > 1 {
@@ -388,6 +472,9 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 		if s.Depth() == 1 && !s.Is(spFixed, root) {
 			return nil, nil, fmt.Errorf("%w: %s is not a %s", gofastcore.ErrMalformed, d.pkg.Label(name), root)
 		}
+		if s.Depth() == 1 {
+			d.noteFormat(s)
+		}
 		if !s.Is(spFixed, item) {
 			continue
 		}
@@ -409,6 +496,40 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 		return out, partError(d.pkg.Label(name), err), nil
 	}
 	return out, nil, nil
+}
+
+// sequence returns the part that lists the documents of the package when
+// its relationships do not name it, and how it was found: the first part
+// of the archive that its table of content types declares a
+// FixedDocumentSequence, else the first named .fdseq, else none
+// (StartNone).
+func (d *Document) sequence() (name, by string) {
+	names := d.pkg.Names()
+	for _, name := range names {
+		if d.pkg.ContentType(name) == typeFixedSequence {
+			return name, StartByType
+		}
+	}
+	for _, name := range names {
+		if strings.HasSuffix(name, ".fdseq") {
+			return name, StartByName
+		}
+	}
+	return "", StartNone
+}
+
+// noteFormat takes the format of the document from the root element of
+// a list of documents or of pages, the scanner's current element, when
+// no relationship of the package said it: OpenXPS when the element
+// declares that namespace its default.
+func (d *Document) noteFormat(s *xmlscan.Scanner) {
+	if !d.formatOpen {
+		return
+	}
+	d.formatOpen = false
+	if ns, ok := s.Attr(xmlscan.NoSpace, "xmlns"); ok && string(ns) == nsOpenXPS {
+		d.OpenXPS = true
+	}
 }
 
 // stored returns the FixedDocument parts of the archive, in the order it
@@ -456,6 +577,9 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 		}
 		if s.Depth() == 1 && !s.Is(spFixed, "FixedDocument") {
 			return fmt.Errorf("%w: %s is not a FixedDocument", gofastcore.ErrMalformed, d.pkg.Label(name)), nil
+		}
+		if s.Depth() == 1 {
+			d.noteFormat(s)
 		}
 		switch {
 		case s.Is(spFixed, "PageContent"):

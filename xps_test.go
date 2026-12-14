@@ -123,9 +123,11 @@ func TestXPSFormats(t *testing.T) {
 	if got := (&gofastpdf.Extractor{}).Formats(); strings.Join(got, " ") != "pdf xps oxps" {
 		t.Errorf("formats: %v", got)
 	}
-	// A zip archive that is no XPS document is not read as one.
+	// A zip archive that is no XPS document is not read as one, and is
+	// refused as what it is (TestZipThatHoldsNoXPSDocument): it was
+	// refused as a PDF file without its startxref, ErrMalformed.
 	other := xpstest.New().Add("word/document.xml", []byte("<a/>")).Bytes()
-	if _, err := gofastpdf.Extract(context.Background(), bytes.NewReader(other), int64(len(other)), nil); !errors.Is(err, gofastcore.ErrMalformed) {
+	if _, err := gofastpdf.Extract(context.Background(), bytes.NewReader(other), int64(len(other)), nil); !errors.Is(err, gofastcore.ErrUnsupported) {
 		t.Errorf("another zip archive: %v", err)
 	}
 }

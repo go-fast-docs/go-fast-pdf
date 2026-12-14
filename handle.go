@@ -204,6 +204,12 @@ func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, err
 	// A document of another format that this library reads: XPS and
 	// OpenXPS, which are packages and not PDF files (xps.go).
 	fixed, err := openFixed(data, budget)
+	// A zip archive that holds no XPS document is read as a PDF file, and
+	// is refused as what it is when it is no PDF file either.
+	var noFixed *noFixedError
+	if errors.As(err, &noFixed) {
+		err = nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -215,10 +221,16 @@ func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, err
 	} else {
 		inner, err = file.OpenKeys(data, limits, opts.Password, opts.Keys)
 		if err != nil {
+			if noFixed != nil && errors.Is(err, gofastcore.ErrMalformed) {
+				return nil, noFixed
+			}
 			return nil, err
 		}
 		pages = inner.Pages()
 		if len(pages) == 0 {
+			if noFixed != nil {
+				return nil, noFixed
+			}
 			return nil, fmt.Errorf("%w: %w", gofastcore.ErrMalformed, file.ErrNoPages)
 		}
 		n = len(pages)

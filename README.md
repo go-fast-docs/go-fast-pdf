@@ -406,7 +406,15 @@ command take one as they take a PDF file. What a file is, is told by its content
   that what is left lists, and of those the parts it holds; an archive cut before the part that lists
   its documents, which writers often store last, or one without it, has for its documents the
   FixedDocument parts it holds (by their content type, or named `.fdoc`), read in the order it stores
-  them, and says so (`input.stream_damaged`); one with none that lists a page is refused. A package without
+  them, and says so (`input.stream_damaged`); one with none that lists a page is refused. A package whose
+  relationships (`_rels/.rels`) do not lead to the part that lists its documents (an archive cut before
+  them, which writers often store last too, a package without them, or relationships that break off or name
+  no fixed representation) is read by that part all the same, found by its content type, else by its name
+  (`.fdseq`), else by the FixedDocument parts as above, and says which (`input.repaired`); its core
+  properties, which only the relationships name, are then not read, and it is OpenXPS when the first list
+  read declares that namespace. A zip archive in which no document is found that way, and that is no PDF
+  file either, is refused as a zip archive that holds no XPS document (`ErrUnsupported`; `ErrMalformed`
+  when the archive is cut short), not as a PDF file. A package without
   a table of content types is read by what leads to its parts and by their names, and says so
   (`input.repaired`, as go-fast-ooxml does). A list of documents
   or of pages that breaks off gives what it names before the break, and the sound documents are read; a
