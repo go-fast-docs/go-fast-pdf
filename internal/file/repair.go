@@ -393,13 +393,39 @@ func (f *File) endsAt(pos int) bool {
 }
 
 // stopped asks, for one in 64 of the steps of a loop, counted by n,
-// whether the reading of the file was given up (OpenStop), and returns
-// the error of that.
+// whether the reading was given up, and returns the error of that.
 func (f *File) stopped(n int) error {
-	if f.stop == nil || n&63 != 63 {
+	if n&63 != 63 {
 		return nil
 	}
-	return f.stop()
+	if stop := f.stopper(); stop != nil {
+		return stop()
+	}
+	return nil
+}
+
+// stopper returns the function that says whether the reading was given
+// up: that of the opening of the file (OpenStop) while it is opened,
+// that of the view (StopBy) after; nil for none.
+func (f *File) stopper() func() error {
+	if f.stop != nil {
+		return f.stop
+	}
+	if f.log != nil {
+		return f.log.stop
+	}
+	return nil
+}
+
+// StopBy gives the view a function that is asked, while the file is
+// scanned for an object that its cross-reference data gets wrong
+// (recovered), whether the reading was given up: its error ends the
+// scan, which is made again for the next reader that needs it. What a
+// view that was given up read is to be thrown away.
+func (f *File) StopBy(stop func() error) {
+	if f.log != nil {
+		f.log.stop = stop
+	}
 }
 
 // recoverTrailer puts a trailer together from what the file still has:
@@ -606,7 +632,7 @@ func (f *File) rebuild() error {
 		return err
 	}
 	// Nothing else may trigger a second scan: the table now is the scan.
-	f.rec.once.Do(func() {})
+	f.rec.built.Store(true)
 	if err := f.setupEncryption(); err != nil {
 		return err
 	}
@@ -678,8 +704,13 @@ type recovery struct {
 	// lostTrailer is set when the encryption dictionary was found by
 	// scanning because no trailer names it.
 	lostTrailer bool
-	once        sync.Once
-	index       map[int64]located
+	// mu is held while index is made; built is set once it is. gaveUp
+	// is the error of the function given to OpenStop, when it ended the
+	// making of index while the file was opened: the opening returns it.
+	mu     sync.Mutex
+	built  atomic.Bool
+	gaveUp error
+	index  map[int64]located
 	// used is what building index used and found, through a view of its
 	// own: every object stream of the file, as far as the limit goes.
 	used *Record
@@ -689,18 +720,50 @@ type recovery struct {
 	objs sync.Map // object number -> *objSlot
 }
 
+// index makes the second index, of a scan of the file, for the first
+// reader that needs it, and reports whether it is there. The scan and
+// the reading of the object streams it finds can be given up, by the
+// function of the opening or of the view (stopper): nothing is kept
+// then, and the next reader that needs the index makes it.
+func (f *File) index() bool {
+	f.rec.mu.Lock()
+	defer f.rec.mu.Unlock()
+	if f.rec.built.Load() {
+		return true
+	}
+	if f.rec.gaveUp != nil {
+		return false // the opening was given up: it is not asked again
+	}
+	stop := f.stopper()
+	objects, err := scanObjectsStop(f.data, f.limits.MaxObjects, stop)
+	var index map[int64]located
+	var used *Record
+	if err == nil {
+		f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
+		used = f.Record(func(v *File) {
+			v.log.stop = stop
+			index, err = v.locate(objects, noResolve)
+		})
+	}
+	if err != nil {
+		if f.stop != nil {
+			f.rec.gaveUp = err
+		}
+		return false
+	}
+	f.rec.index, f.rec.used = index, used
+	f.rec.built.Store(true)
+	return true
+}
+
 // recovered returns object num as the scan finds it, for an object the
 // cross-reference data gets wrong or does not mention, as parseObject
 // does: its note says it was found by scanning, and holds what the scan
 // used. ok is false if the file does not contain the object.
 func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
-	f.rec.once.Do(func() {
-		objects := scanObjects(f.data, f.limits.MaxObjects)
-		f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
-		f.rec.used = f.Record(func(v *File) {
-			f.rec.index, _ = v.locate(objects, noResolve)
-		})
-	})
+	if !f.rec.built.Load() && !f.index() {
+		return nil, false
+	}
 	loc, ok := f.rec.index[num]
 	if !ok {
 		return nil, false

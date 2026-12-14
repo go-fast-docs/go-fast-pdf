@@ -839,6 +839,17 @@ func (f *File) readPageInto(out *pageOut, i int, w want, ws *workState) {
 	if w.within {
 		v.Within(f.f.Left())
 	}
+	if stop := w.stop; stop != nil {
+		// A page that is given up gives up the scan of the file that it
+		// may have set off, for an object the cross-reference data gets
+		// wrong.
+		v.StopBy(func() error {
+			if stop.Load() {
+				return errGivenUp
+			}
+			return nil
+		})
+	}
 	f.e.page(out, v, p, &f.opts, w, ws)
 	out.view = v
 }
@@ -1346,3 +1357,8 @@ func xmlNotesMessage(notes []file.XMLNotes) string {
 	}
 	return strings.Join(all, "; ")
 }
+
+// errGivenUp ends what a page that was given up had set off in the
+// file (file.StopBy). It is never returned: what such a page read is
+// thrown away.
+var errGivenUp = errors.New("the page was given up")

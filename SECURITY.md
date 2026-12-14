@@ -43,7 +43,10 @@ The library
 - **stops.** Every loop over something a file decides is bounded, and the context is honoured: between
   pages, every 1,024 operators inside a page, before each content stream and form of a page is decoded,
   and, in `Extract` and `ExtractFile`, every 64 objects while a file whose cross-reference data is unusable
-  is scanned for its objects (`Open`, which takes no context, is not stopped there). What a scan parses is bounded by the size of
+  is scanned for its objects (`Open`, which takes no context, is not stopped there). The same holds while a
+  file is scanned for an object that its cross-reference data gets wrong or does not name: while the file is
+  opened the error of the context is the error of the opening, and after that a page that is given up gives up
+  the scan it set off, which the next page that needs it makes. What a scan parses is bounded by the size of
   the file: at most five times it, for all the passes of the scan and one reading of each object. An object
   that the scan found is parsed no further than the next object it found, unless it is not closed there
   and closes further on as an object does (a string can hold what reads as the header of an object): it is
@@ -51,6 +54,14 @@ The library
   size and by 4,096 objects, used in file order; past that, objects are read as far as the next object, and
   the document says, as a warning, that content of theirs may be lost.
 
+  One cost is not bounded by the size of the file. An object that is reached through cross-reference data
+  that is usable, and that opens a string, an array or a dictionary and never closes it, is parsed to the
+  end of the file; a file of many such objects costs their number times its size. 8,000 of them in a file
+  of 534 KB take 1.3 seconds on one core, and twice as many four times that. Where such an object should
+  end is not known without the scan, which a file with usable cross-reference data is not given: bounding
+  it means finding, for every object of every file, where the next one begins. The context is looked at
+  between such objects only where the list above says, and a caller that reads untrusted files should
+  bound the time of a call from outside as well.
 - **bounds its memory** by the limits below. Each is a number that a caller can lower.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 

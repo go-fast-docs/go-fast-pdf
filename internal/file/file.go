@@ -147,8 +147,8 @@ type core struct {
 	filledMu sync.Mutex
 	filled   []int64
 	enc      *decrypter
-	// stop, while a file is opened by scanning it, says whether the
-	// reading was given up (OpenStop).
+	// stop, while a file is opened, says whether the reading was given
+	// up (OpenStop): it is asked while the file is scanned.
 	stop func() error
 	// password is what the caller gave to open an encrypted file, and
 	// keys the private keys for a file encrypted for a certificate.
@@ -246,7 +246,15 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 	var first error
 	for _, base := range bases {
 		f := newFile(data[base:], int64(base), limits, password, keys)
+		f.stop = stop
 		err := f.load()
+		f.stop = nil
+		if f.rec.gaveUp != nil {
+			// The file was scanned for an object that its cross-reference
+			// data gets wrong, and that was given up: what was read
+			// without it is not the file, whether it could be read or not.
+			return nil, f.rec.gaveUp
+		}
 		if err == nil {
 			return f.finish(), nil
 		}
