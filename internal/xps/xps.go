@@ -58,7 +58,7 @@ var spaces = map[string]xmlscan.Space{nsXPS: spFixed, nsOpenXPS: spFixed,
 // (doctype.go). They are read without Spans, which costs the reading of
 // every piece of text: an element that names a resource outside the
 // package is known by the offset just past its start tag
-// (Scanner.Offset, Place), which the scanner gives without it.
+// (Scanner.Offset, reader.outside), which the scanner gives without it.
 var scanOptions = xmlscan.Options{Spaces: spaces, Markup: true}
 
 // pageOptions are scanOptions for a page and for the resource

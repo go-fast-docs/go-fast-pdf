@@ -104,10 +104,11 @@ type PageInfo struct {
 	// Spent is set when the limit on decompressed bytes was reached
 	// while the page was read.
 	Spent bool
-	// External are the elements of the page that name a resource
-	// outside the package, a resource dictionary or an image, each once.
-	// Nothing is fetched.
-	External []Place
+	// External counts the elements that name a resource outside the
+	// package, a resource dictionary or an image, in the parts read for
+	// the page, by part, as Doctypes counts declarations: an element of
+	// a part read more than once counts once. Nothing is fetched.
+	External Externals
 	// Doctypes counts the document type declarations with an internal
 	// subset passed over in the parts read for the page (doctype.go), by
 	// part.
@@ -292,34 +293,16 @@ type reader struct {
 	// the elements nested past the bounds, read by flat.
 	alts, deep int
 
-	// external is what goes to PageInfo.External, and seen its places.
-	external []Place
-	seen     map[Place]bool
+	// external is what goes to PageInfo.External.
+	external Externals
 }
 
-// Place is an element of a part of the package, or a document type
-// declaration in one: the part's name and an offset in it that is the
-// element's or the declaration's own, the offset just past the
-// element's start tag (Scanner.Offset at its Start token) or where the
-// declaration starts. An element read for several pages, in a part they
-// share, is one place.
-type Place struct {
-	Part   string
-	Offset int64
-}
-
-// outside notes the element known by offset at in the part being read
-// (Place), which names a resource outside the package.
+// outside notes the element known by offset at in the part being read,
+// the offset just past its start tag (Scanner.Offset at its Start
+// token), which names a resource outside the package. An element read
+// for several pages, in a part they share, is counted once (Externals).
 func (r *reader) outside(at int64) {
-	p := Place{Part: r.name, Offset: at}
-	if r.seen[p] {
-		return
-	}
-	if r.seen == nil {
-		r.seen = map[Place]bool{}
-	}
-	r.seen[p] = true
-	r.external = append(r.external, p)
+	r.external.note(r.name, at)
 }
 
 // ReadPage reads page i of the document into a page of positioned

@@ -125,6 +125,14 @@ func skip(s *xmlscan.Scanner) bool {
 // that is each declaration once.
 type Doctypes map[string]DoctypeCount
 
+// Externals counts the elements that name a resource outside the
+// package, by part, in the same way: an element is met where its part
+// is read, in the order of the part, so one that lies after every
+// element of its part counted so far is a new one. Each was kept as a
+// place of its own, in a list on the page and a set on the document,
+// with no bound.
+type Externals = Doctypes
+
 // DoctypeCount is how many document type declarations with an internal
 // subset were passed over in a part, and the offset of the last of them.
 type DoctypeCount struct {

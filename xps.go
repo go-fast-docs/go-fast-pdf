@@ -280,7 +280,7 @@ type doctypeCounts = xps.Doctypes
 // fixedWarnings returns the warnings of an XPS document as a whole.
 // doctypes are the document type declarations passed over in the parts
 // read for its pages.
-func (f *File) fixedWarnings(external []places, doctypes doctypeCounts) []gofastcore.Warning {
+func (f *File) fixedWarnings(outside xps.Externals, doctypes doctypeCounts) []gofastcore.Warning {
 	var ws []gofastcore.Warning
 	add := func(severity gofastcore.Severity, code, message string) {
 		ws = append(ws, gofastcore.Warning{Code: code, Severity: severity, Message: cleanString(message)})
@@ -483,8 +483,14 @@ func (f *File) fixedWarnings(external []places, doctypes doctypeCounts) []gofast
 		add(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("the document names %d pages more than the %d that are read", n, len(f.x.Pages)))
 	}
-	if msg, ok := externalMessage(external...); ok {
-		add(gofastcore.SeverityWarning, gofastcore.WarnInputExternalReference, msg)
+	// The elements that name a resource outside the package, each once:
+	// counted by part, and not kept (xps.Externals).
+	if n := outside.Total(); n > 0 {
+		detail := kindNames[placeXPS][0]
+		if n > 1 {
+			detail = kindNames[placeXPS][1]
+		}
+		add(gofastcore.SeverityWarning, gofastcore.WarnInputExternalReference, gofastcore.ExternalReferenceMessage(n, detail))
 	}
 	if w, ok := f.controls.warning("the strings of the document: its properties and outline"); ok {
 		ws = append(ws, w)
@@ -632,9 +638,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				out.images = append(out.images, imageRef{block: int32(k), part: c.Images[i].Name})
 			}
 		}}, res, &xs.w, info, true)
-	for _, p := range info.External {
-		out.external.add(place{part: p.Part, obj: p.Offset}, placeXPS)
-	}
+	out.outside.Merge(info.External)
 	out.doctypes.Merge(info.Doctypes)
 	out.fonts, out.asks, out.answers = info.Fonts, info.Asks, w.answers
 	// What the bounds on the links, the names and the structure of the
