@@ -58,6 +58,11 @@ type cmap struct {
 	utf8 bool
 	// damage counts the entries that break the rules of CMaps.
 	damage damage
+	// written is set when the data has a keyword of a CMap: begincmap,
+	// usecmap, or the keyword that begins a section of codespace ranges
+	// or of mappings. A CMap that maps nothing has one; data that is no
+	// CMap at all has none.
+	written bool
 }
 
 // damage counts the entries of a CMap that break its rules (Message).
@@ -575,6 +580,10 @@ func parseCMap(data []byte) *cmap {
 		if v.Kind != syntax.Keyword {
 			prev2, prev = prev, v
 			continue
+		}
+		switch string(v.Data) {
+		case "begincmap", "usecmap", "begincodespacerange", "beginbfchar", "beginbfrange", "begincidchar", "begincidrange":
+			c.written = true
 		}
 		switch string(v.Data) {
 		case "begincodespacerange":

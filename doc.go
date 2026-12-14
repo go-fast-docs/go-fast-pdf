@@ -921,7 +921,14 @@
 //	                          decoded to its end, or its XML could not
 //	                          be read to its end; the message says which,
 //	                          and where and why, and what was read
-//	                          before it is used; a warning. In an
+//	                          before it is used; a warning. Also the
+//	                          ToUnicode stream of a font, named by its
+//	                          object number where it has one, that could
+//	                          not be decoded, or not to its end (what
+//	                          was decoded before the damage is read), or
+//	                          that decodes and holds no CMap: the text
+//	                          of the codes it gives none is read as that
+//	                          of a font without the stream. In an
 //	                          XPS document, also a part that is damaged
 //	                          or missing (see above)
 //	input.ambiguous           the file had to be read by scanning and

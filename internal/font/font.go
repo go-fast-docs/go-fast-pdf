@@ -29,6 +29,7 @@
 package font
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -693,8 +694,10 @@ func parseInto(font *Font, f *file.File, dict syntax.Value, obj int64) {
 	if tu.Kind == syntax.Stream {
 		data, err := f.Decode(tu, nil, 0)
 		font.decoded += int64(len(data))
+		written := false
 		if err == nil || len(data) > 0 {
 			c := parseCMap(data)
+			written = c.written
 			font.repaired(f, c.damage.Message("the ToUnicode CMap of "+font.name()))
 			font.cuts.Spaces += c.spacesCut
 			if len(c.entries) > 0 {
@@ -703,6 +706,7 @@ func parseInto(font *Font, f *file.File, dict syntax.Value, obj int64) {
 				font.cuts.Texts, font.cuts.TextBytes, font.cuts.Map = c.cutTexts, c.cutBytes, c.truncated
 			}
 		}
+		font.toUnicodeUnread(f, len(data), err, written)
 	}
 
 	font.Bold = bold(f, dict, font.BaseFont)
@@ -732,6 +736,33 @@ func quoteName(name string) string {
 		}
 		return utf8.RuneError
 	}, strings.ToValidUTF8(name, string(utf8.RuneError)))
+}
+
+// toUnicodeUnread says, of the font's ToUnicode stream, that it was not
+// read as a whole CMap: it decoded to read bytes with the error err, and
+// written says whether what was decoded has a keyword of a CMap. A
+// stream cut at the limit for one stream is limit.exceeded; one that is
+// damaged, or decodes and holds no CMap, is input.stream_damaged. What
+// was decoded is read as far as it goes, and a code it gives no text
+// is read as one of a font without the stream: its text is not changed
+// by saying so. A CMap that maps nothing is a CMap, and is not said.
+func (font *Font) toUnicodeUnread(f *file.File, read int, err error, written bool) {
+	what := "the ToUnicode CMap of " + font.name()
+	switch {
+	case err == file.ErrTruncated:
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
+			"%s decodes to more than the limit of %d bytes on one stream; it was cut there: its first %d bytes are read, and a code whose text it gives after them is read as if it gave none",
+			what, f.Limits().MaxStreamBytes, read))
+	case err != nil && read > 0:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			what+" is damaged: what could be decoded before the damage was read, and a code whose text it gives after that is read as if it gave none")
+	case err != nil:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			what+" could not be decoded, and the text of the font is read without it: "+err.Error())
+	case !written:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			"the ToUnicode stream of "+font.name()+" holds no CMap, and the text of the font is read without it")
+	}
 }
 
 // repaired says msg, unless it is "", with input.repaired: a part of the
