@@ -50,7 +50,7 @@ func readMarkup(src []byte, opts *xmlscan.Options, markup, oneByte bool) string 
 	s.Reset(r, &o)
 	defer s.Release()
 	var b strings.Builder
-	var seen []Place
+	var seen Doctypes
 	for n := 0; ; n++ {
 		var k xmlscan.Kind
 		if markup {

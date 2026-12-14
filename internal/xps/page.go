@@ -108,10 +108,10 @@ type PageInfo struct {
 	// outside the package, a resource dictionary or an image, each once.
 	// Nothing is fetched.
 	External []Place
-	// Doctypes are the document type declarations with an internal
+	// Doctypes counts the document type declarations with an internal
 	// subset passed over in the parts read for the page (doctype.go), by
-	// their places.
-	Doctypes []Place
+	// part.
+	Doctypes Doctypes
 	// Links are the links of the page and Anchors the places on it that
 	// the document lists as addressable, when they are asked for.
 	Links   []Link

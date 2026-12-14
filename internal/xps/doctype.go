@@ -26,7 +26,7 @@ import (
 // kept as written and counted as one to an entity not declared
 // (xmlscan.RuleEntity), and one out of place is counted as such
 // (xmlscan.RuleDoctype), in what the scanner read past that breaks a
-// rule of XML. One with an internal subset is noted by its place
+// rule of XML. One with an internal subset is counted to its part
 // (PageInfo.Doctypes, Document.Doctypes), so that the document can say
 // that what it declares was not read. Inside an element that the reader
 // passes over unread (skip), it is passed over with the rest of the
@@ -35,7 +35,7 @@ import (
 // next returns the next token of s that is not a comment, a processing
 // instruction or a document type declaration: it passes over those, as
 // the scanner does without Markup. A document type declaration with an
-// internal subset is added to *seen, by its place in part.
+// internal subset is counted in *seen, to part.
 //
 // The scanner reads the text of such a token, and the target of a
 // processing instruction, only to make the token: it counts their bytes
@@ -55,7 +55,7 @@ import (
 // as a call to next for each token costs about a third of a percent of
 // the instructions of reading the XPS files of the shared corpus, and
 // next, with its two calls, is too large for the compiler to inline.
-func next(s *xmlscan.Scanner, part string, seen *[]Place) xmlscan.Kind {
+func next(s *xmlscan.Scanner, part string, seen *Doctypes) xmlscan.Kind {
 	invalid := s.Stats.InvalidUTF8
 	if k := s.Next(); k <= xmlscan.Text {
 		return k
@@ -65,14 +65,14 @@ func next(s *xmlscan.Scanner, part string, seen *[]Place) xmlscan.Kind {
 
 // nextMarkup is next where the current token is not a start tag, an end
 // tag or text, read with Stats.InvalidUTF8 at invalid before it.
-func nextMarkup(s *xmlscan.Scanner, part string, seen *[]Place, invalid int) xmlscan.Kind {
+func nextMarkup(s *xmlscan.Scanner, part string, seen *Doctypes, invalid int) xmlscan.Kind {
 	for k := s.Kind(); ; k = s.Next() {
 		switch k {
 		case xmlscan.Comment, xmlscan.PI:
 		case xmlscan.Doctype:
 			if xmlscan.InternalSubset(s.Text()) {
 				at, _ := s.Span()
-				*seen = append(*seen, Place{Part: part, Offset: at})
+				seen.note(part, at)
 			}
 		default:
 			return k
@@ -85,7 +85,7 @@ func nextMarkup(s *xmlscan.Scanner, part string, seen *[]Place, invalid int) xml
 // and appends the text in it, at any depth, to dst, as
 // Scanner.AppendText does, but by next: what it passes over is noted as
 // next notes it.
-func appendText(s *xmlscan.Scanner, dst []byte, part string, seen *[]Place) []byte {
+func appendText(s *xmlscan.Scanner, dst []byte, part string, seen *Doctypes) []byte {
 	for depth := s.Depth(); s.Depth() >= depth; {
 		switch next(s, part, seen) {
 		case xmlscan.Text:
@@ -111,50 +111,94 @@ func skip(s *xmlscan.Scanner) bool {
 	return ok
 }
 
+// Doctypes counts the document type declarations with an internal subset
+// passed over in parts, by part. What is kept of a part is one count,
+// however many declarations it holds: a place kept for each made a part
+// of declarations of 16 bytes each cost some 370 bytes of memory for
+// each.
+//
+// A part can be read more than once, by one page or by several that
+// share it, and its declarations count once: a declaration is counted
+// when it lies after every declaration of its part counted so far (N,
+// Last), and of two counts of a part made apart, the one that reached
+// further stands (Merge). A part is read from its start each time, so
+// that is each declaration once.
+type Doctypes map[string]DoctypeCount
+
+// DoctypeCount is how many document type declarations with an internal
+// subset were passed over in a part, and the offset of the last of them.
+type DoctypeCount struct {
+	N    int
+	Last int64
+}
+
+// note counts the declaration at offset at of part.
+func (d *Doctypes) note(part string, at int64) {
+	c, ok := (*d)[part]
+	if ok && at <= c.Last {
+		return // counted when the part was read before
+	}
+	if *d == nil {
+		*d = Doctypes{}
+	}
+	(*d)[part] = DoctypeCount{N: c.N + 1, Last: at}
+}
+
+// Merge adds what o counted: of a part both counted, the count that
+// reached further stands.
+func (d *Doctypes) Merge(o Doctypes) {
+	for part, c := range o {
+		if have, ok := (*d)[part]; ok && have.Last >= c.Last {
+			continue
+		}
+		if *d == nil {
+			*d = Doctypes{}
+		}
+		(*d)[part] = c
+	}
+}
+
+// Total returns how many declarations are counted, in all the parts.
+func (d Doctypes) Total() int {
+	n := 0
+	for _, c := range d {
+		n += c.N
+	}
+	return n
+}
+
 // next is next for a part that belongs to no page: what it passes over
 // is noted on the document.
 func (d *Document) next(s *xmlscan.Scanner, part string) xmlscan.Kind {
-	var seen []Place
-	k := next(s, part, &seen)
-	d.noteDoctypes(seen)
-	return k
-}
-
-// noteDoctypes notes the document type declarations passed over in a
-// part that belongs to no page.
-func (d *Document) noteDoctypes(seen []Place) {
-	if len(seen) == 0 {
-		return
+	invalid := s.Stats.InvalidUTF8
+	if k := s.Next(); k <= xmlscan.Text {
+		return k
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.doctypes == nil {
-		d.doctypes = map[Place]bool{}
-	}
-	for _, p := range seen {
-		d.doctypes[p] = true
-	}
+	return nextMarkup(s, part, &d.doctypes, invalid)
 }
 
 // appendText is appendText for a part that belongs to no page.
 func (d *Document) appendText(s *xmlscan.Scanner, dst []byte, part string) []byte {
-	var seen []Place
-	dst = appendText(s, dst, part, &seen)
-	d.noteDoctypes(seen)
+	for depth := s.Depth(); s.Depth() >= depth; {
+		switch d.next(s, part) {
+		case xmlscan.Text:
+			dst = append(dst, s.Text()...)
+		case xmlscan.EOF:
+			return dst
+		}
+	}
 	return dst
 }
 
-// Doctypes returns the document type declarations with an internal
-// subset passed over in the parts that belong to no page and have been
-// read so far, each once, by part and offset, in no order.
-func (d *Document) Doctypes() []Place {
+// Doctypes returns the count of the document type declarations with an
+// internal subset passed over in the parts that belong to no page and
+// have been read so far, by part.
+func (d *Document) Doctypes() Doctypes {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := make([]Place, 0, len(d.doctypes))
-	for p := range d.doctypes {
-		out = append(out, p)
-	}
-	return out
+	return maps.Clone(d.doctypes)
 }
 
 // notePackageDoctypes notes n document type declarations with an

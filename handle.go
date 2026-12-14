@@ -90,7 +90,7 @@ type File struct {
 	unread     unreads
 	// doctypes: of an XPS document, the document type declarations with
 	// an internal subset passed over in the parts read for its pages.
-	doctypes doctypePlaces
+	doctypes doctypeCounts
 	closed   atomic.Bool
 }
 
@@ -316,7 +316,7 @@ func (f *File) Warnings() []gofastcore.Warning {
 // that hold content of a kind that is not read, in sets that may share
 // some: each counts once. doctypes are, of an XPS document, the document
 // type declarations passed over in the parts read for its pages.
-func (f *File) warnings(active []actives, external []places, unread []unreads, doctypes doctypePlaces) []gofastcore.Warning {
+func (f *File) warnings(active []actives, external []places, unread []unreads, doctypes doctypeCounts) []gofastcore.Warning {
 	if f.x != nil {
 		return f.fixedWarnings(external, doctypes)
 	}
@@ -728,7 +728,7 @@ func (f *File) note(out *pageOut) {
 		f.active.addAll(out.active)
 		f.external.addAll(out.external)
 		f.unread.addAll(out.unread)
-		f.doctypes.addAll(out.doctypes)
+		f.doctypes.Merge(out.doctypes)
 		f.externalMu.Unlock()
 	}
 }
@@ -1163,7 +1163,7 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	var active actives
 	var external places
 	var unread unreads
-	var doctypes doctypePlaces
+	var doctypes doctypeCounts
 	last, cut := 0, 0
 	// Each page is compared with the pages around it before it is put
 	// in the document (furniture.go).
@@ -1185,7 +1185,7 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 		active.addAll(out.active)
 		external.addAll(out.external)
 		unread.addAll(out.unread)
-		doctypes.addAll(out.doctypes)
+		doctypes.Merge(out.doctypes)
 		attachments = append(attachments, out.attachments...)
 		return whole
 	}

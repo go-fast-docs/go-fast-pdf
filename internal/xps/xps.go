@@ -218,7 +218,7 @@ type Document struct {
 	// subset passed over in those parts (Doctypes), and pkgDoctypes how
 	// many the package passed over in each part it reads itself
 	// (PackageDoctypes).
-	doctypes    map[Place]bool
+	doctypes    Doctypes
 	pkgDoctypes map[string]int
 
 	// What the signature definitions say, read once: by page.

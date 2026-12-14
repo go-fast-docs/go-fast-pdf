@@ -262,10 +262,15 @@ func (f *File) fixedDate(md *gofastcore.Metadata, s, key string) time.Time {
 	return time.Time{}
 }
 
+// doctypeCounts counts the document type declarations with an internal
+// subset passed over in the parts of an XPS document, by part: those of
+// a part that several pages share count once (xps.Doctypes).
+type doctypeCounts = xps.Doctypes
+
 // fixedWarnings returns the warnings of an XPS document as a whole.
 // doctypes are the document type declarations passed over in the parts
 // read for its pages.
-func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofastcore.Warning {
+func (f *File) fixedWarnings(external []places, doctypes doctypeCounts) []gofastcore.Warning {
 	var ws []gofastcore.Warning
 	add := func(severity gofastcore.Severity, code, message string) {
 		ws = append(ws, gofastcore.Warning{Code: code, Severity: severity, Message: cleanString(message)})
@@ -403,22 +408,14 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 	// belong to no page, in the document's one input.repaired warning
 	// (core's rule: a shared code once per document).
 	all := maps.Clone(doctypes)
-	for _, p := range f.x.Doctypes() {
-		all.add(place{part: p.Part, obj: p.Offset}, struct{}{})
-	}
+	all.Merge(f.x.Doctypes())
 	// Those the package passed over in the parts it reads itself, its
 	// table of content types and relationships, each part once: a part
 	// the reader read too (one a made-up package names as a page) counts
 	// with the most either reading counted.
-	n := len(all)
+	n := all.Total()
 	for part, k := range f.x.PackageDoctypes() {
-		own := 0
-		for p := range all {
-			if p.part == part {
-				own++
-			}
-		}
-		n += max(k-own, 0)
+		n += max(k-all[part].N, 0)
 	}
 	if msg := xmlscan.InternalSubsetMessage(n); msg != "" {
 		ws = repaired(ws, msg)
@@ -624,9 +621,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 	for _, p := range info.External {
 		out.external.add(place{part: p.Part, obj: p.Offset}, placeXPS)
 	}
-	for _, p := range info.Doctypes {
-		out.doctypes.add(place{part: p.Part, obj: p.Offset}, struct{}{})
-	}
+	out.doctypes.Merge(info.Doctypes)
 	out.fonts, out.asks, out.answers = info.Fonts, info.Asks, w.answers
 	// What the bounds on the links, the names and the structure of the
 	// page left out, where the links and the names are used: the links

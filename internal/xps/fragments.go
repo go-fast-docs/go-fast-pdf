@@ -177,7 +177,7 @@ type fragments struct {
 	// part is the name of the part, and doctypes where the document type
 	// declarations passed over in it are noted (next).
 	part     string
-	doctypes *[]Place
+	doctypes *Doctypes
 	m        *Marks
 	kind     uint8
 	// What has been numbered so far.

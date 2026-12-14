@@ -1049,12 +1049,6 @@ func (ps *placeSet[K]) addAll(q placeSet[K]) {
 // it points to.
 type places = placeSet[placeKind]
 
-// doctypePlaces are the document type declarations with an internal
-// subset passed over in the parts of an XPS document, each by its part
-// and offset (part, obj): one in a part that several pages share counts
-// once.
-type doctypePlaces = placeSet[struct{}]
-
 // externalMessage is the message of input.external_reference for the
 // places of all the sets, each counted once; ok is false when there are
 // none. It is worded by core's ExternalReferenceMessage, as in every
