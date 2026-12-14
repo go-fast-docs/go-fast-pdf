@@ -369,10 +369,49 @@ func (f *File) load() error {
 	if err := f.setupEncryption(); err != nil {
 		return err
 	}
+	if f.enc != nil {
+		f.forget()
+	}
 	if catalog := f.Resolve(f.trailer.Get("Root")); !catalog.IsDict() {
 		return malformed("the document catalog is missing or is a %s", catalog.Kind)
 	}
 	return nil
+}
+
+// forget lets go of what was read of an encrypted file before its
+// encryption was set up, but for the cross-reference data and the
+// encryption dictionary themselves: all of it was read as written.
+//
+// A reference in the dictionary of a cross-reference stream (its
+// /Length, its filters), or in the encryption dictionary, is followed
+// while those are read. Where the cross-reference data does not name
+// the object, or is wrong about it, the file is scanned for it (index),
+// and the scan decodes the object streams of the file to see what is
+// in them: still encrypted then, they hold nothing that can be read,
+// and the scan was kept with none of their objects for as long as the
+// file was open. The objects read, with their strings as written, were
+// kept too, and the object streams as they were decoded. None of that
+// is kept: it is read again, decrypted, by the first reader that needs
+// it. Where the headers of the objects begin does not depend on the
+// encryption, and stays.
+func (f *File) forget() {
+	f.rec.mu.Lock()
+	f.rec.built.Store(false)
+	f.rec.index, f.rec.used = nil, nil
+	f.rec.objs.Clear()
+	f.rec.mu.Unlock()
+	f.stms.mu.Lock()
+	f.stms.stms, f.stms.order, f.stms.bytes, f.stms.recs = nil, nil, 0, nil
+	f.stms.mu.Unlock()
+	// The objects kept: the encryption dictionary is read again as it
+	// was, since its strings are not encrypted (decrypt).
+	f.objs = make([]atomic.Pointer[objSlot], len(f.xref))
+	f.filled = f.filled[:0]
+	// What the object streams read so were charged.
+	f.left.Store(math.MaxInt64)
+	if f.limits.MaxDecodedBytes > 0 {
+		f.left.Store(f.limits.MaxDecodedBytes)
+	}
 }
 
 func (f *File) finish() *File {
