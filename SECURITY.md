@@ -211,7 +211,10 @@ file holds for one, with these particulars.
   of the glyphs as far as the program says it has them, the two subtables of the cmap it looks characters
   up in as far as their own counts reach (a subtable of format 12 that says it has more than 1,114,112
   groups, one for each character, more than one can have, is read to that many, with `input.repaired`),
-  and the character of each glyph.
+  and the character of each glyph. The parts of a glyph made of other glyphs are followed nine deep
+  (the glyph and eight levels of parts) and no further, however long the chain a program writes: a
+  glyph is read 9 times at most to hash the outlines of a program, and once when all its parts are
+  followed.
 - **Bounds on the fonts of a document**: 4,096 font parts, 4,096 faces, and 256 MiB of the programs and
   of what their faces keep, all together; a part the package does not have takes no room. Of one page,
   4,096 fonts named (past them, `limit.exceeded` with the number of elements set in them), and 64 names of

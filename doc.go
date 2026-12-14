@@ -121,15 +121,26 @@
 // by that part all the same: the first part its table of content types
 // declares a FixedDocumentSequence, else the first named .fdseq, else by
 // the FixedDocument parts as above; the document says which
-// (input.repaired), and that the core properties, which only the
-// relationships name, are not read; the format is then FormatOpenXPS
-// when the root element of the first list read declares that namespace
-// its default. Relationships of the package that break off after they
+// (input.repaired). The core properties, which the relationships name
+// too, are found the same way, by their content type or else by their
+// name (.psmdcp), and read, the document saying how they were found;
+// when several parts have the type or the name, nothing says which
+// holds them, none is read and that is said. The format is then
+// FormatOpenXPS when the root element of the first list read declares
+// that namespace its default. Relationships that are whole and name the
+// main part of a document of another kind (an Office document, a Visio
+// drawing, a 3MF model) say what the package is, and it is not read by
+// the names of its parts. Relationships of the package that break off after they
 // name that part are read up to the damage (input.stream_damaged). A zip
 // archive in which none of this finds a document is read as a PDF file,
 // which a zip archive can hold unpacked, and when it is none either it
 // is refused as a zip archive that holds no XPS document:
-// ErrUnsupported, or ErrMalformed when the archive is cut short. The
+// ErrUnsupported, or ErrMalformed when the archive is cut short. So is
+// a whole archive in which nothing but the name or the content type of
+// a part says XPS and no page is found by it. The message says what is
+// the case: no relationships part, relationships that name no fixed
+// representation, the main part of a document of another kind, or
+// parts that lead to no page. The
 // table of content types must be sound in a whole archive; a cut
 // archive's table is read up to the cut, and a package without one is
 // read by the relationships and references that lead to its parts and
@@ -952,7 +963,13 @@
 //	                          was decoded before the damage is read), or
 //	                          that decodes and holds no CMap: the text
 //	                          of the codes it gives none is read as that
-//	                          of a font without the stream. In an
+//	                          of a font without the stream. Also the
+//	                          CMap stream that is the encoding of a
+//	                          composite font and could not be decoded
+//	                          (the message says how its codes were
+//	                          read), or not to its end. One of the two
+//	                          cut at the limit for one stream is
+//	                          limit.exceeded. In an
 //	                          XPS document, also a part that is damaged
 //	                          or missing (see above)
 //	input.ambiguous           the file had to be read by scanning and

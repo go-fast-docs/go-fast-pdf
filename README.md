@@ -415,10 +415,16 @@ command take one as they take a PDF file. What a file is, is told by its content
   them, which writers often store last too, a package without them, or relationships that break off or name
   no fixed representation) is read by that part all the same, found by its content type, else by its name
   (`.fdseq`), else by the FixedDocument parts as above, and says which (`input.repaired`); its core
-  properties, which only the relationships name, are then not read, and it is OpenXPS when the first list
-  read declares that namespace. A zip archive in which no document is found that way, and that is no PDF
-  file either, is refused as a zip archive that holds no XPS document (`ErrUnsupported`; `ErrMalformed`
-  when the archive is cut short), not as a PDF file. A package without
+  properties, which the relationships name too, are found the same way, by their content type, else by
+  their name (`.psmdcp`), and read, the document saying how they were found (when several parts have the
+  type or the name, nothing says which holds them: none is read, and that is said), and it is OpenXPS when
+  the first list read declares that namespace. Relationships that are whole and name the main part of a
+  document of another kind (an Office document, a Visio drawing, a 3MF model) say what the package is: it
+  is not read by the names of its parts. A zip archive in which no document is found that way, and that is
+  no PDF file either, is refused as a zip archive that holds no XPS document (`ErrUnsupported`;
+  `ErrMalformed` when the archive is cut short), not as a PDF file, the message saying what is the case
+  (no relationships part, relationships that name no fixed representation, the main part of another kind
+  of document, or parts named as those of a document that lead to no page). A package without
   a table of content types is read by what leads to its parts and by their names, and says so
   (`input.repaired`, as go-fast-ooxml does). A list of documents
   or of pages that breaks off gives what it names before the break, and the sound documents are read; a
