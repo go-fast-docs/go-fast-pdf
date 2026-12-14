@@ -904,7 +904,19 @@
 //
 //	input.repaired            the cross-reference data was unusable, or
 //	                          wrong about some object, and the objects
-//	                          were found by scanning the file. Also, at
+//	                          were found by scanning the file; or it
+//	                          gives an object an index in its object
+//	                          stream where the stream has another, and
+//	                          the object was found by its number. A
+//	                          stream whose /Length is wrong or missing
+//	                          was ended at its endstream keyword, or one
+//	                          with no such keyword was read as long as
+//	                          its /Length says. Objects have bytes
+//	                          inside an array or a dictionary that are
+//	                          no part of a value, which were read past;
+//	                          the message counts the objects and the
+//	                          places. All of these at severity info:
+//	                          nothing is left out. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
 //	                          of the rules of XML, and the document type

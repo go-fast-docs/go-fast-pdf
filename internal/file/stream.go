@@ -662,42 +662,45 @@ var boundObjStm = &Bound{Key: "objstm", Message: func(n, _ int64) string {
 }}
 
 // fromObjStm reads object num, expected at index idx of object stream
-// stmNum. cut is set when the object has more elements than maxElems,
-// and moved when it was not at idx and was found by its number.
-func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, cut, moved bool, err error) {
+// stmNum. found says what reading it found: that it has more elements
+// than maxElems, that it was not at idx and was found by its number,
+// where bytes of it were read past.
+func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, found faults, err error) {
 	s, _, err := f.objStm(stmNum, depth, func(v *File) syntax.Value { return v.object(stmNum, depth+1) })
 	if errors.Is(err, errObjStmSpent) {
-		return syntax.Value{}, false, false, fmt.Errorf("object stream %d: %w", stmNum, err)
+		return syntax.Value{}, faults{}, fmt.Errorf("object stream %d: %w", stmNum, err)
 	}
 	if err != nil {
-		return syntax.Value{}, false, false, err
+		return syntax.Value{}, faults{}, err
 	}
 	return s.object(f, num, idx)
 }
 
-// object reads object num from the stream, expected at index idx. cut
-// is set when it has more elements than maxElems, and was cut there;
-// moved when the stream has another object at idx, or none, and this
-// one was found by its number in the header.
-func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, cut, moved bool, _ error) {
+// object reads object num from the stream, expected at index idx. found
+// says what reading it found: cut, that it has more elements than
+// maxElems, and was cut there; moved, that the stream has another object
+// at idx, or none, and this one was found by its number in the header;
+// skipped, where bytes of it were read past.
+func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faults, _ error) {
 	if idx < 0 || idx >= len(s.nums) || s.nums[idx] != num {
 		// The index is wrong; the header still says where the object is.
 		if idx = s.find(num); idx < 0 {
-			return syntax.Value{}, false, false, fmt.Errorf("the object stream does not hold object %d", num)
+			return syntax.Value{}, faults{}, fmt.Errorf("the object stream does not hold object %d", num)
 		}
-		moved = true
+		found.moved = true
 	}
 	pos := s.first + int(s.offs[idx])
 	if pos > len(s.data) {
-		return syntax.Value{}, false, moved, fmt.Errorf("object %d lies outside its object stream", num)
+		return syntax.Value{}, faults{}, fmt.Errorf("object %d lies outside its object stream", num)
 	}
 	p := syntax.NewParser(s.data, pos, f.limits.MaxNesting)
 	p.Limit(f.maxElems())
 	v, err := p.Object()
+	found.cut, found.skipped = p.Cut, p.Skipped
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
-		return syntax.Value{}, p.Cut, moved, nil
+		return syntax.Value{}, found, nil
 	}
-	return v, p.Cut, moved, err
+	return v, found, err
 }
 
 // movedInStm is the warning of objects that their object stream has at

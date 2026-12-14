@@ -3,7 +3,6 @@ package file
 import (
 	"bytes"
 	"sort"
-	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -377,10 +376,11 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	}
 	s := &objSlot{}
 	var err error
-	var cut, bad bool
+	var bad bool
+	var what faults
 	switch loc.e.kind {
 	case entryOffset:
-		if s.v, _, cut, err = f.parseAtCut(loc.e.off, num); err == nil {
+		if s.v, _, what, err = f.parseAtCut(loc.e.off, num); err == nil {
 			s.v, bad = f.decrypt(s.v, num, loc.e.gen)
 		}
 	case entryCompressed:
@@ -391,7 +391,7 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 		// reader may not use it: what is kept is the same for any.
 		key := -loc.e.off - 1
 		if o, _, err = f.loadObjStm(key, depth, objStmGet(found{num: -1, off: loc.e.off})); err == nil {
-			s.v, cut, _, err = o.object(f, num, int(loc.e.idx))
+			s.v, what, err = o.object(f, num, int(loc.e.idx))
 			s.stm = key
 		}
 	}
@@ -403,9 +403,7 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	if bad {
 		s.note.warns = append(s.note.warns, undecryptable)
 	}
-	if cut {
-		s.note.cuts.AddOnce(boundObjElems, strconv.FormatInt(num, 10), 1, 0)
-	}
+	what.note(s.note, num)
 	if f.rec.scan != nil {
 		s.note.recs = []*Record{f.rec.scan}
 	}

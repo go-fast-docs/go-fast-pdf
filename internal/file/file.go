@@ -809,19 +809,61 @@ func (f *File) readXRefStream(offset int64) (syntax.Value, error) {
 // parseAt reads the indirect object at a byte offset. want is the object
 // number expected there, or -1 for any.
 func (f *File) parseAt(offset int64, want int64) (syntax.Value, error) {
-	v, num, cut, err := f.parseAtCut(offset, want)
-	if cut {
+	v, num, found, err := f.parseAtCut(offset, want)
+	if found.cut {
 		f.CutOnce(boundObjElems, strconv.FormatInt(num, 10), 1, 0)
+	}
+	if found.skipped > 0 {
+		f.CutOnce(boundObjSkipped, strconv.FormatInt(num, 10), 1, int64(found.skipped))
 	}
 	return v, err
 }
 
-// parseAtCut is parseAt, and says whether the object, numbered num, had
-// more elements than maxElems, and was cut there, rather than counting
-// it.
-func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, cut bool, _ error) {
+// faults is what reading one object found that the reader had to deal
+// with: the object is read all the same.
+type faults struct {
+	// cut: it has more elements than maxElems, and was cut there.
+	cut bool
+	// moved: its object stream has it at another index than the
+	// cross-reference data says (objStm.object).
+	moved bool
+	// skipped: the places in its arrays and dictionaries where bytes
+	// that are no part of a value were read past (syntax.Parser.Skipped).
+	skipped int
+}
+
+// any reports whether anything was found.
+func (x faults) any() bool { return x.cut || x.moved || x.skipped > 0 }
+
+// note puts what was found for object num into the note of its slot.
+func (x faults) note(r *Record, num int64) {
+	id := strconv.FormatInt(num, 10)
+	if x.cut {
+		r.cuts.AddOnce(boundObjElems, id, 1, 0)
+	}
+	if x.skipped > 0 {
+		r.cuts.AddOnce(boundObjSkipped, id, 1, int64(x.skipped))
+	}
+	if x.moved {
+		r.warns = append(r.warns, movedInStm)
+	}
+}
+
+// boundObjSkipped counts the objects that have, inside an array or a
+// dictionary, bytes that are no part of a value: a name with a space
+// in it and not written as the format asks, a stray keyword. They are
+// read past, one place at a time, and the object is read; that is said,
+// with how many (input.repaired).
+var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, places int64) string {
+	return fmt.Sprintf("some objects have bytes inside an array or a dictionary that are no part of a value there; those were read past and the objects were read (%d objects, %d places)", n, places)
+}}
+
+// parseAtCut is parseAt, and says what was found in reading the object,
+// numbered num, rather than counting it: that it had more elements than
+// maxElems, and was cut there, and where bytes of it were read past.
+func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
-		return syntax.Value{}, 0, false, fmt.Errorf("offset %d is outside the file", offset)
+		return syntax.Value{}, 0, faults{}, fmt.Errorf("offset %d is outside the file", offset)
 	}
 	p := syntax.NewParser(f.data, int(offset), f.limits.MaxNesting)
 	n, err1 := p.Object()
@@ -829,29 +871,30 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 	kw, err3 := p.Object()
 	if err1 != nil || err2 != nil || err3 != nil || n.Kind != syntax.Int || gen.Kind != syntax.Int ||
 		kw.Kind != syntax.Keyword || !kw.Equal("obj") {
-		return syntax.Value{}, 0, false, fmt.Errorf("no object at offset %d", offset)
+		return syntax.Value{}, 0, faults{}, fmt.Errorf("no object at offset %d", offset)
 	}
 	if want >= 0 && n.N != want {
-		return syntax.Value{}, 0, false, fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
+		return syntax.Value{}, 0, faults{}, fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
 	}
 	p.Limit(f.maxElems())
+	p.Skipped = 0
 	v, err := p.Object()
-	num, cut = n.N, p.Cut
+	num, found = n.N, faults{cut: p.Cut, skipped: p.Skipped}
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
-		return syntax.Value{}, num, cut, nil // "N G obj endobj" and the like: null
+		return syntax.Value{}, num, found, nil // "N G obj endobj" and the like: null
 	}
 	if err != nil {
-		return syntax.Value{}, num, cut, err
+		return syntax.Value{}, num, found, err
 	}
 	if v.Kind == syntax.Keyword {
-		return syntax.Value{}, num, cut, nil // endobj directly: null
+		return syntax.Value{}, num, found, nil // endobj directly: null
 	}
 	if v.Kind == syntax.Dict {
 		if start, ok := syntax.StreamData(f.data, p.Pos()); ok {
 			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(n.N), Gen: uint16(gen.N)}
 		}
 	}
-	return v, num, cut, nil
+	return v, num, found, nil
 }
 
 // Object returns object number num. A free or missing object is null, as
@@ -926,13 +969,13 @@ func (f *File) object(num int64, depth int) syntax.Value {
 func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 	s := &objSlot{}
 	var err error
-	var cut bool
+	var what faults
 	var warns []gofastcore.Warning
 	found := true
 	e, _ := f.entryOf(num)
 	switch e.kind {
 	case entryOffset:
-		s.v, _, cut, err = f.parseAtCut(e.off, num)
+		s.v, _, what, err = f.parseAtCut(e.off, num)
 		if err == nil {
 			var bad bool
 			if s.v, bad = f.decrypt(s.v, num, e.gen); bad {
@@ -940,13 +983,9 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 			}
 		}
 	case entryCompressed:
-		var moved bool
-		s.v, cut, moved, err = f.fromObjStm(e.off, num, int(e.idx), depth)
+		s.v, what, err = f.fromObjStm(e.off, num, int(e.idx), depth)
 		if errors.Is(err, errObjStmSpent) {
 			return nil, err
-		}
-		if moved && err == nil {
-			warns = append(warns, movedInStm)
 		}
 		s.stm = e.off
 	case entryMissing:
@@ -968,12 +1007,11 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 		warns = append(warns, gofastcore.Warning{Code: "pdf.object_unreadable", Severity: gofastcore.SeverityWarning,
 			Message: fmt.Sprintf("object %d: %v", num, err)})
 		s.v = syntax.Value{}
+		what.moved = false // not found there after all
 	}
-	if len(warns) > 0 || cut {
+	if len(warns) > 0 || what.any() {
 		s.note = &Record{warns: warns}
-		if cut {
-			s.note.cuts.AddOnce(boundObjElems, strconv.FormatInt(num, 10), 1, 0)
-		}
+		what.note(s.note, num)
 	}
 	return s, nil
 }

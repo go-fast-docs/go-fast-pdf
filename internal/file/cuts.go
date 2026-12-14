@@ -12,6 +12,9 @@ import (
 // error, made when the counting is over, with what was counted: so the
 // warning does not depend on the order in which pages or objects were
 // read. The zero Cuts is empty.
+//
+// What is read through a repair and is to be said with a count is
+// counted the same way (Bound.Repair), and gives one input.repaired.
 type Cuts struct {
 	by map[string]*cutCount
 }
@@ -22,6 +25,10 @@ type Bound struct {
 	// Key names the bound; bounds are given in the order of their keys.
 	Key     string
 	Message func(n, bytes int64) string
+	// Repair is set for what is counted in the same way and is no bound:
+	// something of the file that is not as the format has it, read all
+	// the same, nothing left out. Its warning is input.repaired, info.
+	Repair bool
 }
 
 type cutCount struct {
@@ -78,6 +85,11 @@ func (c *Cuts) Warnings() []gofastcore.Warning {
 	out := make([]gofastcore.Warning, 0, len(keys))
 	for _, k := range keys {
 		cc := c.by[k]
+		if cc.bound.Repair {
+			out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
+				Message: cc.bound.Message(cc.n, cc.bytes)})
+			continue
+		}
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnLimitExceeded, Severity: gofastcore.SeverityError,
 			Message: cc.bound.Message(cc.n, cc.bytes)})
 	}
