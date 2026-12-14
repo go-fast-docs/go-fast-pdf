@@ -42,14 +42,17 @@ type Log struct {
 	uncharged bool
 	// stop, when set, says whether the reading through the view was
 	// given up (StopBy).
-	stop  func() error
-	stms  set[int64] // the object streams used, by their key
-	last  int64      // the key of the last stream used, which most uses repeat
-	recs  set[*Record]
-	warns []gofastcore.Warning
-	seen  map[uint64]bool
-	cuts  Cuts
-	xml   []xmlEntry
+	stop func() error
+	// gaveUp is set once a reading through the view was given up
+	// (File.gaveUp).
+	gaveUp bool
+	stms   set[int64] // the object streams used, by their key
+	last   int64      // the key of the last stream used, which most uses repeat
+	recs   set[*Record]
+	warns  []gofastcore.Warning
+	seen   map[uint64]bool
+	cuts   Cuts
+	xml    []xmlEntry
 }
 
 // A Record is what a reading done once for the file used and found: the

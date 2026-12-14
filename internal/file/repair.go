@@ -3,6 +3,7 @@ package file
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -724,15 +725,17 @@ type recovery struct {
 // reader that needs it, and reports whether it is there. The scan and
 // the reading of the object streams it finds can be given up, by the
 // function of the opening or of the view (stopper): nothing is kept
-// then, and the next reader that needs the index makes it.
-func (f *File) index() bool {
+// then, and the next reader that needs the index makes it. The error
+// is that of a reading given up (GivenUp), and nil when the index is
+// there.
+func (f *File) index() error {
 	f.rec.mu.Lock()
 	defer f.rec.mu.Unlock()
 	if f.rec.built.Load() {
-		return true
+		return nil
 	}
 	if f.rec.gaveUp != nil {
-		return false // the opening was given up: it is not asked again
+		return givenUp{f.rec.gaveUp} // the opening was given up: it is not asked again
 	}
 	stop := f.stopper()
 	objects, err := scanObjectsStop(f.data, f.limits.MaxObjects, stop)
@@ -749,27 +752,64 @@ func (f *File) index() bool {
 		if f.stop != nil {
 			f.rec.gaveUp = err
 		}
-		return false
+		return f.gaveUp(err)
 	}
 	f.rec.index, f.rec.used = index, used
 	f.rec.built.Store(true)
-	return true
+	return nil
 }
+
+// givenUp is the error of a reading that was given up by the function
+// of the opening or of the view (stopper): what was being read is not
+// known, which is not that it is not there. Nothing that was read with
+// such an error is kept for another reader: an object that the scan
+// was to find is not null because the scan was ended.
+type givenUp struct{ err error }
+
+func (e givenUp) Error() string { return "the reading was given up: " + e.err.Error() }
+func (e givenUp) Unwrap() error { return e.err }
+
+// isGivenUp reports whether err is that of a reading given up.
+func isGivenUp(err error) bool {
+	var g givenUp
+	return errors.As(err, &g)
+}
+
+// gaveUp notes in the view that a reading through it was given up, with
+// the error err of its function, and returns the error of that.
+func (f *File) gaveUp(err error) error {
+	if f.log != nil {
+		f.log.gaveUp = true
+	}
+	if isGivenUp(err) {
+		return err
+	}
+	return givenUp{err}
+}
+
+// GaveUp reports whether a reading through the view was given up
+// (StopBy): what the view read is then to be thrown away, and nothing
+// read through it afterwards is kept for other readers.
+func (f *File) GaveUp() bool { return f.log != nil && f.log.gaveUp }
 
 // recovered returns object num as the scan finds it, for an object the
 // cross-reference data gets wrong or does not mention, as parseObject
 // does: its note says it was found by scanning, and holds what the scan
-// used. ok is false if the file does not contain the object.
-func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
-	if !f.rec.built.Load() && !f.index() {
-		return nil, false
+// used. ok is false if the file does not contain the object. The error
+// is that of a reading given up (givenUp): whether the file contains
+// the object is then not known.
+func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
+	if !f.rec.built.Load() {
+		if err := f.index(); err != nil {
+			return nil, false, err
+		}
 	}
 	loc, ok := f.rec.index[num]
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 	if cached, ok := f.rec.objs.Load(num); ok {
-		return cached.(*objSlot), true
+		return cached.(*objSlot), true, nil
 	}
 	s := &objSlot{}
 	var err error
@@ -792,8 +832,11 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 			s.stm = key
 		}
 	}
+	if isGivenUp(err) {
+		return nil, false, f.gaveUp(err)
+	}
 	if err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	s.note = &Record{warns: []gofastcore.Warning{{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
 		Message: "the cross-reference data is wrong about some objects; they were found by scanning the file"}}}
@@ -804,6 +847,9 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	if f.rec.used != nil {
 		s.note.recs = []*Record{f.rec.used}
 	}
+	if f.GaveUp() {
+		return s, true, nil // read through a view that was given up: not kept
+	}
 	actual, _ := f.rec.objs.LoadOrStore(num, s)
-	return actual.(*objSlot), true
+	return actual.(*objSlot), true, nil
 }

@@ -1049,7 +1049,8 @@ func (f *File) object(num int64, depth int) syntax.Value {
 		}
 	} else if _, ok := f.far[num]; !ok {
 		// Beyond what the cross-reference data covers.
-		s, _ := f.recovered(num, depth)
+		// Not kept here; and null when the reading was given up.
+		s, _, _ := f.recovered(num, depth)
 		return f.read(num, s)
 	}
 	if slot != nil {
@@ -1058,6 +1059,12 @@ func (f *File) object(num int64, depth int) syntax.Value {
 		}
 	}
 	s, err := f.parseObject(num, depth)
+	if isGivenUp(err) {
+		// The reading was given up: what the object is is not known,
+		// and nothing is kept, nor said. The reader throws away what it
+		// read (GaveUp).
+		return syntax.Value{}
+	}
 	if err != nil {
 		// The object stream it is in is not used: nothing is kept, for
 		// another reader may use it.
@@ -1066,7 +1073,9 @@ func (f *File) object(num int64, depth int) syntax.Value {
 	}
 	// Two goroutines may parse the same object; both get the same result
 	// and one of the copies is dropped.
-	if slot != nil && slot.CompareAndSwap(nil, s) {
+	// What was read through a view that was given up is not kept: an
+	// object can be null, or cut, because a scan it needed was ended.
+	if slot != nil && !f.GaveUp() && slot.CompareAndSwap(nil, s) {
 		f.filledMu.Lock()
 		f.filled = append(f.filled, num)
 		f.filledMu.Unlock()
@@ -1093,7 +1102,8 @@ func (f *File) object(num int64, depth int) syntax.Value {
 // scan, finds it. The result is the same whoever reads it, and is kept:
 // what was found wrong is in its note, which f does not note yet (read).
 // The error is that of an object stream that f may not use
-// (errObjStmSpent), and then nothing is read.
+// (errObjStmSpent), or of a reading given up (givenUp), and then
+// nothing is read and nothing is kept.
 func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 	s := &objSlot{}
 	var err error
@@ -1122,7 +1132,11 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 	if err != nil || !found {
 		// The table is wrong about this object, or silent. The object
 		// may still be in the file.
-		if rs, ok := f.recovered(num, depth); ok {
+		rs, ok, gone := f.recovered(num, depth)
+		if gone != nil {
+			return nil, gone
+		}
+		if ok {
 			n := &Record{recs: []*Record{rs.note}}
 			if s.stm != 0 {
 				// The object stream the table names was read for it.
