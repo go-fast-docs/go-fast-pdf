@@ -250,3 +250,85 @@ func TestXPSCorePropertiesWithoutRelationships(t *testing.T) {
 		}
 	}
 }
+
+// What a zip archive that holds no XPS document is told says what is
+// the case in it. An archive with no relationships part at all was told
+// that "its relationships name no fixed representation".
+//
+// A package of another kind is no XPS document whatever it holds: with
+// relationships that are whole and name the main part of an Office
+// document, a part named as XPS names its lists was read in their
+// place, as an XPS document. And an archive in which nothing but the
+// name or the type of a part says XPS, and that part leads to no page,
+// holds no XPS document: it was refused as a malformed one.
+func TestZipThatIsNoXPSDocumentSaysWhy(t *testing.T) {
+	extract := func(data []byte) (*gofastcore.Document, error) {
+		return gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), nil)
+	}
+	const (
+		holdsNone = "the input is a zip archive that holds no XPS document: "
+		noRels    = holdsNone + "it has no relationships part (_rels/.rels)"
+		silent    = holdsNone + "its relationships (_rels/.rels) name no fixed representation"
+		nothing   = ", and it has no part that lists documents and no fixed document"
+		noPage    = ", and what it has that is named or typed as a list of documents or as a fixed document leads to no page"
+		another   = ", and name the main part of a document of another kind"
+	)
+	office := xpsRels(`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>`)
+	for _, c := range []struct {
+		name  string
+		build func() *xpstest.Package
+		want  string
+	}{
+		{"no relationships part and nothing of XPS", func() *xpstest.Package {
+			return xpstest.New().Add("word/document.xml", []byte("<a/>"))
+		}, noRels + nothing},
+		{"relationships that name nothing, and nothing of XPS", func() *xpstest.Package {
+			return xpstest.New().Add("_rels/.rels", xpsRels(`<Relationship Id="R0" Type="http://example.com/other" Target="/a.xml"/>`)).Add("a.xml", []byte("<a/>"))
+		}, silent + nothing},
+		{"an Office document", func() *xpstest.Package {
+			return xpstest.New().Add("_rels/.rels", office).Add("word/document.xml", []byte("<document/>"))
+		}, silent + another},
+		{"an Office document that holds the parts of an XPS document", func() *xpstest.Package {
+			return xpsOne(xpstest.XPS, "Not what this package is.").Add("_rels/.rels", office).Add("word/document.xml", []byte("<document/>"))
+		}, silent + another},
+		{"a lone part named .fdoc that is no fixed document", func() *xpstest.Package {
+			pkg := xpstest.New().Add("junk.fdoc", []byte("not markup at all"))
+			pkg.NoTypes = true
+			return pkg
+		}, noRels + noPage},
+		{"a list of documents that leads to no page", func() *xpstest.Package {
+			pkg := xpstest.New()
+			pkg.Add("FixedDocSeq.fdseq", []byte(`<FixedDocumentSequence xmlns="`+xpstest.XPS+`"><DocumentReference Source="/Documents/1/FixedDoc.fdoc"/></FixedDocumentSequence>`))
+			pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"></FixedDocument>`))
+			return pkg
+		}, noRels + noPage},
+		{"relationships that name nothing, and a fixed document with no page", func() *xpstest.Package {
+			pkg := xpstest.New().Add("_rels/.rels", xpsRels(`<Relationship Id="R0" Type="http://example.com/other" Target="/a.xml"/>`))
+			return pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"></FixedDocument>`))
+		}, silent + noPage},
+	} {
+		_, err := extract(c.build().Bytes())
+		if !errors.Is(err, gofastcore.ErrUnsupported) || errors.Is(err, gofastcore.ErrMalformed) {
+			t.Errorf("%s: %v; want ErrUnsupported", c.name, err)
+			continue
+		}
+		if got := err.Error(); !strings.HasSuffix(got, c.want) {
+			t.Errorf("%s: %q\nwant it to end in %q", c.name, got, c.want)
+		}
+	}
+
+	// A package whose relationships name the fixed representation is an
+	// XPS document, and one with no page is a malformed one, as before.
+	pkg := xpstest.Document(xpstest.XPS)
+	if _, err := extract(pkg.Bytes()); !errors.Is(err, gofastcore.ErrMalformed) || !strings.Contains(err.Error(), "the document has no pages") {
+		t.Errorf("an XPS document with no page: %v", err)
+	}
+	// So is the archive that is cut short, which may have had its pages
+	// in what is gone.
+	whole := xpstest.New().Add("junk.fdoc", bytes.Repeat([]byte("not markup at all "), 400)).Add("more.txt", []byte("more"))
+	whole.NoTypes, whole.Store = true, true
+	data := whole.Bytes()
+	if _, err := extract(data[:len(data)/2]); !errors.Is(err, gofastcore.ErrMalformed) {
+		t.Errorf("a cut archive with a part named .fdoc: %v", err)
+	}
+}

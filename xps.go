@@ -79,8 +79,8 @@ func openFixed(data []byte, budget int64) (*xps.Document, error) {
 		case errors.Is(err, xps.ErrNotXPS):
 			return nil, nil
 		case errors.Is(err, xps.ErrNoDocument):
-			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that holds no XPS document: its relationships name no fixed representation, and it has no part that lists documents and no fixed document",
-				gofastcore.ErrUnsupported)}
+			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that holds no XPS document: %s",
+				gofastcore.ErrUnsupported, noDocument(err))}
 		case errors.Is(err, xps.ErrNothingLeft):
 			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that is cut short or damaged, and what is left of it holds no XPS document: no relationships that name a fixed representation, no part that lists documents and no fixed document",
 				gofastcore.ErrMalformed)}
@@ -90,6 +90,29 @@ func openFixed(data []byte, budget int64) (*xps.Document, error) {
 		return d, nil
 	}
 	return nil, nil
+}
+
+// noDocument says what is the case in a zip archive that holds no XPS
+// document (xps.ErrNoDocument): what its relationships are, and what
+// was looked for in their place.
+func noDocument(err error) string {
+	var e *xps.NoDocumentError
+	errors.As(err, &e)
+	if e == nil {
+		e = &xps.NoDocumentError{Rels: xps.RelsSilent}
+	}
+	rels := map[string]string{
+		xps.RelsMissing: "it has no relationships part (_rels/.rels)",
+		xps.RelsSilent:  "its relationships (_rels/.rels) name no fixed representation",
+		xps.RelsOther:   "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind",
+	}[e.Rels]
+	switch {
+	case e.Rels == xps.RelsOther:
+		return rels
+	case e.NoPage:
+		return rels + ", and what it has that is named or typed as a list of documents or as a fixed document leads to no page"
+	}
+	return rels + ", and it has no part that lists documents and no fixed document"
 }
 
 // Format returns the name of the file's format, as Source.Format has

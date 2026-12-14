@@ -38,6 +38,19 @@ const (
 	typeCore = "application/vnd.openxmlformats-package.core-properties+xml"
 )
 
+// otherMain are the types of the relationships by which a package of
+// another kind names its main part: an Office document (as ECMA-376
+// has it, transitional and strict), a Visio drawing, a 3MF model. A
+// package whose relationships are whole and name one of these and no
+// fixed representation is that kind of document, whatever parts it
+// holds besides, and no XPS document (RelsOther).
+var otherMain = map[string]bool{
+	"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument": true,
+	"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument":             true,
+	"http://schemas.microsoft.com/visio/2010/relationships/document":                     true,
+	"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel":                       true,
+}
+
 // The media types of the two formats.
 const (
 	MIMEXPS     = "application/vnd.ms-xpsdocument"
@@ -104,6 +117,21 @@ var (
 	ErrNothingLeft = errors.New("a zip archive cut short or damaged, with no XPS document in what is left of it")
 )
 
+// NoDocumentError is ErrNoDocument with what is the case in the
+// archive: errors.Is(err, ErrNoDocument) holds for it.
+type NoDocumentError struct {
+	// Rels is what its relationships are: RelsMissing, RelsSilent or
+	// RelsOther.
+	Rels string
+	// NoPage is set when the archive has a part that is named or typed
+	// as a list of documents or as a fixed document, and none of them
+	// leads to a page.
+	NoPage bool
+}
+
+func (e *NoDocumentError) Error() string        { return ErrNoDocument.Error() }
+func (e *NoDocumentError) Is(target error) bool { return target == ErrNoDocument }
+
 // How the part that lists the documents of the sequence was found when
 // the relationships of the package do not name it (Document.StartBy).
 const (
@@ -124,6 +152,11 @@ const (
 	RelsUnread = "unread"
 	// RelsSilent: the part is read and names no fixed representation.
 	RelsSilent = "silent"
+	// RelsOther: the part is read, names no fixed representation, and
+	// names the main part of a document of another kind (otherMain).
+	// Such a package is not opened; the value is that of a
+	// NoDocumentError only.
+	RelsOther = "other"
 )
 
 // How the core properties part was found when the relationships of the
@@ -322,13 +355,15 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		d.Rels = RelsUnread
 	}
 	relsErr := err
-	start := ""
+	start, other := "", false
 	for i := range rels {
 		rel := &rels[i]
 		if rel.External {
 			continue
 		}
 		switch {
+		case otherMain[rel.Type]:
+			other = true
 		case rel.Type == nsXPS+"/fixedrepresentation" && start == "":
 			start = rel.Target
 		case rel.Type == nsOpenXPS+"/fixedrepresentation" && start == "":
@@ -339,6 +374,12 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	}
 	if start == "" {
 		if d.Rels == "" {
+			if other {
+				// The relationships are whole and say what the package
+				// is: a document of another kind. A part of it that is
+				// named as XPS names its parts does not make it one.
+				return nil, &NoDocumentError{Rels: RelsOther}
+			}
 			d.Rels = RelsSilent
 		}
 		start, d.StartBy = d.sequence()
@@ -347,15 +388,17 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 			d.Core, d.CoreBy, d.CoreSeveral = d.coreProperties()
 		}
 	}
-	// nothing is the error of a package in which no document is found.
-	nothing := func() error {
+	// nothing is the error of a package in which no document is found:
+	// noPage says that it has parts named or typed as those of a
+	// document, which lead to no page.
+	nothing := func(noPage bool) error {
 		switch {
 		case d.Rels == RelsUnread:
 			return partError("the relationships of the package", relsErr)
 		case pkg.Recovered() != nil:
 			return ErrNothingLeft
 		}
-		return ErrNoDocument
+		return &NoDocumentError{Rels: d.Rels, NoPage: noPage}
 	}
 	var s xmlscan.Scanner
 	// What of the lists of documents and of pages stands before damage
@@ -375,7 +418,7 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		d.SequenceMissing = true
 		docs = d.stored()
 		if len(docs) == 0 && d.StartBy == StartNone {
-			return nil, nothing()
+			return nil, nothing(false)
 		}
 		if len(docs) == 0 {
 			return nil, fmt.Errorf("%w: the package names %q as the list of its documents and has no such part, and the archive holds no fixed document to read in its place",
@@ -431,6 +474,14 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	}
 	d.formatOpen = false
 	if len(d.Pages) == 0 {
+		if d.StartBy != "" && d.Rels != RelsUnread && pkg.Recovered() == nil {
+			// Nothing said that this is an XPS document but the name or
+			// the content type of a part, and no page was found by
+			// them: a whole archive with a part named .fdoc is no XPS
+			// document for that. One that is cut short, or whose
+			// relationships break off, is told what it lacks, below.
+			return nil, nothing(true)
+		}
 		if d.SequenceMissing && d.StartBy == StartNone {
 			found := "the fixed document found in the archive lists no page before its end or its damage"
 			if len(docs) > 1 {
