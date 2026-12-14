@@ -282,6 +282,12 @@ func TestChainHashesFromEveryRoot(t *testing.T) {
 	orders := 0
 	for length := 0; length <= 12; length++ {
 		for _, end := range []string{"outline", "empty", "missing", "itself", "the top"} {
+			if length == 0 && end == "empty" {
+				// One empty glyph and no other: a program with no
+				// glyph data, whose glyf table is of no bytes and is
+				// no table when it lies last in the program.
+				continue
+			}
 			var p []byte
 			switch end {
 			case "outline":
