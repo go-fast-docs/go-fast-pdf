@@ -102,12 +102,13 @@ func noDocument(err error) string {
 		e = &xps.NoDocumentError{Rels: xps.RelsSilent}
 	}
 	rels := map[string]string{
-		xps.RelsMissing: "it has no relationships part (_rels/.rels)",
-		xps.RelsSilent:  "its relationships (_rels/.rels) name no fixed representation",
-		xps.RelsOther:   "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind",
+		xps.RelsMissing:   "it has no relationships part (_rels/.rels)",
+		xps.RelsSilent:    "its relationships (_rels/.rels) name no fixed representation",
+		xps.RelsOther:     "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind",
+		xps.RelsElsewhere: "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds by a relationship that is none of an XPS document; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that",
 	}[e.Rels]
 	switch {
-	case e.Rels == xps.RelsOther:
+	case e.Rels == xps.RelsOther, e.Rels == xps.RelsElsewhere:
 		return rels
 	case e.NoPage:
 		return rels + ", and what it has that is named or typed as a list of documents or as a fixed document leads to no page"

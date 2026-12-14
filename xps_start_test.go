@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -303,7 +304,7 @@ func TestZipThatIsNoXPSDocumentSaysWhy(t *testing.T) {
 		}, noRels + noPage},
 		{"relationships that name nothing, and a part named .fdoc whose root is of another kind", func() *xpstest.Package {
 			pkg := xpstest.New().Add("_rels/.rels", xpsRels(`<Relationship Id="R0" Type="http://example.com/other" Target="/a.xml"/>`))
-			return pkg.Add("a.xml", []byte("<a/>")).Add("Documents/1/FixedDoc.fdoc", []byte(`<document xmlns="urn:example:other"/>`))
+			return pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<document xmlns="urn:example:other"/>`))
 		}, silent + noPage},
 	} {
 		_, err := extract(c.build().Bytes())
@@ -372,5 +373,68 @@ func TestZipThatIsNoXPSDocumentSaysWhy(t *testing.T) {
 	data := whole.Bytes()
 	if _, err := extract(data[:len(data)/2]); !errors.Is(err, gofastcore.ErrMalformed) {
 		t.Errorf("a cut archive with a part named .fdoc: %v", err)
+	}
+}
+
+// A package whose relationships are whole, name no fixed
+// representation and lead to a part that it holds, by a relationship
+// that is none of XPS, is what they say it is. It was read as an XPS
+// document by the names of its other parts unless the type of the
+// relationship was, to the letter, one of four: the type of an Office
+// document in capitals, or with a space or a slash after it, and the
+// types of other kinds of package, were not among them. A relationship
+// that leads to no part of the package, or outside it, says nothing of
+// what the package holds, and the package is read as it was.
+func TestXPSPartsInAPackageThatLeadsElsewhere(t *testing.T) {
+	extract := func(data []byte) (*gofastcore.Document, error) {
+		return gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), nil)
+	}
+	const (
+		office    = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+		elsewhere = "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds by a relationship that is none of an XPS document; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that"
+		another   = "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind"
+	)
+	rel := func(kind, target, more string) string {
+		return fmt.Sprintf(`<Relationship Id="R0" Type="%s" Target="%s"%s/>`, kind, target, more)
+	}
+	core := `<Relationship Id="R1" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="/docProps/core.xml"/>`
+	for _, c := range []struct {
+		name string
+		rels string
+		want string // "" for a package that is read
+	}{
+		{"the type of an Office document", rel(office, "/word/document.xml", ""), another},
+		{"the same in capitals", rel(strings.ToUpper(office), "/word/document.xml", ""), elsewhere},
+		{"the same with a space after it", rel(office+" ", "/word/document.xml", ""), elsewhere},
+		{"the same with a slash after it", rel(office+"/", "/word/document.xml", ""), elsewhere},
+		{"the same, to a target outside the package", rel(office, "http://example.com/document.xml", ` TargetMode="External"`), another},
+		{"the manifest of a NuGet package", rel("http://schemas.microsoft.com/packaging/2010/07/manifest", "/word/document.xml", "") + core, elsewhere},
+		{"the manifest of a VSIX package", rel("http://schemas.microsoft.com/developer/vsx-schema/2011", "/word/document.xml", ""), elsewhere},
+		{"a type that nothing knows", rel("http://example.com/other", "/word/document.xml", ""), elsewhere},
+		// What says nothing of what the package holds.
+		{"a type that nothing knows, to a part that is not there", rel("http://example.com/other", "/Other.xml", ""), ""},
+		{"a type that nothing knows, to a target outside the package", rel("http://example.com/other", "http://example.com/word/document.xml", ` TargetMode="External"`), ""},
+		{"the core properties and the thumbnail of any package", core + `<Relationship Id="R2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="/word/document.xml"/>`, ""},
+		{"a fixed representation outside the package", rel("http://schemas.microsoft.com/xps/2005/06/fixedrepresentation", "http://example.com/FixedDocSeq.fdseq", ` TargetMode="External"`), ""},
+	} {
+		pkg := xpsOne(xpstest.XPS, "The page of the package.").Add("word/document.xml", []byte("<document/>")).Add("docProps/core.xml", []byte("<a/>"))
+		pkg.Add("_rels/.rels", xpsRels(c.rels))
+		doc, err := extract(pkg.Bytes())
+		if c.want == "" {
+			if err != nil || len(doc.Parts) != 1 || !strings.Contains(doc.Text(), "The page of the package.") {
+				t.Errorf("%s: %v; want the package read by its parts", c.name, err)
+			}
+			continue
+		}
+		if !errors.Is(err, gofastcore.ErrUnsupported) || !strings.HasSuffix(err.Error(), "the input is a zip archive that holds no XPS document: "+c.want) {
+			t.Errorf("%s: %v\nwant ErrUnsupported that ends in %q", c.name, err, c.want)
+		}
+	}
+	// With nothing named or typed as XPS, the package is told what it
+	// was told: there is nothing that was not read in the place of
+	// what the relationships name.
+	plain := xpstest.New().Add("_rels/.rels", xpsRels(rel("http://example.com/other", "/a.xml", ""))).Add("a.xml", []byte("<a/>"))
+	if _, err := extract(plain.Bytes()); !errors.Is(err, gofastcore.ErrUnsupported) || !strings.HasSuffix(err.Error(), "name no fixed representation, and it has no part that lists documents and no fixed document") {
+		t.Errorf("nothing of XPS: %v", err)
 	}
 }

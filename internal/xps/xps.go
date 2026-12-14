@@ -51,6 +51,33 @@ var otherMain = map[string]bool{
 	"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel":                       true,
 }
 
+// ofPackage reports whether a relationship of the package is of a type
+// that a package of XPS has: one of XPS or of OpenXPS (the fixed
+// representation, a print ticket, a discard control), or one that the
+// Open Packaging Conventions define for any package (core properties,
+// the thumbnail, the origin of digital signatures).
+//
+// A package whose relationships are whole, name no fixed
+// representation, and lead by a relationship of any other type to a
+// part that the package holds, is what that relationship says, and no
+// XPS document (RelsElsewhere): it is not read by the names or the
+// types of its parts. A relationship to a part that the package does
+// not hold, or to something outside it, says nothing of what the
+// package holds, and such a package is read by them as one with no
+// relationships is.
+//
+// The types of otherMain were the whole of this rule, as a list of what
+// a package of another kind says. Types are compared here character by
+// character, as the names of XML namespaces are, so the type of an
+// Office document in capitals, or with a space or a slash after it, is
+// another type, and the list did not have it; neither had it the
+// types of a NuGet or a VSIX package. This rule does not depend on how
+// a type is written: what counts is that the part it names is there.
+func ofPackage(relType string) bool {
+	return strings.HasPrefix(relType, nsXPS+"/") || strings.HasPrefix(relType, nsOpenXPS+"/") ||
+		strings.HasPrefix(relType, "http://schemas.openxmlformats.org/package/2006/relationships/")
+}
+
 // The media types of the two formats.
 const (
 	MIMEXPS     = "application/vnd.ms-xpsdocument"
@@ -157,6 +184,12 @@ const (
 	// Such a package is not opened; the value is that of a
 	// NoDocumentError only.
 	RelsOther = "other"
+	// RelsElsewhere: the part is read, names no fixed representation,
+	// and leads to a part that the package holds by a relationship
+	// that is none of XPS (ofPackage), in a package that has parts
+	// named or typed as those of an XPS document. Such a package is
+	// not opened; the value is that of a NoDocumentError only.
+	RelsElsewhere = "elsewhere"
 )
 
 // How the core properties part was found when the relationships of the
@@ -360,21 +393,27 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		d.Rels = RelsUnread
 	}
 	relsErr := err
-	start, other := "", false
+	start, other, elsewhere := "", false, false
 	for i := range rels {
 		rel := &rels[i]
-		if rel.External {
+		if otherMain[rel.Type] {
+			// Whatever it names, in the package or outside it: the
+			// type says what the package is.
+			other = true
 			continue
 		}
+		if rel.External {
+			continue // nothing outside the package is a part of it
+		}
 		switch {
-		case otherMain[rel.Type]:
-			other = true
 		case rel.Type == nsXPS+"/fixedrepresentation" && start == "":
 			start = rel.Target
 		case rel.Type == nsOpenXPS+"/fixedrepresentation" && start == "":
 			start, d.OpenXPS = rel.Target, true
 		case rel.Type == relCore && d.Core == "":
 			d.Core = rel.Target
+		case !ofPackage(rel.Type) && pkg.Has(rel.Target):
+			elsewhere = true
 		}
 	}
 	if start == "" {
@@ -384,6 +423,16 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 				// is: a document of another kind. A part of it that is
 				// named as XPS names its parts does not make it one.
 				return nil, &NoDocumentError{Rels: RelsOther}
+			}
+			if elsewhere {
+				// They are whole, and lead to a part that the package
+				// holds by a relationship that is none of XPS: that is
+				// what the package says it is. Parts of it that are
+				// named or typed as those of an XPS document are not
+				// read in the place of what its relationships name.
+				if _, by := d.sequence(); by != StartNone || d.hasStored() {
+					return nil, &NoDocumentError{Rels: RelsElsewhere}
+				}
 			}
 			d.Rels = RelsSilent
 		}
@@ -666,6 +715,17 @@ func (d *Document) noteFormat(s *xmlscan.Scanner) {
 	if ns, ok := s.Attr(xmlscan.NoSpace, "xmlns"); ok && string(ns) == nsOpenXPS {
 		d.OpenXPS = true
 	}
+}
+
+// hasStored reports whether the archive has a FixedDocument part, as
+// stored finds them.
+func (d *Document) hasStored() bool {
+	for _, name := range d.pkg.Names() {
+		if d.pkg.ContentType(name) == typeFixedDocument || strings.HasSuffix(name, ".fdoc") {
+			return true
+		}
+	}
+	return false
 }
 
 // stored returns the FixedDocument parts of the archive, in the order it
