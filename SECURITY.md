@@ -43,9 +43,14 @@ The library
 - **stops.** Every loop over something a file decides is bounded, and the context is honoured: between
   pages, every 1,024 operators inside a page, before each content stream and form of a page is decoded,
   and, in `Extract` and `ExtractFile`, every 64 objects while a file whose cross-reference data is unusable
-  is scanned for its objects (`Open`, which takes no context, is not stopped there). What that scan parses
-  is bounded by the size of the file for each of its passes: an object it found is parsed no further than
-  the next object it found.
+  is scanned for its objects (`Open`, which takes no context, is not stopped there). What a scan parses is bounded by the size of
+  the file: at most five times it, for all the passes of the scan and one reading of each object. An object
+  that the scan found is parsed no further than the next object it found, unless it is not closed there
+  and closes further on as an object does (a string can hold what reads as the header of an object): it is
+  then read to where it closes. What is parsed past the next object is bounded for the file, by twice its
+  size and by 4,096 objects, used in file order; past that, objects are read as far as the next object, and
+  the document says, as a warning, that content of theirs may be lost.
+
 - **bounds its memory** by the limits below. Each is a number that a caller can lower.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 
@@ -93,6 +98,8 @@ Bounds that are fixed:
 | What | Bound |
 |---|---|
 | Objects in a file | 8,388,607, the most the format allows. The table of where they are is no longer than 65,536 entries or eight times the entries the file gives, whichever is more; an object numbered beyond it is kept by itself |
+| Where the `endstream` keywords are, kept for a file with a stream whose `/Length` is wrong or missing | 4 bytes for each 256 bytes of the file (8 in a file of 4 GiB or more): 1/64 of its size, whatever it holds. Nothing in a file whose lengths are right |
+| Where the objects begin, kept for a file that was scanned | 4 bytes for each object header (8 in a file of 4 GiB or more), for the first 65,536 headers of the file or one for each 32 bytes of it, whichever is more: 1/8 of its size at most, or 256 KiB. Past them, where the next object begins is found by searching the file from the object. While the file is scanned, 24 bytes for each header it has, in a list made at that length, are held and then released: three times the size of a file of nothing but the shortest headers |
 | Values of the arrays and dictionaries of one object, keys included | `MaxDecodedBytes` divided by 64 bytes, and 65,536 at least; past it the object is cut, with `limit.exceeded` |
 | Objects of one object stream | What its header holds: an object stream whose /N says more is read for the numbers it has, and decoded no further than `MaxDecodedBytes` allows |
 | Pages | 1,048,576 |

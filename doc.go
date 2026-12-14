@@ -926,9 +926,14 @@
 //	                          places. In a file read by scanning,
 //	                          objects have a string, an array or a
 //	                          dictionary that is not closed where the
-//	                          next object begins, and were read as far
-//	                          as there; the message counts them. All of
-//	                          these at severity info. Also, at
+//	                          next object begins nor, as an object
+//	                          ends, anywhere after, and were read as
+//	                          far as there; the message counts them.
+//	                          All of these at severity info. At
+//	                          severity warning: the file has more such
+//	                          objects than are read past the next one
+//	                          (twice its size, 4,096 objects), and
+//	                          content of those left may be lost. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
 //	                          of the rules of XML, and the document type

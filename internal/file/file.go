@@ -837,7 +837,7 @@ func (f *File) parseAt(offset int64, want int64) (syntax.Value, error) {
 // parseScanned is parseAt for an object whose header a scan of the file
 // found: it ends where the next header that the scan found begins.
 func (f *File) parseScanned(offset int64, want int64) (syntax.Value, error) {
-	return f.tally(f.parseBounded(offset, want, f.rec.scan.end(offset, len(f.data))))
+	return f.tally(f.parseBounded(offset, want, f.rec.scan.end(offset)))
 }
 
 // tally counts in the file what reading an object found, and returns
@@ -851,6 +851,9 @@ func (f *File) tally(v syntax.Value, num int64, found faults, err error) (syntax
 	}
 	if found.short {
 		f.CutOnce(boundObjShort, strconv.FormatInt(num, 10), 1, 0)
+	}
+	if found.lost {
+		f.CutOnce(boundObjLost, strconv.FormatInt(num, 10), 1, 0)
 	}
 	return v, err
 }
@@ -868,12 +871,17 @@ type faults struct {
 	skipped int
 	// short: in a file read by scanning, a string, an array or a
 	// dictionary of it is not closed where the next object begins, and
-	// it was read as far as there (parseBounded).
+	// it was read as far as there (parseBounded): it does not close
+	// where an object ends, anywhere in the file.
 	short bool
+	// lost: as short, and where it closes was not looked for, the file
+	// having more such objects than are read past the next header
+	// (File.closes): what it has past that header is not in it.
+	lost bool
 }
 
 // any reports whether anything was found.
-func (x faults) any() bool { return x.cut || x.moved || x.short || x.skipped > 0 }
+func (x faults) any() bool { return x.cut || x.moved || x.short || x.lost || x.skipped > 0 }
 
 // note puts what was found for object num into the note of its slot.
 func (x faults) note(r *Record, num int64) {
@@ -887,6 +895,9 @@ func (x faults) note(r *Record, num int64) {
 	if x.short {
 		r.cuts.AddOnce(boundObjShort, id, 1, 0)
 	}
+	if x.lost {
+		r.cuts.AddOnce(boundObjLost, id, 1, 0)
+	}
 	if x.moved {
 		r.warns = append(r.warns, movedInStm)
 	}
@@ -894,11 +905,22 @@ func (x faults) note(r *Record, num int64) {
 
 // boundObjShort counts the objects of a file read by scanning that have
 // a string, an array or a dictionary that is not closed where the next
-// object of the file begins. Such an object is read as far as there:
-// what follows is the next object, and no part of this one. That is
-// said, with how many (input.repaired).
+// object of the file begins, and that do not close where an object
+// ends anywhere after it (File.closes). Such an object is read as far
+// as the next object: what follows is that object, and no part of this
+// one. That is said, with how many (input.repaired).
 var boundObjShort = &Bound{Key: "objshort", Repair: true, Message: func(n, _ int64) string {
 	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the next object begins; they were read as far as there (%d objects)", n)
+}}
+
+// boundObjLost counts the objects of a file read by scanning that are
+// not closed where the next object begins, and for which where they
+// close was not looked for: the file has more such objects than are
+// read past the next one (pastTimes, pastObjects). They are read as far
+// as the next object, and may have had more: that is said as a warning,
+// with how many (input.repaired).
+var boundObjLost = &Bound{Key: "objlost", Repair: true, Lossy: true, Message: func(n, _ int64) string {
+	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the next object begins, and this file has more of them than are read further; they were read as far as there, and content of theirs may be lost (%d objects)", n)
 }}
 
 // boundObjSkipped counts the objects that have, inside an array or a
@@ -919,16 +941,39 @@ var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, p
 func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
 	end := len(f.data)
 	if f.rebuilt && offset >= 0 {
-		end = f.rec.scan.end(offset, end)
+		end = f.rec.scan.end(offset)
 	}
 	return f.parseBounded(offset, want, end)
 }
 
 // parseBounded is parseAtCut of an object that ends at end at the
-// latest: nothing past it is parsed as part of the object.
-func (f *File) parseBounded(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, _ error) {
+// latest, which is where the next header that a scan found begins, or
+// the end of the file. An object that is not closed there is read on
+// when it closes further on (File.closes); nothing past end is parsed
+// as part of the object otherwise.
+func (f *File) parseBounded(offset int64, want int64, end int) (v syntax.Value, num int64, found faults, err error) {
+	v, num, found, _, err = f.parseTo(offset, want, end)
+	if !found.short || end >= len(f.data) {
+		found.short = false // the end of the file is no bound
+		return v, num, found, err
+	}
+	switch to, how := f.closes(offset); how {
+	case pastClosed:
+		v, num, found, _, err = f.parseTo(offset, want, to)
+		found.short = false
+	case pastSpent:
+		found.short, found.lost = false, true
+	}
+	return v, num, found, err
+}
+
+// parseTo reads the indirect object at offset from the bytes of the
+// file before end. found.short says that a string, an array or a
+// dictionary of it was not closed at end, and pos where the parser
+// stopped.
+func (f *File) parseTo(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, pos int, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
-		return syntax.Value{}, 0, faults{}, fmt.Errorf("offset %d is outside the file", offset)
+		return syntax.Value{}, 0, faults{}, 0, fmt.Errorf("offset %d is outside the file", offset)
 	}
 	p := syntax.NewParser(f.data[:end], int(offset), f.limits.MaxNesting)
 	if end < len(f.data) || f.rebuilt {
@@ -939,30 +984,30 @@ func (f *File) parseBounded(offset int64, want int64, end int) (_ syntax.Value, 
 	kw, err3 := p.Object()
 	if err1 != nil || err2 != nil || err3 != nil || n.Kind != syntax.Int || gen.Kind != syntax.Int ||
 		kw.Kind != syntax.Keyword || !kw.Equal("obj") {
-		return syntax.Value{}, 0, faults{}, fmt.Errorf("no object at offset %d", offset)
+		return syntax.Value{}, 0, faults{}, p.Pos(), fmt.Errorf("no object at offset %d", offset)
 	}
 	if want >= 0 && n.N != want {
-		return syntax.Value{}, 0, faults{}, fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
+		return syntax.Value{}, 0, faults{}, p.Pos(), fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
 	}
 	p.Limit(f.maxElems())
-	p.Skipped = 0
+	p.Skipped, p.Unclosed = 0, false
 	v, err := p.Object()
-	num, found = n.N, faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed && end < len(f.data)}
+	num, found, pos = n.N, faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed}, p.Pos()
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
-		return syntax.Value{}, num, found, nil // "N G obj endobj" and the like: null
+		return syntax.Value{}, num, found, pos, nil // "N G obj endobj" and the like: null
 	}
 	if err != nil {
-		return syntax.Value{}, num, found, err
+		return syntax.Value{}, num, found, pos, err
 	}
 	if v.Kind == syntax.Keyword {
-		return syntax.Value{}, num, found, nil // endobj directly: null
+		return syntax.Value{}, num, found, pos, nil // endobj directly: null
 	}
 	if v.Kind == syntax.Dict {
 		if start, ok := syntax.StreamData(f.data, p.Pos()); ok {
 			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(n.N), Gen: generation(gen.N)}
 		}
 	}
-	return v, num, found, nil
+	return v, num, found, pos, nil
 }
 
 // Object returns object number num. A free or missing object is null, as

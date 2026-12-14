@@ -28,7 +28,9 @@ type Parser struct {
 	data     []byte
 	pos      int
 	maxDepth int
-	// Skipped counts the bytes that were skipped as unreadable.
+	// Skipped counts the places, inside arrays and dictionaries, where
+	// what was there is no value and was read past: one for each, of
+	// however many bytes it is.
 	Skipped int
 	// stack holds the elements of the arrays and dictionaries that are
 	// open, while they are read. A container gets a list of its own, of

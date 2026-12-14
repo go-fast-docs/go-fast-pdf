@@ -23,6 +23,14 @@ func noXRef(tail string) []byte {
 		tail)
 }
 
+// scanTimes is how many times the size of a file read by scanning may
+// be parsed, at most, by the scan and by reading each of its objects
+// once: twice for the passes of the scan over what they look at; once
+// for looking at the objects before one that is not closed at the next
+// header, each as far as that header; and pastTimes for parsing such
+// objects past it.
+const scanTimes = 2 + 1 + pastTimes
+
 // unclosed is n objects, numbered from 10, that each open a string and
 // never close it, after the word that makes the scan look at them.
 func unclosed(n int, word string) string {
@@ -43,10 +51,12 @@ func unclosed(n int, word string) string {
 // ends where the next thing the scan found begins, and what the scan
 // parses is within a few times the size of the file, whatever is in it.
 func TestScanCostIsLinear(t *testing.T) {
-	// How many times the size of the file may be parsed. Each pass of
-	// the scan parses what it looks at once; these files have something
-	// for one pass each, and are parsed 1.0 times their size.
-	const passes = 2
+	// How many times the size of the file may be parsed (scanTimes).
+	// These files have something for one pass of the scan each, and
+	// were parsed 1.0 times their size when an object ended at the next
+	// header whatever it held; they are parsed 3.0 times their size
+	// now that an object not closed there is looked at further.
+	const passes = scanTimes
 	for _, c := range []struct {
 		name string
 		tail func(n int) string

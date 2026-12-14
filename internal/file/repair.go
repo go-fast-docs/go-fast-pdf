@@ -2,6 +2,8 @@ package file
 
 import (
 	"bytes"
+	"cmp"
+	"math"
 	"slices"
 	"sort"
 	"sync"
@@ -54,17 +56,39 @@ func scanObjects(data []byte, maxObjects int) []found {
 
 // scanObjectsStop is scanObjects that can be given up: stop, when not
 // nil, is asked now and then, and its error is returned.
+//
+// The headers are counted first and the list made at that length: a
+// list that grows as they are found is, each time it grows, there
+// twice. That is one more search of the file for the keyword.
 func scanObjectsStop(data []byte, maxObjects int, stop func() error) ([]found, error) {
-	var out []found
-	for pos, n := 0, 0; ; n++ {
+	n := 0
+	if err := scanHeaders(data, 0, maxObjects, stop, func(found) bool { n++; return true }); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	out := make([]found, 0, n)
+	err := scanHeaders(data, 0, maxObjects, stop, func(o found) bool { out = append(out, o); return true })
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// scanHeaders gives to yield, in file order, every object header of
+// data whose keyword is at pos or after it, until yield returns false.
+// stop, when not nil, is asked now and then, and its error is returned.
+func scanHeaders(data []byte, pos, maxObjects int, stop func() error, yield func(found) bool) error {
+	for n := 0; ; n++ {
 		if stop != nil && n&1023 == 1023 {
 			if err := stop(); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		i := bytes.Index(data[pos:], []byte("obj"))
 		if i < 0 {
-			return out, nil
+			return nil
 		}
 		k := pos + i
 		pos = k + 3
@@ -98,7 +122,9 @@ func scanObjectsStop(data []byte, maxObjects int, stop func() error) ([]found, e
 		if num <= 0 || num >= int64(maxObjects) {
 			continue
 		}
-		out = append(out, found{num: num, gen: uint16(min(gen, 65535)), off: int64(j)})
+		if !yield(found{num: num, gen: uint16(min(gen, 65535)), off: int64(j)}) {
+			return nil
+		}
 	}
 }
 
@@ -133,30 +159,237 @@ func (f *File) mentions(off int64, name string) bool {
 }
 
 // scanned is what a scan of the file found, kept for reading the
-// objects it found.
+// objects it found: where their headers begin.
+//
+// Four bytes are kept for a header (eight in a file of 4 GiB or more),
+// for the first headers of the file up to headsKept of them, which is
+// one for each 32 bytes of the file and 65,536 at least: 1/8 of the
+// size of the file at most, or 256 KiB. A file has more headers than
+// that when its objects are shorter than 32 bytes on average, header
+// and endobj included. Where the header after one past those kept
+// begins is found by searching the file from there, as the scan did:
+// that costs the length of the object, each time it is read.
 type scanned struct {
-	// heads are where the object headers begin, in file order.
-	heads []int64
+	data       []byte
+	maxObjects int
+	// small or large are where the headers kept begin, in file order.
+	small []uint32 // a file below 4 GiB
+	large []int64
+	// all is set when every header of the file is kept.
+	all bool
 	// parsed counts the bytes of the file that were parsed for objects
 	// the scan found, for the tests: what the scan costs.
 	parsed atomic.Int64
+	// searched counts the bytes searched for a header past those kept,
+	// for the tests.
+	searched atomic.Int64
+
+	// mu guards from and to, the last search for a header past those
+	// kept: no header begins after from and before to, where one does,
+	// or where the file ends. Asking again within them searches nothing:
+	// the trailers of a file, which are asked for one after the other,
+	// cost one search between two headers and not one each.
+	mu       sync.Mutex
+	from, to int64
+	searches bool
+
+	past past
 }
 
-// set keeps where the headers of objects are.
-func (s *scanned) set(objects []found) {
-	s.heads = make([]int64, len(objects))
-	for i, o := range objects {
-		s.heads[i] = o.off
+// headsKept is how many headers are kept of a file of size bytes.
+func headsKept(size int) int { return max(1<<16, size/32) }
+
+// set keeps where the headers of objects are, of a scan of data.
+func (s *scanned) set(data []byte, maxObjects int, objects []found) {
+	s.data, s.maxObjects = data, maxObjects
+	s.small, s.large, s.searches = nil, nil, false
+	s.past.started, s.past.spent, s.past.closed = false, false, nil
+	n := min(len(objects), headsKept(len(data)))
+	s.all = n == len(objects)
+	if int64(len(data)) > math.MaxUint32 {
+		s.large = make([]int64, n)
+		for i := range s.large {
+			s.large[i] = objects[i].off
+		}
+		return
 	}
+	s.small = make([]uint32, n)
+	for i := range s.small {
+		s.small[i] = uint32(objects[i].off)
+	}
+}
+
+// after returns where the first header after off begins, or -1 when
+// there is none.
+func (s *scanned) after(off int64) int64 {
+	if s.large != nil {
+		if i, _ := slices.BinarySearch(s.large, off+1); i < len(s.large) {
+			return s.large[i]
+		}
+	} else if off < math.MaxUint32 {
+		if i, _ := slices.BinarySearch(s.small, uint32(off+1)); i < len(s.small) {
+			return int64(s.small[i])
+		}
+	}
+	if s.all || off+1 >= int64(len(s.data)) {
+		return -1
+	}
+	// Past the headers kept: found as the scan found it.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.searches && off >= s.from && off < s.to {
+		if s.to >= int64(len(s.data)) {
+			return -1
+		}
+		return s.to
+	}
+	next := int64(len(s.data))
+	// The keyword of a header that begins after off is after off.
+	scanHeaders(s.data, int(max(off+1, 0)), s.maxObjects, nil, func(o found) bool {
+		if o.off <= off {
+			return true // its number begins at off or before it
+		}
+		next = o.off
+		return false
+	})
+	s.searched.Add(next - off)
+	s.from, s.to, s.searches = off, next, true
+	if next >= int64(len(s.data)) {
+		return -1
+	}
+	return next
 }
 
 // end returns where the object whose header begins at off ends at the
-// latest: where the next header begins, or size, the end of the file.
-func (s *scanned) end(off int64, size int) int {
-	if i, _ := slices.BinarySearch(s.heads, off+1); i < len(s.heads) {
-		return int(s.heads[i])
+// latest: where the next header begins, or where the file ends.
+func (s *scanned) end(off int64) int {
+	if next := s.after(off); next >= 0 {
+		return int(next)
 	}
-	return size
+	return len(s.data)
+}
+
+// past is what is known of the objects of a scanned file that are not
+// closed where the next header begins (File.closes).
+type past struct {
+	mu sync.Mutex
+	// started is set once left and next are.
+	started bool
+	// next is where the header of the first object not looked at yet
+	// begins, -1 when all were.
+	next int64
+	// left is what is left of the bytes that may be parsed past the
+	// next header, for all the objects of the file together.
+	left int64
+	// spent is set when left was used up, or closed is full, at the
+	// object whose header begins at spentFrom: it and the objects
+	// after it are not read past the next header.
+	spent     bool
+	spentFrom int64
+	// closed are the objects that close past the next header, and
+	// where: in file order.
+	closed []closedAt
+}
+
+// closedAt is an object, by where its header begins, that is closed at
+// end, past the next header.
+type closedAt struct{ off, end int64 }
+
+const (
+	// pastTimes is how many times the size of the file may be parsed
+	// past the next header, for all its objects together.
+	pastTimes = 2
+	// pastObjects is how many objects of a file are read past the next
+	// header.
+	pastObjects = 4096
+)
+
+// How an object that is not closed where the next header begins is
+// read.
+const (
+	// pastCut: as far as the next header. It does not close where an
+	// object ends, anywhere in the file.
+	pastCut = iota
+	// pastClosed: as far as where it closes.
+	pastClosed
+	// pastSpent: as far as the next header, because the file has more
+	// such objects than are read further: where it closes was not
+	// looked for.
+	pastSpent
+)
+
+// closes says how the object whose header the scan found at off, and
+// which is not closed where the next header begins, is read, and where
+// it ends when that is past the next header.
+//
+// A string can hold what reads as a header ("as written in 9 0 obj of
+// the old file"), and the object is then not closed at the "header": it
+// is read on, to where it closes, when it ends there as an object does,
+// with endobj, with stream, at the next header or at the end of the
+// file. An object that is damaged does not: a string that is never
+// closed runs to the end of the file, or to a parenthesis of something
+// else. It is read as far as the next header, as before.
+//
+// What is parsed past the next header is bounded, for all the objects
+// of the file together, by pastTimes its size, and the objects read so
+// by pastObjects: a file of objects that each open a string costs that,
+// and not objects times size. The bound is used in file order, whatever
+// the order the objects are asked for in: the objects before the one
+// asked for are looked at first, each as far as the next header, which
+// is once the size of the file at most. What is read is then the same
+// for any number of workers.
+//
+// What reads as a header inside such an object stays the header of an
+// object, as it was before the scan was bounded: an object that takes
+// in others because it is damaged and closes by chance must not make
+// those others disappear.
+func (f *File) closes(off int64) (end int, how int) {
+	s := &f.rec.scan
+	p := &s.past
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.started {
+		p.started, p.next, p.left = true, s.after(-1), pastTimes*int64(len(f.data))
+	}
+	for !p.spent && p.next >= 0 && p.next <= off {
+		at := p.next
+		p.next = s.after(at)
+		if p.next < 0 {
+			break // the last object ends with the file
+		}
+		if _, _, found, _, _ := f.parseTo(at, -1, int(p.next)); !found.short {
+			continue
+		}
+		if p.left <= 0 || len(p.closed) >= pastObjects {
+			p.spent, p.spentFrom = true, at
+			break
+		}
+		limit := min(int64(len(f.data)), at+p.left)
+		_, _, found, pos, _ := f.parseTo(at, -1, int(limit))
+		p.left -= int64(pos) - at
+		switch {
+		case found.short && limit < int64(len(f.data)):
+			p.spent, p.spentFrom = true, at
+		case !found.short && f.endsAt(pos):
+			p.closed = append(p.closed, closedAt{at, int64(pos)})
+		}
+	}
+	if p.spent && off >= p.spentFrom {
+		return 0, pastSpent
+	}
+	if i, ok := slices.BinarySearchFunc(p.closed, off, func(c closedAt, off int64) int { return cmp.Compare(c.off, off) }); ok {
+		return int(p.closed[i].end), pastClosed
+	}
+	return 0, pastCut
+}
+
+// endsAt reports whether an object that closes at pos ends there as an
+// object does: endobj or stream follows, or the header of the next
+// object, or nothing.
+func (f *File) endsAt(pos int) bool {
+	at := syntax.SkipSpace(f.data, pos)
+	return at >= len(f.data) || syntax.HasPrefixAt(f.data, at, "endobj") || syntax.HasPrefixAt(f.data, at, "stream") ||
+		f.rec.scan.after(int64(at)-1) == int64(at)
 }
 
 // stopped asks, for one in 64 of the steps of a loop, counted by n,
@@ -190,7 +423,7 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 		// before the next object: it is parsed no further. One that
 		// opens a string and does not close it would be parsed to the
 		// end of the file, for every keyword of a file of them.
-		end := f.rec.scan.end(int64(at), len(f.data))
+		end := f.rec.scan.end(int64(at))
 		if next = bytes.Index(f.data[at:], keyword); next >= 0 {
 			next += at
 			end = min(end, next)
@@ -353,7 +586,7 @@ func (f *File) rebuild() error {
 	if len(objects) == 0 {
 		return malformed("the file contains no objects")
 	}
-	f.rec.scan.set(objects)
+	f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
 	// First the objects found directly, which is enough to read the
 	// trailer and the encryption dictionary; then, with decryption in
 	// place, the objects inside object streams.
@@ -463,7 +696,7 @@ type recovery struct {
 func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	f.rec.once.Do(func() {
 		objects := scanObjects(f.data, f.limits.MaxObjects)
-		f.rec.scan.set(objects)
+		f.rec.scan.set(f.data, f.limits.MaxObjects, objects)
 		f.rec.used = f.Record(func(v *File) {
 			f.rec.index, _ = v.locate(objects, noResolve)
 		})
@@ -481,7 +714,7 @@ func (f *File) recovered(num int64, depth int) (*objSlot, bool) {
 	var what faults
 	switch loc.e.kind {
 	case entryOffset:
-		if s.v, _, what, err = f.parseBounded(loc.e.off, num, f.rec.scan.end(loc.e.off, len(f.data))); err == nil {
+		if s.v, _, what, err = f.parseBounded(loc.e.off, num, f.rec.scan.end(loc.e.off)); err == nil {
 			s.v, bad = f.decrypt(s.v, num, loc.e.gen)
 		}
 	case entryCompressed:
