@@ -431,6 +431,60 @@ func TestASCIIHexStreamCutAtItsLimit(t *testing.T) {
 	}
 }
 
+// lzwCodes packs codes of nine bits, as LZW data begins and as it is
+// again after every clear code.
+func lzwCodes(codes ...int) []byte {
+	var out []byte
+	var bits uint32
+	var n uint
+	for _, c := range codes {
+		bits = bits<<9 | uint32(c)
+		n += 9
+		for n >= 8 {
+			out = append(out, byte(bits>>(n-8)))
+			n -= 8
+		}
+	}
+	if n > 0 {
+		out = append(out, byte(bits<<(8-n)))
+	}
+	return out
+}
+
+// The byte that follows a clear code was appended with no look at the
+// limit: data that is a clear code before every byte was decoded whole,
+// however far past the limit it went.
+func TestLZWLimitAfterClearCode(t *testing.T) {
+	const n = 5000
+	codes := make([]int, 0, 2*n)
+	want := make([]byte, 0, n)
+	for i := range n {
+		codes = append(codes, 256, 'a'+i%26)
+		want = append(want, byte('a'+i%26))
+	}
+	data := lzwCodes(codes...)
+	for _, early := range []bool{false, true} {
+		for _, limit := range []int64{0, 1, 10, n - 1, n, n + 1} {
+			got, err := lzwDecode([]byte("pre"), data, limit, early)
+			cut := limit < n
+			if int64(len(got)-3) != min(limit, n) || !bytes.Equal(got[3:], want[:len(got)-3]) || (err == ErrTruncated) != cut || !cut && err != nil {
+				t.Errorf("early change %v, limit %d: %d bytes and error %v; want the first %d of %d, cut: %v", early, limit, len(got)-3, err, min(limit, n), n, cut)
+			}
+		}
+	}
+	// The same through a stream of the filter.
+	b := pdftest.New()
+	num := b.AddStream("/Filter /LZWDecode", data)
+	pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{})
+	f, err := Open(b.Bytes(), Limits{MaxStreamBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.Decode(f.Object(int64(num)), nil, 0); err != ErrTruncated || !bytes.Equal(got, want[:100]) {
+		t.Errorf("a stream with a limit of 100 bytes: %d bytes, %v; want 100 and ErrTruncated", len(got), err)
+	}
+}
+
 func FuzzFilters(f *testing.F) {
 	f.Add([]byte("48656c6c6f>"), uint8(0))
 	f.Add([]byte("48 65 6c\r\n6c 6f 2>"), uint8(0))
@@ -439,6 +493,7 @@ func FuzzFilters(f *testing.F) {
 	f.Add(encodeRunLength([]byte("aaaaabcdeeee")), uint8(2))
 	f.Add(encodeLZW([]byte("-----A---B-----A---B")), uint8(3))
 	f.Add([]byte{0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01}, uint8(4))
+	f.Add(lzwCodes(256, 'a', 256, 'b', 256, 'c', 256, 'd', 257), uint8(3))
 	f.Add(pdftest.Deflate([]byte("flate data flate data")), uint8(5))
 	f.Fuzz(func(t *testing.T, data []byte, which uint8) {
 		const limit = 1 << 16
@@ -493,12 +548,6 @@ func FuzzFilters(f *testing.F) {
 			got = got[3:]
 			if int64(len(got)) > n || !bytes.Equal(got, out[:len(got)]) {
 				t.Fatalf("filter %d, limit %d: %d bytes that are not the first of the %d the data decodes to", which%6, small, len(got), n)
-			}
-			if lzw := which%6 == 3 || which%6 == 4; lzw {
-				// The byte after a clear code is appended with no look at
-				// the limit, so LZW data can be read past it: a defect
-				// of its own, not checked here.
-				continue
 			}
 			if int64(len(got)) != min(n, small) {
 				t.Fatalf("filter %d, limit %d: %d bytes, want the first %d of the %d the data decodes to", which%6, small, len(got), min(n, small), n)

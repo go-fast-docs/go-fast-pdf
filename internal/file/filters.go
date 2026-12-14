@@ -168,6 +168,12 @@ func lzwDecode(dst, src []byte, limit int64, earlyChange bool) ([]byte, error) {
 				}
 				dst = append(dst, byte(code))
 				prev = code
+				// The limit holds here as after any other code: data
+				// that is a clear code before every byte never comes to
+				// the check below.
+				if truncated(dst, base, limit+1) {
+					return dst[:base+int(limit)], ErrTruncated
+				}
 				continue
 			}
 			// Expand the code into scratch, back to front.
