@@ -2,6 +2,7 @@ package file
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -447,6 +448,44 @@ type objStm struct {
 	first int
 	nums  []int64
 	offs  []int32
+	// byNum lists the indexes of nums in the order of the numbers there,
+	// equal numbers in the order of their indexes. It is made the first
+	// time an object is not at the index it was asked for at (find): a
+	// stream whose indexes are right has none. It takes four bytes for
+	// an entry of the header, which is not counted in size.
+	byNum     []int32
+	byNumOnce sync.Once
+	// probes counts the entries of the header looked at to find objects
+	// by their number, for the tests.
+	probes atomic.Int64
+}
+
+// find returns the index of the first entry of the header for object
+// num, or -1 if it has none. A stream of many objects whose indexes are
+// all wrong is sorted once, and each object is then found by halving.
+func (s *objStm) find(num int64) int {
+	s.byNumOnce.Do(func() {
+		s.byNum = make([]int32, len(s.nums))
+		for i := range s.byNum {
+			s.byNum[i] = int32(i)
+		}
+		slices.SortFunc(s.byNum, func(a, b int32) int {
+			if c := cmp.Compare(s.nums[a], s.nums[b]); c != 0 {
+				return c
+			}
+			return cmp.Compare(a, b)
+		})
+	})
+	steps := int64(0)
+	i, ok := slices.BinarySearchFunc(s.byNum, num, func(at int32, num int64) int {
+		steps++
+		return cmp.Compare(s.nums[at], num)
+	})
+	s.probes.Add(steps)
+	if !ok {
+		return -1
+	}
+	return int(s.byNum[i])
 }
 
 // objStmCache keeps decoded object streams, up to a byte budget: what
@@ -623,43 +662,45 @@ var boundObjStm = &Bound{Key: "objstm", Message: func(n, _ int64) string {
 }}
 
 // fromObjStm reads object num, expected at index idx of object stream
-// stmNum. cut is set when the object has more elements than maxElems.
-func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, cut bool, err error) {
+// stmNum. cut is set when the object has more elements than maxElems,
+// and moved when it was not at idx and was found by its number.
+func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, cut, moved bool, err error) {
 	s, _, err := f.objStm(stmNum, depth, func(v *File) syntax.Value { return v.object(stmNum, depth+1) })
 	if errors.Is(err, errObjStmSpent) {
-		return syntax.Value{}, false, fmt.Errorf("object stream %d: %w", stmNum, err)
+		return syntax.Value{}, false, false, fmt.Errorf("object stream %d: %w", stmNum, err)
 	}
 	if err != nil {
-		return syntax.Value{}, false, err
+		return syntax.Value{}, false, false, err
 	}
 	return s.object(f, num, idx)
 }
 
 // object reads object num from the stream, expected at index idx. cut
-// is set when it has more elements than maxElems, and was cut there.
-func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, cut bool, _ error) {
+// is set when it has more elements than maxElems, and was cut there;
+// moved when the stream has another object at idx, or none, and this
+// one was found by its number in the header.
+func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, cut, moved bool, _ error) {
 	if idx < 0 || idx >= len(s.nums) || s.nums[idx] != num {
 		// The index is wrong; the header still says where the object is.
-		idx = -1
-		for i, n := range s.nums {
-			if n == num {
-				idx = i
-				break
-			}
+		if idx = s.find(num); idx < 0 {
+			return syntax.Value{}, false, false, fmt.Errorf("the object stream does not hold object %d", num)
 		}
-		if idx < 0 {
-			return syntax.Value{}, false, fmt.Errorf("the object stream does not hold object %d", num)
-		}
+		moved = true
 	}
 	pos := s.first + int(s.offs[idx])
 	if pos > len(s.data) {
-		return syntax.Value{}, false, fmt.Errorf("object %d lies outside its object stream", num)
+		return syntax.Value{}, false, moved, fmt.Errorf("object %d lies outside its object stream", num)
 	}
 	p := syntax.NewParser(s.data, pos, f.limits.MaxNesting)
 	p.Limit(f.maxElems())
 	v, err := p.Object()
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
-		return syntax.Value{}, p.Cut, nil
+		return syntax.Value{}, p.Cut, moved, nil
 	}
-	return v, p.Cut, err
+	return v, p.Cut, moved, err
 }
+
+// movedInStm is the warning of objects that their object stream has at
+// another index than the cross-reference data says.
+var movedInStm = gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
+	Message: "the cross-reference data gives some objects an index in their object stream that another object has there, or none; they were found by their number in the stream's header"}

@@ -940,9 +940,13 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 			}
 		}
 	case entryCompressed:
-		s.v, cut, err = f.fromObjStm(e.off, num, int(e.idx), depth)
+		var moved bool
+		s.v, cut, moved, err = f.fromObjStm(e.off, num, int(e.idx), depth)
 		if errors.Is(err, errObjStmSpent) {
 			return nil, err
+		}
+		if moved && err == nil {
+			warns = append(warns, movedInStm)
 		}
 		s.stm = e.off
 	case entryMissing:
