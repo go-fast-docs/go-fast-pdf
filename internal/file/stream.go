@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -24,40 +26,59 @@ func (f *File) rawStream(stm syntax.Value, depth int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if repaired {
+	switch repaired {
+	case endByKeyword:
 		f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
 			"some streams have a wrong or missing /Length; their end was found by their endstream keyword")
+	case endByLength:
+		f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
+			"some streams are not followed by an endstream keyword, where their /Length says they end or anywhere after; they were read as long as their /Length says")
 	}
 	return f.data[start:end], nil
 }
 
+// streamEnd says how the end of a stream was found, when not as the
+// format has it.
+type streamEnd uint8
+
+const (
+	// endAsWritten: endstream follows the data that /Length counts.
+	endAsWritten streamEnd = iota
+	// endByKeyword: /Length was wrong, or was missing, not a number or
+	// past the end of the file, and the end was found by the endstream
+	// keyword.
+	endByKeyword
+	// endByLength: no endstream follows where /Length says the data
+	// ends, and none anywhere after it: the stream is as long as
+	// /Length says.
+	endByLength
+)
+
 // rawBounds returns where the data of a stream is in f.data, as written
-// (still encoded and encrypted); repaired says its /Length was wrong, or
-// was missing, not a number or past the end of the file, and its end was
-// found by its endstream keyword.
-func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaired bool, err error) {
+// (still encoded and encrypted); repaired says how its end was found,
+// when endstream does not follow the data that its /Length counts.
+func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaired streamEnd, err error) {
 	start = stm.N
 	if stm.Kind != syntax.Stream || start < 0 || start > int64(len(f.data)) {
-		return 0, 0, false, errors.New("not a stream")
+		return 0, 0, endAsWritten, errors.New("not a stream")
 	}
 	length, ok := f.resolve(stm.Get("Length"), depth+1).Integer()
 	declared := ok && length >= 0 && start+length <= int64(len(f.data))
 	if declared {
 		// The length is right if endstream follows the data.
 		if e := syntax.SkipSpace(f.data, int(start+length)); syntax.HasPrefixAt(f.data, e, "endstream") {
-			return start, start + length, false, nil
+			return start, start + length, endAsWritten, nil
 		}
 	}
 	// /Length is missing, not a number, or wrong: the stream ends where
 	// endstream says it does.
-	i := bytes.Index(f.data[start:], []byte("endstream"))
-	if i < 0 {
+	end = f.ends.next(f.data, start)
+	if end < 0 {
 		if declared {
-			return start, start + length, false, nil // the file is cut off; nothing better is known
+			return start, start + length, endByLength, nil // the file is cut off; nothing better is known
 		}
-		return 0, 0, false, errors.New("stream has no usable /Length and no endstream")
+		return 0, 0, endAsWritten, errors.New("stream has no usable /Length and no endstream")
 	}
-	end = start + int64(i)
 	// The end-of-line before endstream is not part of the data.
 	if end > start && f.data[end-1] == '\n' {
 		end--
@@ -65,7 +86,58 @@ func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaire
 	if end > start && f.data[end-1] == '\r' {
 		end--
 	}
-	return start, end, true, nil
+	return start, end, endByKeyword, nil
+}
+
+// endstreams is the index of the endstream keywords of a file: where
+// each begins, in file order. It is made the first time a stream has to
+// be ended by its keyword, in one pass over the file, and searched by
+// halving after that: a file of many streams with a wrong /Length, or
+// with none, costs one pass and not one for each stream.
+//
+// It takes four bytes for a keyword of nine (eight in a file of 4 GiB or
+// more), and nothing in a file whose lengths are right.
+type endstreams struct {
+	once  sync.Once
+	small []uint32 // a file below 4 GiB
+	large []int64
+	// passes counts the passes made over the file, for the tests: one.
+	passes atomic.Int32
+}
+
+// next returns where the first endstream keyword at or after start
+// begins in data, or -1 if there is none.
+func (e *endstreams) next(data []byte, start int64) int64 {
+	e.once.Do(func() {
+		e.passes.Add(1)
+		keyword := []byte("endstream")
+		wide := int64(len(data)) > math.MaxUint32
+		for pos := 0; ; {
+			i := bytes.Index(data[pos:], keyword)
+			if i < 0 {
+				return
+			}
+			if wide {
+				e.large = append(e.large, int64(pos+i))
+			} else {
+				e.small = append(e.small, uint32(pos+i))
+			}
+			pos += i + len(keyword)
+		}
+	})
+	if e.large != nil {
+		if i, _ := slices.BinarySearch(e.large, start); i < len(e.large) {
+			return e.large[i]
+		}
+		return -1
+	}
+	if start > math.MaxUint32 {
+		return -1
+	}
+	if i, _ := slices.BinarySearch(e.small, uint32(start)); i < len(e.small) {
+		return int64(e.small[i])
+	}
+	return -1
 }
 
 // StreamPlace returns where the data of a stream is in the input, as

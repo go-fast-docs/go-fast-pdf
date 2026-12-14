@@ -813,6 +813,13 @@ func (in *interp) decodeContent(bufs *[][]byte, i int, stm syntax.Value) []byte 
 	if stm.Kind != syntax.Stream {
 		return nil
 	}
+	// A page can have any number of content streams, and a form is a
+	// stream: the reading is given up between them too, not only
+	// between the operators of one (exec).
+	if in.stopped || in.opts.Stop != nil && in.opts.Stop.Load() {
+		in.stopped = true
+		return nil
+	}
 	if stm.Has("F") {
 		// The data is in another file. It is not fetched.
 		in.outside(stm, false)

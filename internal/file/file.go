@@ -165,6 +165,9 @@ type core struct {
 	// before its last page (PagesCut).
 	pagesCut bool
 	rec      recovery
+	// ends is where the endstream keywords of the file are, found when a
+	// stream first has to be ended by its keyword (rawBounds).
+	ends endstreams
 	// rebuilt and redefined describe a file read by scanning; see
 	// Rebuilt.
 	rebuilt   bool
