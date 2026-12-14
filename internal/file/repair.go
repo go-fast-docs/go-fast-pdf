@@ -221,53 +221,69 @@ func (s *scanned) set(data []byte, maxObjects int, objects []found) {
 }
 
 // after returns where the first header after off begins, or -1 when
-// there is none.
-func (s *scanned) after(off int64) int64 {
+// there is none. stop, when not nil, is asked while the file is
+// searched for a header past those kept, and its error is returned:
+// nothing is kept of a search that was given up.
+//
+// A search costs the bytes from off to the header found. The offsets
+// asked for are those of headers, whose searches do not overlap, or
+// follow one another (the trailers of a file, the objects looked at in
+// file order by closes), where the last search answers for all that
+// lie within it.
+func (s *scanned) after(off int64, stop func() error) (int64, error) {
 	if s.large != nil {
 		if i, _ := slices.BinarySearch(s.large, off+1); i < len(s.large) {
-			return s.large[i]
+			return s.large[i], nil
 		}
 	} else if off < math.MaxUint32 {
 		if i, _ := slices.BinarySearch(s.small, uint32(off+1)); i < len(s.small) {
-			return int64(s.small[i])
+			return int64(s.small[i]), nil
 		}
 	}
 	if s.all || off+1 >= int64(len(s.data)) {
-		return -1
+		return -1, nil
 	}
 	// Past the headers kept: found as the scan found it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.searches && off >= s.from && off < s.to {
 		if s.to >= int64(len(s.data)) {
-			return -1
+			return -1, nil
 		}
-		return s.to
+		return s.to, nil
 	}
 	next := int64(len(s.data))
 	// The keyword of a header that begins after off is after off.
-	scanHeaders(s.data, int(max(off+1, 0)), s.maxObjects, nil, func(o found) bool {
+	err := scanHeaders(s.data, int(max(off+1, 0)), s.maxObjects, stop, func(o found) bool {
 		if o.off <= off {
 			return true // its number begins at off or before it
 		}
 		next = o.off
 		return false
 	})
+	if err != nil {
+		return 0, givenUp{err}
+	}
 	s.searched.Add(next - off)
 	s.from, s.to, s.searches = off, next, true
 	if next >= int64(len(s.data)) {
-		return -1
+		return -1, nil
 	}
-	return next
+	return next, nil
 }
 
 // end returns where the object whose header begins at off ends at the
-// latest: where the next header begins, or where the file ends.
-func (s *scanned) end(off int64) int {
-	if next := s.after(off); next >= 0 {
-		return int(next)
+// latest: where the next header begins, or where the file ends. The
+// error is that of a search given up (after).
+func (s *scanned) end(off int64, stop func() error) (int, error) {
+	next, err := s.after(off, stop)
+	if err != nil {
+		return 0, err
 	}
-	return len(s.data)
+	if next >= 0 {
+		return int(next), nil
+	}
+	return len(s.data), nil
 }
 
 // past is what is known of the objects of a scanned file that are not
@@ -344,18 +360,35 @@ const (
 // object, as it was before the scan was bounded: an object that takes
 // in others because it is damaged and closes by chance must not make
 // those others disappear.
-func (f *File) closes(off int64) (end int, how int) {
+//
+// The error is that of a reading given up (stopper): the objects looked
+// at before it stay looked at, and the next reader goes on from there.
+func (f *File) closes(off int64) (end int, how int, err error) {
 	s := &f.rec.scan
 	p := &s.past
+	stop := f.stopper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.started {
-		p.started, p.next, p.left = true, s.after(-1), pastTimes*int64(len(f.data))
+		first, err := s.after(-1, stop)
+		if err != nil {
+			return 0, 0, f.gaveUp(err)
+		}
+		p.started, p.next, p.left = true, first, pastTimes*int64(len(f.data))
 	}
-	for !p.spent && p.next >= 0 && p.next <= off {
+	for n := 0; !p.spent && p.next >= 0 && p.next <= off; n++ {
+		if stop != nil && n&63 == 63 {
+			if err := stop(); err != nil {
+				return 0, 0, f.gaveUp(err)
+			}
+		}
 		at := p.next
-		p.next = s.after(at)
-		if p.next < 0 {
+		next, err := s.after(at, stop)
+		if err != nil {
+			return 0, 0, f.gaveUp(err)
+		}
+		// From here the object at at is looked at whole: nothing ends it.
+		if p.next = next; p.next < 0 {
 			break // the last object ends with the file
 		}
 		if _, _, found, _, _ := f.parseTo(at, -1, int(p.next)); !found.short {
@@ -376,21 +409,74 @@ func (f *File) closes(off int64) (end int, how int) {
 		}
 	}
 	if p.spent && off >= p.spentFrom {
-		return 0, pastSpent
+		return 0, pastSpent, nil
 	}
 	if i, ok := slices.BinarySearchFunc(p.closed, off, func(c closedAt, off int64) int { return cmp.Compare(c.off, off) }); ok {
-		return int(p.closed[i].end), pastClosed
+		return int(p.closed[i].end), pastClosed, nil
 	}
-	return 0, pastCut
+	return 0, pastCut, nil
 }
 
 // endsAt reports whether an object that closes at pos ends there as an
 // object does: endobj or stream follows, or the header of the next
 // object, or nothing.
+//
+// Whether a header begins there is read there (headerAt). It was asked
+// of the scan, as where the next header after the byte before begins:
+// past the headers kept that is a search of the file as far as the next
+// header, for each object looked at, and a file of objects nested in
+// one another before a long run with no header was searched 1,083 times
+// over for one object.
 func (f *File) endsAt(pos int) bool {
 	at := syntax.SkipSpace(f.data, pos)
 	return at >= len(f.data) || syntax.HasPrefixAt(f.data, at, "endobj") || syntax.HasPrefixAt(f.data, at, "stream") ||
-		f.rec.scan.after(int64(at)-1) == int64(at)
+		headerAt(f.data, at, f.limits.MaxObjects)
+}
+
+// headerAt reports whether the header of an object begins at at, as
+// scanHeaders finds them: a number of at most ten digits that follows
+// no regular character, white space, a generation whose last five
+// digits follow white space, white space, and the keyword obj on its
+// own.
+func headerAt(data []byte, at, maxObjects int) bool {
+	if at < 0 || at >= len(data) || at > 0 && syntax.IsRegular(data[at-1]) {
+		return false
+	}
+	i, num := at, int64(0)
+	for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+		if i-at >= 10 {
+			return false // the ten digits before the white space follow a digit
+		}
+		num = num*10 + int64(data[i]-'0')
+		i++
+	}
+	if i == at || num <= 0 || num >= int64(maxObjects) {
+		return false
+	}
+	sep := i
+	for i < len(data) && syntax.IsSpace(data[i]) {
+		i++
+	}
+	if i == sep {
+		return false
+	}
+	gen := i
+	for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+		i++
+	}
+	// A generation of more than five digits is read by its last five,
+	// which then follow a digit and no white space.
+	if i == gen || i-gen > 5 {
+		return false
+	}
+	sep = i
+	for i < len(data) && syntax.IsSpace(data[i]) {
+		i++
+	}
+	if i == sep || !syntax.HasPrefixAt(data, i, "obj") {
+		return false
+	}
+	return i+3 >= len(data) || !syntax.IsRegular(data[i+3])
 }
 
 // stopped asks, for one in 64 of the steps of a loop, counted by n,
@@ -450,7 +536,10 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 		// before the next object: it is parsed no further. One that
 		// opens a string and does not close it would be parsed to the
 		// end of the file, for every keyword of a file of them.
-		end := f.rec.scan.end(int64(at))
+		end, err := f.rec.scan.end(int64(at), f.stop)
+		if err != nil {
+			return syntax.Value{}, err
+		}
 		if next = bytes.Index(f.data[at:], keyword); next >= 0 {
 			next += at
 			end = min(end, next)
@@ -771,6 +860,9 @@ func (e givenUp) Unwrap() error { return e.err }
 
 // isGivenUp reports whether err is that of a reading given up.
 func isGivenUp(err error) bool {
+	if err == nil {
+		return false // asked for every object read: nothing is made for it
+	}
 	var g givenUp
 	return errors.As(err, &g)
 }
@@ -780,6 +872,14 @@ func isGivenUp(err error) bool {
 func (f *File) gaveUp(err error) error {
 	if f.log != nil {
 		f.log.gaveUp = true
+	}
+	if f.stop != nil && f.rec.gaveUp == nil {
+		// While the file is opened: the error of the opening, whatever
+		// was made of what the search did not find.
+		f.rec.gaveUp = err
+		if g := (givenUp{}); errors.As(err, &g) {
+			f.rec.gaveUp = g.err
+		}
 	}
 	if isGivenUp(err) {
 		return err
@@ -817,8 +917,11 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	var what faults
 	switch loc.e.kind {
 	case entryOffset:
-		if s.v, _, what, err = f.parseBounded(loc.e.off, num, f.rec.scan.end(loc.e.off)); err == nil {
-			s.v, bad = f.decrypt(s.v, num, loc.e.gen)
+		var end int
+		if end, err = f.rec.scan.end(loc.e.off, f.stopper()); err == nil {
+			if s.v, _, what, err = f.parseBounded(loc.e.off, num, end); err == nil {
+				s.v, bad = f.decrypt(s.v, num, loc.e.gen)
+			}
 		}
 	case entryCompressed:
 		var o *objStm

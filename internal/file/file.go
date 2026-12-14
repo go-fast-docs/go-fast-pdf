@@ -269,7 +269,15 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 	f.stop = stop
 	err := f.rebuild()
 	f.stop = nil // asked while the file is opened, and not after
+	if f.rec.gaveUp != nil {
+		// A search that was given up is not always the error of what
+		// asked for it: what was read after it is not the file.
+		return nil, f.rec.gaveUp
+	}
 	if err != nil {
+		if g := (givenUp{}); errors.As(err, &g) {
+			return nil, g.err
+		}
 		if !errors.Is(err, gofastcore.ErrMalformed) {
 			return nil, err
 		}
@@ -845,7 +853,11 @@ func (f *File) parseAt(offset int64, want int64) (syntax.Value, error) {
 // parseScanned is parseAt for an object whose header a scan of the file
 // found: it ends where the next header that the scan found begins.
 func (f *File) parseScanned(offset int64, want int64) (syntax.Value, error) {
-	return f.tally(f.parseBounded(offset, want, f.rec.scan.end(offset)))
+	end, err := f.rec.scan.end(offset, f.stopper())
+	if err != nil {
+		return syntax.Value{}, f.gaveUp(err)
+	}
+	return f.tally(f.parseBounded(offset, want, end))
 }
 
 // tally counts in the file what reading an object found, and returns
@@ -949,7 +961,10 @@ var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, p
 func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
 	end := len(f.data)
 	if f.rebuilt && offset >= 0 {
-		end = f.rec.scan.end(offset)
+		var err error
+		if end, err = f.rec.scan.end(offset, f.stopper()); err != nil {
+			return syntax.Value{}, 0, faults{}, f.gaveUp(err)
+		}
 	}
 	return f.parseBounded(offset, want, end)
 }
@@ -965,7 +980,11 @@ func (f *File) parseBounded(offset int64, want int64, end int) (v syntax.Value, 
 		found.short = false // the end of the file is no bound
 		return v, num, found, err
 	}
-	switch to, how := f.closes(offset); how {
+	to, how, err := f.closes(offset)
+	if err != nil {
+		return syntax.Value{}, 0, faults{}, err
+	}
+	switch how {
 	case pastClosed:
 		v, num, found, _, err = f.parseTo(offset, want, to)
 		found.short = false
