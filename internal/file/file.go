@@ -42,7 +42,9 @@ type Limits struct {
 	// ObjStmCacheBytes is the budget for decoded object streams.
 	ObjStmCacheBytes int64
 	// ObjCacheBytes is the budget for parsed objects. When more than
-	// that is kept, all of it is let go and the keeping starts afresh.
+	// that is kept, all of it is let go and the keeping starts afresh;
+	// an object parsed for the fourth time (keepAfter) is kept from then
+	// on, beside it.
 	ObjCacheBytes int64
 	// MaxDecodedBytes bounds what belongs to no page: what the object
 	// streams decode to, each counted the first time it is decoded, and
@@ -137,7 +139,14 @@ type core struct {
 	far     map[int64]entry
 	set     int
 	trailer syntax.Value
-	objs    []atomic.Pointer[objSlot]
+	objs    []objCell
+	// farCells are the cells of the objects of far, made as they are
+	// read: such an object is kept once it is parsed for the
+	// keepAfter-th time, and not before.
+	farCells sync.Map // object number -> *objCell
+	// pinned is the estimated size of the objects kept for the rest of
+	// the reading (keepAfter), for the tests.
+	pinned atomic.Int64
 	// kept is the estimated size of what objs holds, and letGo is set
 	// while it is being emptied. filled are the numbers of the objects
 	// held, so that emptying it clears those and not every slot of a
@@ -368,7 +377,7 @@ func (f *File) load() error {
 		return err
 	}
 	f.settle()
-	f.objs = make([]atomic.Pointer[objSlot], len(f.xref))
+	f.objs = make([]objCell, len(f.xref))
 	f.filled = make([]int64, 0, min(len(f.xref), 256))
 	if err := f.setupEncryption(); err != nil {
 		return err
@@ -409,7 +418,7 @@ func (f *File) forget() {
 	f.stms.mu.Unlock()
 	// The objects kept: the encryption dictionary is read again as it
 	// was, since its strings are not encrypted (decrypt).
-	f.objs = make([]atomic.Pointer[objSlot], len(f.xref))
+	f.objs = make([]objCell, len(f.xref))
 	f.filled = f.filled[:0]
 	// What the object streams read so were charged.
 	f.left.Store(math.MaxInt64)
@@ -1271,6 +1280,21 @@ func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num
 // the reason is recorded as a warning.
 func (f *File) Object(num int64) syntax.Value { return f.object(num, 0) }
 
+// objCell keeps an object as it was read (slot), and counts the times it
+// was parsed.
+type objCell struct {
+	slot   atomic.Pointer[objSlot]
+	parses atomic.Uint32
+}
+
+// keepAfter is the number of times an object is parsed, at most: the
+// objects kept are let go when they pass ObjCacheBytes, and an object
+// parsed for the keepAfter-th time is kept from then on. What is kept so
+// are the objects that the reading needs again and again, such as the
+// resources that every page shares: one heavier than ObjCacheBytes was
+// let go as soon as it was kept, and parsed again for every page.
+const keepAfter = 4
+
 // objSlot is an object as it was read, with what reading it takes: the
 // object stream it is in, by its key (0 for none), and note, what was
 // found wrong with it, which each view that reads it notes again (nil
@@ -1285,7 +1309,8 @@ func (f *File) object(num int64, depth int) syntax.Value {
 	if num <= 0 || depth > 8 {
 		return syntax.Value{}
 	}
-	var slot *atomic.Pointer[objSlot]
+	var cell *objCell
+	far := false
 	if num < int64(len(f.xref)) {
 		// While the cross-reference data is read there is no slot to
 		// keep an object in: a cross-reference stream can be reached
@@ -1293,16 +1318,19 @@ func (f *File) object(num int64, depth int) syntax.Value {
 		// filters can be references to them. Such an object is read as
 		// the data read so far finds it, and is not kept.
 		if num < int64(len(f.objs)) {
-			slot = &f.objs[num]
+			cell = &f.objs[num]
 		}
 	} else if _, ok := f.far[num]; !ok {
 		// Beyond what the cross-reference data covers.
 		// Not kept here; and null when the reading was given up.
 		s, _, _ := f.recovered(num, depth)
 		return f.read(num, s)
+	} else if f.objs != nil {
+		c, _ := f.farCells.LoadOrStore(num, &objCell{})
+		cell, far = c.(*objCell), true
 	}
-	if slot != nil {
-		if cached := slot.Load(); cached != nil {
+	if cell != nil {
+		if cached := cell.slot.Load(); cached != nil {
 			return f.read(num, cached)
 		}
 	}
@@ -1319,11 +1347,24 @@ func (f *File) object(num int64, depth int) syntax.Value {
 		f.Warn(gofastcore.SeverityWarning, "pdf.object_unreadable", fmt.Sprintf("object %d: %v", num, err))
 		return syntax.Value{}
 	}
-	// Two goroutines may parse the same object; both get the same result
-	// and one of the copies is dropped.
 	// What was read through a view that was given up is not kept: an
 	// object can be null, or cut, because a scan it needed was ended.
-	if slot != nil && !f.GaveUp() && slot.CompareAndSwap(nil, s) {
+	if cell == nil || f.GaveUp() {
+		return f.read(num, s)
+	}
+	// An object parsed for the keepAfter-th time is kept for the rest
+	// of the reading: one that every page refers to, and that is let go
+	// as often as what is kept is, is parsed keepAfter times at most,
+	// however many pages there are.
+	if cell.parses.Add(1) >= keepAfter {
+		if cell.slot.CompareAndSwap(nil, s) {
+			f.pinned.Add(weigh(&s.v, 0))
+		}
+		return f.read(num, s)
+	}
+	// Two goroutines may parse the same object; both get the same result
+	// and one of the copies is dropped.
+	if !far && cell.slot.CompareAndSwap(nil, s) {
 		f.filledMu.Lock()
 		f.filled = append(f.filled, num)
 		f.filledMu.Unlock()
@@ -1337,7 +1378,7 @@ func (f *File) object(num int64, depth int) syntax.Value {
 			f.filled = make([]int64, 0, len(nums))
 			f.filledMu.Unlock()
 			for _, n := range nums {
-				f.objs[n].Store(nil)
+				f.objs[n].slot.Store(nil)
 			}
 			f.kept.Store(0)
 			f.letGo.Store(false)

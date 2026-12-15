@@ -851,7 +851,7 @@ func (f *File) rebuild() error {
 		f.putEntry(o.num, entry{kind: entryOffset, off: o.off, gen: o.gen})
 	}
 	f.settle()
-	f.objs = make([]atomic.Pointer[objSlot], len(f.xref))
+	f.objs = make([]objCell, len(f.xref))
 	f.resetFilled()
 	if f.trailer, err = f.recoverTrailer(objects); err != nil {
 		return err
@@ -873,7 +873,7 @@ func (f *File) rebuild() error {
 		f.putEntry(num, loc.e)
 	}
 	f.settle()
-	f.objs = make([]atomic.Pointer[objSlot], len(f.xref))
+	f.objs = make([]objCell, len(f.xref))
 	f.resetFilled()
 	if f.Resolve(f.trailer.Get("Root")).IsDict() {
 		return nil

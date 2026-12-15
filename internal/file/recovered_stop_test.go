@@ -180,20 +180,20 @@ func TestObjectOfAScanGivenUpIsNotKept(t *testing.T) {
 		if len(v.Warnings()) != 0 {
 			t.Errorf("given up at call %d: the view says %v of an object it did not read", after+1, v.Warnings())
 		}
-		if f.objs[4].Load() != nil {
+		if f.objs[4].slot.Load() != nil {
 			t.Errorf("given up at call %d: an object 4 is kept for the other readers", after+1)
 		}
 		// Objects that the view reads afterwards are not kept either.
-		f.objs[3].Store(nil) // kept since the file was opened
-		if got := v.Object(3); !got.IsDict() || f.objs[3].Load() != nil {
-			t.Errorf("given up at call %d: object 3 read after it is %v, kept: %v", after+1, got, f.objs[3].Load() != nil)
+		f.objs[3].slot.Store(nil) // kept since the file was opened
+		if got := v.Object(3); !got.IsDict() || f.objs[3].slot.Load() != nil {
+			t.Errorf("given up at call %d: object 3 read after it is %v, kept: %v", after+1, got, f.objs[3].slot.Load() != nil)
 		}
 		next := f.View()
 		if got, err := next.Decode(next.Object(4), nil, 0); err != nil || string(got) != "BT (4) ET" {
 			t.Errorf("given up at call %d: the next reader has %q, %v; want the stream", after+1, got, err)
 		}
-		if next.GaveUp() || f.objs[4].Load() == nil {
-			t.Errorf("given up at call %d: the next reader gave up: %v; its object kept: %v", after+1, next.GaveUp(), f.objs[4].Load() != nil)
+		if next.GaveUp() || f.objs[4].slot.Load() == nil {
+			t.Errorf("given up at call %d: the next reader gave up: %v; its object kept: %v", after+1, next.GaveUp(), f.objs[4].slot.Load() != nil)
 		}
 	}
 }

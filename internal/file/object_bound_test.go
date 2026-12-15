@@ -256,7 +256,7 @@ func TestHeadsOfAFileByTableNotScanned(t *testing.T) {
 	if got := string(v.Object(500).Data); got != bodies[490][1:] || v.GaveUp() || calls != 0 {
 		t.Errorf("the reader has %q, gave up: %v, asked %d times", got, v.GaveUp(), calls)
 	}
-	if f.objs[500].Load() == nil || f.rec.built.Load() || f.rec.scanned.Load() {
-		t.Errorf("kept: %v; scanned: %v, %v", f.objs[500].Load() != nil, f.rec.built.Load(), f.rec.scanned.Load())
+	if f.objs[500].slot.Load() == nil || f.rec.built.Load() || f.rec.scanned.Load() {
+		t.Errorf("kept: %v; scanned: %v, %v", f.objs[500].slot.Load() != nil, f.rec.built.Load(), f.rec.scanned.Load())
 	}
 }

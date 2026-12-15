@@ -64,8 +64,11 @@ The library
   - The scan for an object that usable cross-reference data gets wrong or does not name, made once: at
     most 11 times its size (6.0 is the most a file was made to take).
   - After that, reading every object once: at most 8 times its size (2.4 is the most a file was made to
-    take). An object that is read again, because it is numbered beyond what the cross-reference data covers
-    and is not kept, costs what it holds again.
+    take). An object is parsed four times at most, however often the pages read it: what is kept of the
+    objects read is let go when it passes `ObjectCacheBytes`, and an object parsed for the fourth time is
+    kept from then on (an object heavier than that budget, named by every page, was parsed again for every
+    page: 400 pages of a file of 184 KB took 2.1 seconds, and take 18 ms). Reading the objects as often as
+    the pages need them costs four times the bound above at most.
 
   An object found by scanning is parsed no further than the next object, unless it is not closed there and
   closes further on as an object does (a string can hold what reads as the header of an object): it is then
@@ -129,7 +132,7 @@ Limits of `gofastpdf.Extractor`:
 |---|---|---|
 | `MaxStreamBytes` | 64 MiB | A stream that decodes to more is cut there; its page gets `limit.exceeded` |
 | `ObjectStreamCacheBytes` | 64 MiB, or `MaxDecodedBytes` if less | Decoded object streams beyond it, with their tables, are decoded again when needed |
-| `ObjectCacheBytes` | 4 MiB | Parsed objects beyond it are let go and parsed again when needed |
+| `ObjectCacheBytes` | 4 MiB | Parsed objects beyond it are let go and parsed again when needed; an object parsed for the fourth time is kept from then on, beside it (at most what the objects of the file parse to, each once) |
 
 Bounds that are fixed:
 
