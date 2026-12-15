@@ -108,6 +108,10 @@ type Content struct {
 	Clusters []Cluster
 }
 
+// MaxPageDecoded is the most that the content of one page may decode to,
+// unless the limit on decoded bytes is lower (Options.MaxDecodedBytes).
+const MaxPageDecoded = 512 << 20
+
 // Options says what to extract besides text.
 type Options struct {
 	// Images returns the images on the page in Result.Images.
@@ -147,7 +151,7 @@ type Options struct {
 	// MaxFormDepth bounds the nesting of Form XObjects; 0 means 16.
 	MaxFormDepth int
 	// MaxDecodedBytes bounds the content decoded for one page and what
-	// the fonts it uses decoded to; 0 means 512 MiB, and a negative
+	// the fonts it uses decoded to; 0 means MaxPageDecoded, and a negative
 	// number that none is. Once it is reached, nothing more of the page
 	// is read.
 	MaxDecodedBytes int64
@@ -519,7 +523,7 @@ func Page(f *file.File, p *file.Page, opts Options) (res Result) {
 		opts.MaxFormDepth = 16
 	}
 	if opts.MaxDecodedBytes == 0 {
-		opts.MaxDecodedBytes = 512 << 20
+		opts.MaxDecodedBytes = MaxPageDecoded
 	}
 	worker := opts.Worker
 	var in *interp
@@ -836,7 +840,7 @@ func (in *interp) decodeContent(bufs *[][]byte, i int, stm syntax.Value) []byte 
 	if room <= 0 {
 		in.res.DecodeCut = true
 		in.warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
-			"a content stream of the page is not read: the page has used the %d bytes of its limit on decoded bytes", in.opts.MaxDecodedBytes))
+			"a content stream of the page is not read: %s", in.usedUp()))
 		return nil
 	}
 	// What the stream may decode to is taken from the pool before it is
@@ -860,7 +864,7 @@ func (in *interp) decodeContent(bufs *[][]byte, i int, stm syntax.Value) []byte 
 		switch {
 		case err == file.ErrTruncated:
 			in.res.DecodeCut = true
-			limit := fmt.Sprintf("the %d bytes left of the page's limit on decoded bytes", room)
+			limit := fmt.Sprintf("the %d bytes left of the page's limit on decoded bytes%s", room, in.limitField())
 			if most < room {
 				limit = fmt.Sprintf("the limit of %d bytes on one stream", most)
 			}
@@ -955,8 +959,28 @@ func (in *interp) overFont(f *font.Font) *font.Font {
 	in.spent = true
 	in.res.DecodeCut = true
 	in.warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
-		"a font that decodes to %d bytes is not loaded: the page has used the %d bytes of its limit on decoded bytes; the text set in it, and all text after it, is not read", f.Decoded(), in.opts.MaxDecodedBytes))
+		"a font that decodes to %d bytes is not loaded: %s; the text set in it, and all text after it, is not read", f.Decoded(), in.usedUp()))
 	return nil
+}
+
+// usedUp says in a warning that the page has used its limit on decoded
+// bytes.
+func (in *interp) usedUp() string {
+	if in.opts.MaxDecodedBytes < 0 {
+		return "nothing is left of the limit on decoded bytes" + in.limitField()
+	}
+	return fmt.Sprintf("the page has used the %d bytes of its limit on decoded bytes%s", in.opts.MaxDecodedBytes, in.limitField())
+}
+
+// limitField names the field that sets the page's limit on decoded bytes,
+// for a warning, from which a command finds the option that raises it
+// (gofastcore.Document.Remarks). It is empty where the limit is the one
+// that every page has, which no field sets.
+func (in *interp) limitField() string {
+	if in.opts.MaxDecodedBytes >= MaxPageDecoded {
+		return ""
+	}
+	return " (Limits.MaxDecodedBytes)"
 }
 
 // fontKey names a font the page uses: by its object number, which is the

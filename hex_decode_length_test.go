@@ -253,7 +253,7 @@ func TestHexCutKeepsNothingOfAnotherDocument(t *testing.T) {
 					e.MaxStreamBytes = limit
 				} else {
 					opts.Limits.MaxDecodedBytes = limit
-					want = fmt.Sprintf("a content stream decodes to more than the %d bytes left of the page's limit on decoded bytes; it was cut there, its first %d bytes are read and the rest is not", limit, limit)
+					want = fmt.Sprintf("a content stream decodes to more than the %d bytes left of the page's limit on decoded bytes (Limits.MaxDecodedBytes); it was cut there, its first %d bytes are read and the rest is not", limit, limit)
 				}
 				doc, err := e.Extract(context.Background(), bytes.NewReader(hexed), int64(len(hexed)), opts)
 				if err != nil {

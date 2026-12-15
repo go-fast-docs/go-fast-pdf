@@ -851,19 +851,14 @@ func (f *File) prepare(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// maxPageDecoded is the most that the content of one page of a PDF may
-// decode to, unless the limit on decoded bytes is lower
-// (extract.Options.MaxDecodedBytes).
-const maxPageDecoded = 512 << 20
-
 // pageLimit is the most that one page may decode to: for a PDF the lower
-// of maxPageDecoded and the limit on decoded bytes, for an XPS document
+// of extract.MaxPageDecoded and the limit on decoded bytes, for an XPS document
 // the limit (xps.Document.ReadPage).
 func (f *File) pageLimit() int64 {
 	if f.x != nil {
 		return f.budget
 	}
-	return min(maxPageDecoded, f.budget)
+	return min(extract.MaxPageDecoded, f.budget)
 }
 
 // readPage reads the page with index i, from 0, of the file. A page of
