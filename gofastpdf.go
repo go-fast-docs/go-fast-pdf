@@ -62,7 +62,8 @@ type Extractor struct {
 	// 64 MiB, or Limits.MaxDecodedBytes where that is lower.
 	ObjectStreamCacheBytes int64
 	// ObjectCacheBytes is how much of the parsed objects of a file is
-	// kept, so that an object used by many pages is parsed once. The
+	// kept, so that an object used by many pages is parsed once. Their
+	// values are weighed, and not the bytes of their strings. The
 	// default is 4 MiB. When more is kept, all of it is let go: this is
 	// what keeps a file of many pages from taking more memory with every
 	// page that is read. An object parsed for the fourth time is kept

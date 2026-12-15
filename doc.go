@@ -638,7 +638,10 @@
 //     the envelope's own content in AES or triple DES. An envelope in
 //     RC2, which old versions of Acrobat wrote, is ErrUnsupported. A
 //     file that no key opens is gofastcore.ErrKeyRequired; a password
-//     does not open it.
+//     does not open it. Child is given these keys wrapped: each is a
+//     crypto.Decrypter that asks the key given here, and not a value of
+//     its type (an *rsa.PrivateKey is not found by a type assertion,
+//     nor is crypto.Signer); a nil key is given as nil.
 //
 //     A file that encrypts only its attached files (its /StmF and /StrF
 //     are Identity, and /EFF names the crypt filter of its embedded
@@ -1092,7 +1095,9 @@
 //	                                came before the damage was read
 //	pdf.content_stream_unreadable   a content stream could not be decoded,
 //	                                or the object that a page names as
-//	                                one is not a stream
+//	                                one is not a stream, or is not in the
+//	                                file (one that the file has as null is
+//	                                no content, and nothing is said)
 //	pdf.content_bytes_skipped       bytes of a content stream are not
 //	                                valid syntax and were skipped
 //	pdf.object_unreadable           an object could not be read

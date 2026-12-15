@@ -527,7 +527,7 @@ blocks of the document (256 MiB), pages, objects, nesting, the text and the shap
 are counted for a document and the files attached to it together. Fonts, object streams and the pages of the page
 tree count against the limit on decoded bytes, and the pages read side by side decode no more than what is left of
 it together, and hold no more text than the limit on text, so the memory of a reading follows its limits whatever
-the file stands for and however many workers read it. For an XPS document the same limits bound what its package
+the file stands for and however many workers read it, but for what [SECURITY.md](SECURITY.md) says is not bounded. For an XPS document the same limits bound what its package
 decompresses to, counted page by page. A limit that cuts a document is reported as a warning or
 an error, never passed over. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
 file whose cross-reference data is unusable, or wrong about an object, is scanned for its objects. One opened
