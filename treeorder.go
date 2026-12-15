@@ -273,9 +273,6 @@ func (s *structure) contentMap(n int64, el syntax.Value, list []syntax.Value) ma
 	defer s.om.Unlock()
 	m, ok := s.contentAt[n]
 	if !ok {
-		if s.f.Spent() {
-			return nil // nothing more is read for the page
-		}
 		m.at = map[int64][]placedContent{}
 		pg := file.RefNumber(el.Get("Pg"))
 		m.rec = s.f.Record(func(f *file.File) {
@@ -286,6 +283,9 @@ func (s *structure) contentMap(n int64, el syntax.Value, list []syntax.Value) ma
 				}
 			}
 		})
+		if s.f.GaveUp() {
+			return nil // not kept
+		}
 		if s.contentAt == nil {
 			s.contentAt = map[int64]contentMemo{}
 		}

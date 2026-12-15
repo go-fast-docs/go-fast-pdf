@@ -16,8 +16,6 @@ import (
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 )
 
-const saidReads = "the bound on what reading the objects of the file takes was reached"
-
 // packedPages is a file of pages with everything in one compressed
 // object stream: objects from 10 on as given, each at the place in the
 // stream's body where it is written, and pages that have the entries.
@@ -74,180 +72,107 @@ func flateStream(b *bytes.Buffer, dict, data string) {
 	fmt.Fprintf(b, "<< %s /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream\nendobj\n", dict, z.Len(), z.Bytes())
 }
 
-// within is a context in which a document may read n of its objects, as
-// one that is embedded in a document that has n left.
-func within(n int64) (context.Context, *atomic.Int64) {
-	left := new(atomic.Int64)
-	left.Store(n)
-	return context.WithValue(context.Background(), readsLeft{}, left), left
+// endsAfter is a context that ends when its error has been asked for n
+// times.
+type endsAfter struct {
+	context.Context
+	end  func()
+	left atomic.Int64
 }
 
-func saysReads(ws []gofastcore.Warning) (n int) {
-	for _, w := range ws {
-		if w.Code == gofastcore.WarnLimitExceeded && strings.Contains(w.Message, saidReads) {
-			n++
-		}
-	}
-	return n
+func endAfter(n int64) *endsAfter {
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &endsAfter{Context: ctx, end: cancel}
+	c.left.Store(n)
+	return c
 }
 
-// Objects that every page names, and that are more than is kept of the
-// objects read, were parsed again for each page: 400 pages of a file of
-// 5 KB took 8 s, and the pages could be any number. One is held, and the
-// document is whole; of two in turn, each more than is held, the document
-// ends at the bound, with the same pages whatever the number of workers,
-// and says so.
-func TestHeavyObjectsOfEveryPageAreBounded(t *testing.T) {
-	const vals, cost = 300000, 300000 * 66
-	big := "<< /Big [" + strings.Repeat("0 ", vals) + "] >>"
-	data := packedPages(60, "/Resources 10 0 R", big)
-	for _, workers := range []int{1, 2, 8} {
-		ctx, _ := within(2 * cost)
-		doc, err := Extract(ctx, bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers})
-		if err != nil || len(doc.Parts) != 60 || len(doc.Warnings) != 0 {
-			t.Errorf("%d workers: %d parts, %v, %v; want 60", workers, len(doc.Parts), err, doc.Warnings)
-		}
+func (c *endsAfter) Err() error {
+	if c.left.Add(-1) <= 0 {
+		c.end()
+		return context.Canceled
 	}
+	return c.Context.Err()
+}
 
-	data = packedPages(60, "/Resources 10 0 R/Annots 11 0 R", big, big)
-	var first []byte
-	for _, workers := range []int{1, 2, 4, 8} {
-		ctx, left := within(8*cost + cost/2)
-		doc, err := Extract(ctx, bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers})
-		if err != nil {
+// A deadline ends the reading wherever it comes, in what the document
+// says about itself (its outline, destinations, fields, labels, attached
+// files and structure) as in the pages, and nothing of a reading that was
+// ended is kept: the next one of the same file gives all of it.
+func TestDeadlineEndsEveryReading(t *testing.T) {
+	s := outlined(6, 40, 8, 3)
+	content := 10 + len(s.objs) + len(s.pages)
+	s.cat = strings.Replace(s.cat, "/Names<<", fmt.Sprintf("/Names<</EmbeddedFiles<</Names[(a)<</Type/Filespec/F(a.txt)/EF<</F %d 0 R>>>>]>>", content), 1) +
+		"/AcroForm<</Fields[<</FT/Tx/T(total)/V(stored value 42)>>]>>/PageLabels<</Nums[0<</S/r>>3<</S/D>>]>>"
+	for _, c := range []struct {
+		name  string
+		data  []byte
+		holds []string
+	}{
+		{"described", s.write(), []string{"stored value 42", "a.txt", "Section 40", `"iii"`}},
+		{"structured", structured().write(), []string{`"table"`, "A note in a layer"}},
+	} {
+		read := func(f *File, ctx context.Context) (string, error) {
+			doc, err := f.Document(ctx)
+			if err != nil {
+				if doc != nil || err != context.Canceled {
+					t.Errorf("%s: a reading that was ended gives %v, %v", c.name, doc, err)
+				}
+				return "", err
+			}
+			b, err := json.Marshal(doc)
+			return string(b), err
+		}
+		open := func() *File {
+			f, err := OpenBytes(c.data, &gofastcore.Options{Workers: 1, Spans: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+		want, err := read(open(), context.Background())
+		for _, held := range c.holds {
+			if err != nil || !strings.Contains(want, held) {
+				t.Fatalf("%s: %v: no %s in %.2000s", c.name, err, held, want)
+			}
+		}
+		ctx := endAfter(1 << 40)
+		if _, err := read(open(), ctx); err != nil {
 			t.Fatal(err)
 		}
-		if len(doc.Parts) != 4 || saysReads(doc.Warnings) != 1 || !strings.Contains(fmt.Sprint(doc.Warnings), "what follows page 4 is not read") {
-			t.Errorf("%d workers: %d parts, %v; want 4, the last past the bound, which is said", workers, len(doc.Parts), doc.Warnings)
-		}
-		if left.Load() >= 0 || left.Load() < -2*cost {
-			t.Errorf("%d workers: %d left", workers, left.Load())
-		}
-		out, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if first == nil {
-			first = out
-		} else if !bytes.Equal(first, out) {
-			t.Errorf("%d workers: another document", workers)
-		}
-	}
-	// Parts ends at the same page, with an error that says why.
-	ctx, _ := within(20 * cost)
-	f, err := new(Extractor).openBytes(ctx, data, &gofastcore.Options{Workers: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	n := 0
-	for part, err := range f.Parts(context.Background()) {
-		if err == nil {
-			n = part.Number
-			continue
-		}
-		if !strings.Contains(err.Error(), saidReads) {
-			t.Errorf("Parts ends with %v", err)
-		}
-	}
-	if n < 9 || n > 11 {
-		t.Errorf("Parts gives %d pages; want 10", n)
-	}
-}
-
-// lowPages makes the bound on a page n for the test, with 256 times the
-// size of the file.
-func lowPages(t *testing.T, n int64) {
-	was := pageReadBytes
-	pageReadBytes = n
-	t.Cleanup(func() { pageReadBytes = was })
-}
-
-func saysPage(ws []gofastcore.Warning) (n int) {
-	for _, w := range ws {
-		if w.Code == gofastcore.WarnLimitExceeded && strings.Contains(w.Message, "reading the objects of one page") {
-			n++
-		}
-	}
-	return n
-}
-
-// A page that reaches its own bound is cut and says so, and the pages
-// after it are read: it ended the document.
-func TestPageThatReachesItsBoundEndsNothingElse(t *testing.T) {
-	const pages, heavy = 10, 5
-	// Page 5 has annotations of 100 objects of 20,000 values each.
-	objects := []string{"<< >>"}
-	var refs strings.Builder
-	for i := range 100 {
-		objects = append(objects, "<< /Subtype /Link /X ["+strings.Repeat("0 ", 20000)+"] >>")
-		fmt.Fprintf(&refs, "%d 0 R ", 11+i)
-	}
-	objects = append(objects, "["+refs.String()+"]")
-	data := packedPagesWith(pages, func(i int) string {
-		if i == heavy-1 {
-			return "/Annots 111 0 R"
-		}
-		return ""
-	}, objects...)
-	lowPages(t, 20<<20)
-	for _, workers := range []int{1, 4} {
-		doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(doc.Parts) != pages || saysReads(doc.Warnings) != 0 {
-			t.Fatalf("%d workers: %d pages of %d, %v", workers, len(doc.Parts), pages, doc.Warnings)
-		}
-		for _, p := range doc.Parts {
-			if got, want := saysPage(p.Warnings), p.Number == heavy; got > 1 || (got == 1) != want {
-				t.Errorf("%d workers: page %d says %v", workers, p.Number, p.Warnings)
+		all := 1<<40 - ctx.left.Load()
+		for n := int64(1); n < all; n++ {
+			f, ctx := open(), endAfter(n)
+			if _, err := read(f, ctx); err == nil || ctx.left.Load() < -10 {
+				t.Errorf("%s: ended at %d: %v, and asked %d times after", c.name, n, err, -ctx.left.Load())
+			}
+			if n < 50 && c.name == "described" && f.desc.dests != nil {
+				t.Errorf("%s: ended at %d: what the document says of itself was read again without the context", c.name, n)
+			}
+			if got, err := read(f, context.Background()); err != nil || got != want {
+				t.Errorf("%s: ended at %d of %d: the next reading gives %d bytes of %d, %v", c.name, n, all, len(got), len(want), err)
 			}
 		}
 	}
 }
 
-// The resources that all the pages of a large file share are read for a
-// few of them, and held: the pages after those are not charged for them,
-// and a file of any number of pages is read whole.
-func TestSharedResourcesOfManyPages(t *testing.T) {
-	const pages, names = 600, 2000
-	var b strings.Builder
-	for i := range names {
-		fmt.Fprintf(&b, "/Im%d 99999 0 R ", i)
+// So is where the content of an element stands among its kids.
+func TestContentMapGivenUpIsNotKept(t *testing.T) {
+	f, err := OpenBytes(structured().write(), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	data := packedPages(pages, "/Resources 10 0 R", "<< /XObject << "+b.String()+" >> >>")
-	for _, workers := range []int{1, 4} {
-		ctx, left := within(8 << 20) // each page reads 300 KB of them
-		doc, err := Extract(ctx, bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers})
-		if err != nil || len(doc.Parts) != pages || saysReads(doc.Warnings) != 0 {
-			t.Errorf("%d workers: %d pages, %v, %v; want %d", workers, len(doc.Parts), err, doc.Warnings, pages)
-		}
-		if left.Load() < 0 {
-			t.Errorf("%d workers: %d left", workers, left.Load())
-		}
+	s, v := f.describe().structure, f.f.View()
+	el := f.f.Object(72)
+	list := el.Get("K").List
+	v.StopBy(endAfter(1))
+	s.on(v).contentMap(72, el, list)
+	got := 0
+	for _, at := range s.on(f.f.View()).contentMap(72, el, list) {
+		got += len(at)
 	}
-}
-
-// A page that names many objects that each hold a copy of one string
-// holds no more than its bound, and says what was not read.
-func TestAnnotationsOfAPageAreBounded(t *testing.T) {
-	const n, long = 120, 512 << 10
-	objects := make([]string, n)
-	var annots strings.Builder
-	for i := range objects {
-		objects[i] = `(\(`
-		fmt.Fprintf(&annots, "%d 0 R ", 10+i)
-	}
-	objects[n-1] += strings.Repeat("a", long)
-	data := packedPages(1, "/Annots ["+annots.String()+"]", objects...)
-	lowPages(t, 16<<20) // of 60 MB
-	doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: 1})
-	if err != nil || len(doc.Parts) != 1 {
-		t.Fatalf("%v, %v", doc, err)
-	}
-	if saysPage(doc.Parts[0].Warnings) != 1 || saysReads(doc.Warnings) != 0 {
-		t.Errorf("the page says %v, and the document %v; want the bound, on the page", doc.Parts[0].Warnings, doc.Warnings)
+	if !v.GaveUp() || got != len(list) {
+		t.Errorf("given up: %v; the next reading has %d contents of %d", v.GaveUp(), got, len(list))
 	}
 }
 
@@ -288,101 +213,91 @@ func TestObjectsHeldByAnOpenFileAreBounded(t *testing.T) {
 	runtime.KeepAlive(f)
 }
 
-// Attached files share the bound of the document that holds them, as
-// they share its limit on decoded bytes.
-func TestAttachedFilesShareTheBoundOnReads(t *testing.T) {
-	const vals, cost = 100000, 100000 * 66
-	file := packedPages(4, "/Resources 10 0 R", "<< /Big ["+strings.Repeat("0 ", vals)+"] >>")
-	var b bytes.Buffer
-	var offs []int
-	obj := func(s string) { offs = append(offs, b.Len()); fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", len(offs), s) }
-	b.WriteString("%PDF-1.7\n")
-	const files = 6
-	var names strings.Builder
-	for i := range files {
-		fmt.Fprintf(&names, "(f%d) %d 0 R ", i, 5+i)
-	}
-	obj("<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [" + names.String() + "] >> >> >>")
-	obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-	obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
-	obj(fmt.Sprintf("<< /Type /EmbeddedFile /Length %d >>\nstream\n%s\nendstream", len(file), file))
-	for i := range files {
-		obj(fmt.Sprintf("<< /Type /Filespec /F (f%d.pdf) /EF << /F 4 0 R >> >>", i))
-	}
-	at := b.Len()
-	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offs)+1)
-	for _, o := range offs {
-		fmt.Fprintf(&b, "%010d 00000 n \n", o)
-	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offs)+1, at)
-	// Each attached file takes two readings of its object, and is held
-	// by its own reading after that.
-	child := func(ctx context.Context, _, _ string, r io.ReaderAt, size int64, opts *gofastcore.Options) (*gofastcore.Document, error) {
-		return Extract(ctx, r, size, opts)
-	}
-	ctx, left := within(5 * cost)
-	doc, err := Extract(ctx, bytes.NewReader(b.Bytes()), int64(b.Len()), &gofastcore.Options{Workers: 1, Child: child})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pages, cut := 0, 0
-	for _, c := range doc.Children {
-		pages += len(c.Parts)
-		cut += min(saysReads(c.Warnings), 1)
-	}
-	if pages >= files*4 || pages < 8 || cut+saysReads(doc.Warnings) == 0 {
-		t.Errorf("%d attached files of 4 pages, %d pages read; the document says %v", len(doc.Children), pages, doc.Warnings)
-	}
-	if left.Load() > cost {
-		t.Errorf("%d bytes left of %d", left.Load(), 5*cost)
-	}
-	// Without that, all are read.
-	doc, err = Extract(context.Background(), bytes.NewReader(b.Bytes()), int64(b.Len()), &gofastcore.Options{Workers: 1, Child: child})
-	if err != nil || len(doc.Children) != files || saysReads(doc.Warnings) != 0 {
-		t.Fatalf("%v, %v", doc, err)
-	}
-	for _, c := range doc.Children {
-		if len(c.Parts) != 4 || saysReads(c.Warnings) != 0 {
-			t.Errorf("an attached file has %d pages, %v", len(c.Parts), c.Warnings)
+// structured is a shape of three pages whose structure tree has a table
+// over the first two, and one element with all the content of the third
+// and more. Its names are out of order, some are in a dictionary, and it
+// has settings for layers.
+func structured() *shape {
+	const root, table, para = 10, 11, 72
+	const names, old, mcr, layers, layer = para + 1, para + 2, para + 3, para + 4, para + 5
+	const n = layer - root + 1 // objects
+	s := &shape{}
+	run := func(a, b int) string {
+		var nums []int
+		for ; a < b; a++ {
+			nums = append(nums, a)
 		}
+		return refsTo(nums)
 	}
+	const rows, cells = table + 1, table + 21
+	s.add(fmt.Sprintf("<</Type/StructTreeRoot/K[%d 0 R %d 0 R]/ParentTree<</Nums[0[%s]1[%s]2[%s]]>>>>", table, para,
+		run(cells, cells+20), run(cells+20, cells+40), strings.Repeat(fmt.Sprintf("%d 0 R ", para), 20)))
+	s.add(fmt.Sprintf("<</Type/StructElem/S/Table/P %d 0 R/K[%s]>>", root, run(rows, rows+20)))
+	for i := range 20 {
+		s.add(fmt.Sprintf("<</Type/StructElem/S/TR/P %d 0 R/K[%d 0 R %d 0 R]>>", table, cells+i/10*20+i%10, cells+i/10*20+i%10+10))
+	}
+	for i := range 40 {
+		s.add(fmt.Sprintf("<</Type/StructElem/S/TD/P %d 0 R/Pg %d 0 R/K %d>>", rows+i/20*10+i%10, s.page(n, i/20), i%20))
+	}
+	s.add(fmt.Sprintf("<</Type/StructElem/S/P/P %d 0 R/Pg %d 0 R/K[0 %d 0 R%s]>>", root, s.page(n, 2), mcr,
+		strings.Repeat(" 1 11 2 12 3 13 4 14 5 15 6 16 7 17 8 18 9 19", manyContents/16))) // line by line, over the columns
+	s.add(fmt.Sprintf("<</Names[(z)[%d 0 R/Fit](b)[%d 0 R/Fit](a)[%d 0 R/XYZ 40 700 0]]>>", s.page(n, 2), s.page(n, 1), s.page(n, 0)))
+	s.add(fmt.Sprintf("<</old[%d 0 R/Fit]>>", s.page(n, 1)))
+	s.add("<</Type/MCR/MCID 10>>")
+	s.add("<</BaseState/OFF/ON[]>>")
+	s.add("<</Type/OCG/Name(Notes)>>")
+	s.cat = fmt.Sprintf("/StructTreeRoot %d 0 R/MarkInfo<</Marked true>>/OCProperties<</OCGs[]/D %d 0 R>>/Names<</Dests %d 0 R>>/Dests %d 0 R", root, layers, names, old)
+	for i := range 3 {
+		an := fmt.Sprintf("<</Type/Annot/Subtype/FreeText/Contents(A note in a layer)/Rect[40 10 300 30]/OC %d 0 R>>", layer)
+		for k, name := range []string{"(a)", "/old", "(z)"} {
+			an += fmt.Sprintf("<</Type/Annot/Subtype/Link/Rect[40 %d 300 %d]/Dest%s>>", 755-72*k, 770-72*k, name)
+		}
+		s.pages = append(s.pages, fmt.Sprintf("/StructParents %d/Annots[%s]", i, an))
+	}
+	return s
 }
 
-// Where reading what a document says about itself ends at the bound, the
-// warning says what is missing: one line said that the bound was reached,
-// and nothing of the outline, the fields and the attached files.
-func TestWhatTheDescriptionLeavesOutIsSaid(t *testing.T) {
-	const entries = 5000
-	data := outlined(20, entries, 64, 0).write()
-	var first []byte
-	for _, workers := range []int{1, 2, 4, 8} {
-		ctx, _ := within(2 << 20)
-		f, err := new(Extractor).openBytes(ctx, data, &gofastcore.Options{Workers: workers})
+// A page that was given up leaves nothing that another page then reads:
+// the fonts, the layers, the names and the tables that are read once for
+// all the pages are read again.
+func TestPageGivenUpLeavesNothing(t *testing.T) {
+	data := structured().write()
+	whole := func(f *File) string {
+		doc, err := f.Document(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		doc, err := f.Document(ctx)
-		f.Close()
+		b, _ := json.Marshal(doc)
+		return string(b)
+	}
+	open := func() *File {
+		f, err := OpenBytes(data, &gofastcore.Options{Workers: 1, Spans: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		n := len(doc.Outline)
-		if n == 0 || n >= entries {
-			t.Fatalf("%d entries of the outline; want some of %d", n, entries)
-		}
-		said := fmt.Sprint(doc.Warnings)
-		want := fmt.Sprintf("the outline ends after %d entries; not read: the actions and scripts of the document, the form fields, the attached files, the data that the file stores and shows on no page", n)
-		if strings.Count(said, want) != 1 {
-			t.Errorf("%d workers: %s; want %q", workers, said, want)
-		}
-		out, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if first == nil {
-			first = out
-		} else if !bytes.Equal(first, out) {
-			t.Errorf("%d workers: another document", workers)
+		return f
+	}
+	all := whole(open())
+	if !strings.Contains(all, `"table"`) || strings.Count(all, `"href"`) < 9 || strings.Count(all, "Line ") < 60 {
+		t.Fatalf("the document is not the one meant: %.600s", all)
+	}
+	for page := range 3 {
+		for n, last := int64(1), int64(2); n < last; n++ {
+			f := open()
+			ctx := endAfter(n)
+			v, out := f.f.View(), new(pageOut)
+			v.StopBy(ctx)
+			d := f.describe()
+			f.e.page(out, v, &f.pages[page], &f.opts, want{dests: d.dests, structure: d.structure}, new(workState))
+			if v.GaveUp() {
+				last = n + 2
+			}
+			if got := whole(f); got != all {
+				t.Fatalf("page %d given up at %d: the document is another", page+1, n)
+			}
+			if n > 10000 {
+				t.Fatal("no end")
+			}
 		}
 	}
 }

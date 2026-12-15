@@ -155,9 +155,8 @@ func outlined(pages, entries, per, links int) *shape {
 // Long documents as programs write them look up the same objects again
 // and again: the node of a name tree for every entry of the outline and
 // every link, the parent of an element for each of its kids, the field
-// above each widget. Reading such an object counts once, and they are
-// read whole within a quarter of each bound; they were cut, for it
-// counted each time.
+// above each widget. They are read whole: a bound on what reading the
+// objects takes cut them.
 func TestLongDocumentsAreReadWhole(t *testing.T) {
 	outline := func(name string, pages, entries, per, links int) (string, *shape, func(t *testing.T, doc *gofastcore.Document)) {
 		return name, outlined(pages, entries, per, links), func(t *testing.T, doc *gofastcore.Document) {
@@ -186,8 +185,8 @@ func TestLongDocumentsAreReadWhole(t *testing.T) {
 	}
 	// An outline over one node of names, with attached files and a form
 	// field besides.
-	withFiles := func() (string, *shape, func(t *testing.T, doc *gofastcore.Document)) {
-		name, s, check := outline("attached files", 300, 2000, 0, 0)
+	withFiles := func(name string, pages, entries, per int) (string, *shape, func(t *testing.T, doc *gofastcore.Document)) {
+		_, s, check := outline(name, pages, entries, per, 0)
 		var n string
 		// What is added is in the catalog itself, for the names have the
 		// numbers of the pages. The files are the content of page 1.
@@ -195,7 +194,7 @@ func TestLongDocumentsAreReadWhole(t *testing.T) {
 		for i := range 3 {
 			n += fmt.Sprintf("(a%d)<</Type/Filespec/F(a%d.txt)/EF<</F %d 0 R>>>>", i, i, content)
 		}
-		s.cat = strings.Replace(s.cat, "/Names<<", "/Names<</EmbeddedFiles<</Names["+n+"]>>", 1) +
+		s.cat = strings.Replace(s.cat, "/Names<<", "/Names<</EmbeddedFiles<</Names["+n+"]>>/JavaScript<</Names[(s)<</S/JavaScript/JS(app.alert\\(1\\))>>]>>", 1) +
 			"/AcroForm<</Fields[<</FT/Tx/T(total)/V(stored value 42)>>]>>"
 		return name, s, func(t *testing.T, doc *gofastcore.Document) {
 			check(t, doc)
@@ -284,10 +283,8 @@ func TestLongDocumentsAreReadWhole(t *testing.T) {
 	run := func(name string, s *shape, check func(t *testing.T, doc *gofastcore.Document)) {
 		t.Run(name, func(t *testing.T) {
 			data := s.write()
-			lowPages(t, 32<<20) // a quarter of the bound of a page
 			for _, workers := range []int{1, 4} {
-				ctx, left := within((1<<30 + 4096*int64(len(data))) / 4)
-				doc, err := Extract(ctx, bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers, Spans: true, Child: child})
+				doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers, Spans: true, Child: child})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -296,12 +293,14 @@ func TestLongDocumentsAreReadWhole(t *testing.T) {
 					if p.Kind != gofastcore.PartStored {
 						pages++
 					}
-					if saysPage(p.Warnings) > 0 {
-						t.Errorf("page %d says %v", p.Number, p.Warnings)
-					}
 				}
-				if pages != len(s.pages) || saysReads(doc.Warnings) > 0 || left.Load() < 0 {
-					t.Errorf("%d workers: %d pages of %d, %d left of the bound: %v", workers, pages, len(s.pages), left.Load(), doc.Warnings)
+				if pages != len(s.pages) {
+					t.Errorf("%d workers: %d pages of %d", workers, pages, len(s.pages))
+				}
+				for _, w := range doc.Warnings {
+					if w.Code == gofastcore.WarnLimitExceeded {
+						t.Errorf("%d workers: %s", workers, w.Message)
+					}
 				}
 				check(t, doc)
 			}
@@ -311,7 +310,8 @@ func TestLongDocumentsAreReadWhole(t *testing.T) {
 	run(outline("names in one node, linked", 300, 3000, 0, 5))
 	run(outline("names in leaves", 500, 5000, 64, 10))
 	run(outline("names in long leaves", 300, 6000, 1000, 5))
-	run(withFiles())
+	run(withFiles("attached files", 300, 2000, 0))
+	run(withFiles("20,000 entries", 1000, 20000, 1000))
 	run(tagged("short sections", 400, 50))
 	run(tagged("sections of 800", 800, 800))
 	run(tagged("long sections", 300, 3000))

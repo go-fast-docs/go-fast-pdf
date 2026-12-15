@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -79,38 +78,39 @@ type described struct {
 	afterEnd int64
 }
 
-// describedParts are the parts of the description of a document, in the
-// order they are read, as the warning names those not read at all.
-var describedParts = []string{"the document information", "the page labels", "the structure tree", "the outline",
-	"the actions and scripts of the document", "the form fields", "the attached files", "the data that the file stores and shows on no page"}
-
-// leftOut says what is not read of the description of a document that
-// ended, at the bound on reading, in one of describedParts.
-func (d *described) leftOut(ended int) string {
-	what := describedParts[ended] + ": not read whole"
-	switch ended {
-	case 3:
-		what = fmt.Sprintf("the outline ends after %d entries", len(d.outline))
-	case 6:
-		what = fmt.Sprintf("the attached files after the first %d are not read", len(d.attachments))
-	}
-	if rest := describedParts[ended+1:]; len(rest) > 0 {
-		what += "; not read: " + strings.Join(rest, ", ")
-	}
-	return what
-}
-
 // describe reads what the document says about itself: its information,
 // the labels of its pages, its outline, the files attached to it, and
 // whether it holds things that are meant to run or that point outside
-// it.
-func (f *File) describe() *described {
-	f.once.Do(func() {
+// it. It is read once, through a view: a reading that ctx ended is thrown
+// away, and made again for the next that asks.
+func (f *File) describe() *described { return f.describeFor(context.Background()) }
+
+func (f *File) describeFor(ctx context.Context) *described {
+	f.once.Do(func() (whole bool) {
 		if f.x != nil {
 			f.describeFixed()
-			return
+			return true
 		}
-		d, in := &f.desc, f.f
+		d, in := &f.desc, f.f.View()
+		in.Within(f.f.Left())
+		in.StopBy(ctx)
+		controls, storedControls := f.controls.count(), f.storedControls.count()
+		defer func() {
+			if whole = !in.GaveUp(); !whole {
+				*d = described{}
+				f.controls.n.Store(controls)
+				f.storedControls.n.Store(storedControls)
+				return
+			}
+			// From here on the file reads them, and the views of the pages.
+			if d.dests != nil {
+				d.dests.f = f.f
+			}
+			if d.structure != nil {
+				d.structure.f = f.f
+			}
+			in.Apply()
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				// A panic in what the catalog leads to: none of it is
@@ -122,16 +122,6 @@ func (f *File) describe() *described {
 		}()
 		if panicHook != nil {
 			panicHook("describe")
-		}
-		// What the bound on reading leaves out is said once, by the part
-		// where it was reached and those after it (describedParts).
-		in.Quiet()
-		defer in.Release()
-		ended := len(describedParts)
-		done := func(part int) {
-			if in.Spent() {
-				ended = min(ended, part)
-			}
 		}
 		catalog := in.Catalog()
 
@@ -166,18 +156,14 @@ func (f *File) describe() *described {
 		// leaves out (xmp.go).
 		pk := readPacket(in, catalog)
 		fromPacket(in, md, pk, &f.controls)
-		done(0)
 
 		// --- page labels and outline ---
 		d.label = pageLabels(in, catalog.Get("PageLabels"), &f.controls)
-		done(1)
 		d.dests = newDestinations(in, catalog, f.pages, &f.controls)
 		d.structure = newStructure(in, catalog)
-		done(2)
 		if outlines := in.Resolve(catalog.Get("Outlines")); outlines.IsDict() {
 			d.outline, d.outlineCut = outline(in, d.dests, outlines, f.textLimit, &f.controls)
 		}
-		done(3)
 
 		// --- things that run, and things outside the file ---
 		var facts pageOut
@@ -200,7 +186,6 @@ func (f *File) describe() *described {
 			n++
 			return true
 		})
-		done(4)
 		scanFields(in, in.Resolve(catalog.Get("AcroForm")).Get("Fields"), &facts)
 		if dynamicXFA(in, catalog) {
 			facts.unread.add(place{host: hostXFA}, unreadXFA)
@@ -209,7 +194,6 @@ func (f *File) describe() *described {
 			facts.unread.add(place{host: hostXFAScript, at: i}, unreadXFAScript)
 		}
 		d.active, d.external, d.unread = facts.active, facts.external, facts.unread
-		done(5)
 
 		// --- attached files ---
 		walkTree(in, names.Get("EmbeddedFiles"), "Names", func(key, val syntax.Value) bool {
@@ -226,19 +210,14 @@ func (f *File) describe() *described {
 		var assoc pageOut
 		associated(in, catalog.Get("AF"), &assoc)
 		d.attachments = append(d.attachments, assoc.attachments...)
-		done(6)
 
 		// --- what the file holds and shows nowhere ---
 		var notWhole []notRead
 		d.stored, d.storedCut = stored(in, catalog, md, facts.scripts, pk, &f.storedControls, &notWhole)
 		notReadWhole(&d.active, &d.unread, notWhole)
-		done(7)
 		_, tail, _ := afterEnd(in.AfterEnd())
 		d.afterEnd = int64(tail)
-
-		if ended < len(describedParts) {
-			in.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, in.ReadLimitMessage(d.leftOut(ended)))
-		}
+		return true
 	})
 	return &f.desc
 }
@@ -260,11 +239,6 @@ func (st *state) attach(ctx context.Context, doc *gofastcore.Document, list []at
 		}
 		if len(doc.Children) >= maxAttachments {
 			cutDoc(st.f.f, boundAttachments, int64(len(list)-i), 0)
-			break
-		}
-		if st.pdf != nil && st.pdf.Spent() {
-			doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-				st.pdf.ReadLimitMessage(fmt.Sprintf("attached files after it are not read (%d, of %d)", len(list)-i, len(list))))
 			break
 		}
 		a := &list[i]
@@ -318,7 +292,7 @@ func clipped(s string) (string, int64) {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return strings.TrimSpace(s[:n]), int64(len(s) - n)
+	return strings.Clone(strings.TrimSpace(s[:n])), int64(len(s) - n) // not all of s is kept with it
 }
 
 // nameID tells a cut name apart from others, to count it once however
@@ -693,7 +667,8 @@ func findName(f *file.File, root syntax.Value, name string) (syntax.Value, bool)
 const maxPageLabelBytes = 256
 
 // pageLabels returns the function from a page's index, counted from 0,
-// to its label, or nil if the document has no page labels.
+// to its label, or nil if the document has no page labels. A prefix is
+// held to maxNameBytes, as other names are.
 func pageLabels(f *file.File, tree syntax.Value, rm *removed) func(index int) string {
 	type span struct {
 		from   int
@@ -708,7 +683,7 @@ func pageLabels(f *file.File, tree syntax.Value, rm *removed) func(index int) st
 		if !ok || from < 0 || !d.IsDict() {
 			return true
 		}
-		s := span{from: int(from), prefix: text(f, d.Get("P"), rm), start: 1}
+		s := span{from: int(from), prefix: clipName(f, text(f, d.Get("P"), rm)), start: 1}
 		if style := f.Resolve(d.Get("S")).NameString(); len(style) == 1 {
 			s.style = style[0]
 		}
@@ -922,13 +897,16 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	if panicHook != nil {
 		panicHook("child")
 	}
-	f := st.pdf
+	f := st.f.f
 	spec := f.Resolve(a.spec)
 	if !spec.IsDict() {
 		return nil
 	}
 	name := a.name
 	for _, key := range []string{"UF", "F", "Unix", "Mac", "DOS"} {
+		if ctx.Err() != nil {
+			return nil // the document is thrown away
+		}
 		if s := text(f, spec.Get(key), &st.f.controls); s != "" {
 			name = clipName(st.f.f, s)
 			break
@@ -937,6 +915,9 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	ef := f.Resolve(spec.Get("EF"))
 	var stream syntax.Value
 	for _, key := range []string{"UF", "F", "Unix", "Mac", "DOS"} {
+		if ctx.Err() != nil {
+			return nil // the document is thrown away
+		}
 		if stream = f.Resolve(ef.Get(key)); stream.Kind == syntax.Stream {
 			break
 		}
@@ -1023,12 +1004,6 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	// text it makes against what this document has left of both, which
 	// the context tells it, and what it used is gone when it returns.
 	st.settle()
-	// So is what reading the objects of an attached PDF takes.
-	var left atomic.Int64
-	before := f.ReadsLeft()
-	left.Store(before)
-	ctx = context.WithValue(ctx, readsLeft{}, &left)
-	defer func() { f.SpendReads(before - left.Load()) }()
 	// Decode made data for the file alone (dst is not nil), so the child
 	// is given it, not a copy.
 	child := opts.ExtractChild(ctx, name, mime, gofastcore.OwnedBytes(data), int64(len(data)))

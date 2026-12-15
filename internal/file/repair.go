@@ -568,33 +568,45 @@ func (f *File) stopper() func() error {
 	return nil
 }
 
-// ask asks, before an object is parsed, whether the reading was given
-// up, when what was read and decoded since it was last asked is more
-// than askEvery, and returns the error of that: a few objects that take
-// long can be all that a page reads.
-func (f *File) ask() error {
-	r := f.reads
-	var stop Stopper
+// stoppedNow asks, for every object that is looked up, whether the reading
+// was given up, and notes it: from then on every object is null.
+func (f *File) stoppedNow() bool {
+	var err error
 	switch {
+	case f.GaveUp(), f.stop != nil && f.rec.gaveUp != nil:
+		return true
 	case f.stop != nil:
-		stop = stopFunc(f.stop) // the opening, which one goroutine does
+		err = f.stop()
 	case f.log != nil && f.log.stop != nil:
-		stop = f.log.stop
-	default:
-		return nil
+		err = f.log.stop.Err()
 	}
-	if r.spent+r.decoded-r.asked < askEvery {
-		return nil
+	if err != nil {
+		f.gaveUp(err)
 	}
-	if err := stop.Err(); err != nil {
-		return err // and asked again for the next object
-	}
-	r.asked = r.spent + r.decoded
-	return nil
+	return err != nil
 }
 
-// askEvery is a millisecond of reading or so.
-const askEvery = 1 << 20
+// Once reads, for all the readers of the file, what is read once. Unlike
+// with a sync.Once, a reading that was given up (read returns false) does
+// not count: the next reader that needs it makes it.
+type Once struct {
+	mu   sync.Mutex
+	done atomic.Bool
+}
+
+func (o *Once) Do(read func() (whole bool)) {
+	if o.done.Load() {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.done.Load() {
+		return
+	}
+	whole := true // also where read panics, as with a sync.Once
+	defer func() { o.done.Store(whole) }()
+	whole = read()
+}
 
 // A Stopper says whether a reading was given up: Err returns the error
 // of that, and nil while the reading goes on. A context.Context is one.
@@ -608,11 +620,12 @@ type stopFunc func() error
 
 func (s stopFunc) Err() error { return s() }
 
-// StopBy gives the view a function that is asked, while the file is
-// scanned for an object that its cross-reference data gets wrong
-// (recovered), whether the reading was given up: its error ends the
-// scan, which is made again for the next reader that needs it. What a
-// view that was given up read is to be thrown away.
+// StopBy gives the view a function that is asked, for each object that is
+// looked up and while the file is scanned for one that its
+// cross-reference data gets wrong (recovered), whether the reading was
+// given up: from its error on every object is null, and the scan is made
+// again for the next reader that needs it. What a view that was given up
+// read is to be thrown away. A Record read through the view has its stop.
 func (f *File) StopBy(stop Stopper) {
 	if f.log != nil {
 		f.log.stop = stop
@@ -768,9 +781,6 @@ func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 	for n, o := range objects {
 		if err := f.stopped(n); err != nil {
 			return nil, err
-		}
-		if f.Spent() {
-			break // said already (take)
 		}
 		if f.spent() {
 			if f.rec.unlooked == 0 {
@@ -1020,12 +1030,10 @@ func (f *File) index() error {
 			f.rec.scanned.Store(true)
 		}
 		f.rec.scan.looked.Add(2 * int64(len(f.data)))
-		used = f.Record(func(v *File) {
-			if stop != nil {
-				v.log.stop = stopFunc(stop)
-			}
-			index, err = v.locate(objects, noResolve)
-		})
+		used = f.Record(func(v *File) { index, err = v.locate(objects, noResolve) })
+		if err == nil && f.GaveUp() {
+			err = errNotRead
+		}
 	}
 	if err != nil {
 		if f.stop != nil {
@@ -1078,6 +1086,9 @@ type givenUp struct{ err error }
 
 func (e givenUp) Error() string { return "the reading was given up: " + e.err.Error() }
 func (e givenUp) Unwrap() error { return e.err }
+
+// errNotRead is the error of what was not read whole: the reader gave up.
+var errNotRead error = givenUp{errors.New("an object was not read")}
 
 // isGivenUp reports whether err is that of a reading given up.
 func isGivenUp(err error) bool {
@@ -1168,6 +1179,6 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	if f.rec.used != nil {
 		s.note.recs = []*Record{f.rec.used}
 	}
-	s.cost, s.empty = what.bytes+weigh(&s.v)+noteCost, what.empty
+	s.empty = what.empty
 	return s, true, nil
 }

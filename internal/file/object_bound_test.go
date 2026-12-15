@@ -247,8 +247,8 @@ func TestObjectsByTableAfterAComment(t *testing.T) {
 }
 
 // A file read by its table is not scanned for where its objects begin:
-// the places of the table say it. Nothing asks the reader's function,
-// nothing is given up, and the object is kept.
+// the places of the table say it. The reader's function is asked once,
+// for the object, and the object is kept.
 func TestHeadsOfAFileByTableNotScanned(t *testing.T) {
 	bodies := make([]string, 3000)
 	for i := range bodies {
@@ -259,8 +259,8 @@ func TestHeadsOfAFileByTableNotScanned(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, calls := f.View(), 0
-	v.StopBy(stopFunc(func() error { calls++; return fmt.Errorf("given up") }))
-	if got := string(v.Object(500).Data); got != bodies[490][1:] || v.GaveUp() || calls != 0 {
+	v.StopBy(stopFunc(func() error { calls++; return nil }))
+	if got := string(v.Object(500).Data); got != bodies[490][1:] || v.GaveUp() || calls != 1 {
 		t.Errorf("the reader has %q, gave up: %v, asked %d times", got, v.GaveUp(), calls)
 	}
 	if f.objs[500].slot.Load() == nil || f.rec.built.Load() || f.rec.scanned.Load() {

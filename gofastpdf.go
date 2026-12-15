@@ -59,20 +59,17 @@ type Extractor struct {
 	// ObjectStreamCacheBytes is how much decoded object-stream data is
 	// kept, with the tables of the objects in it, so that an object
 	// stream is not decoded again for every object in it. The default is
-	// 64 MiB, or Limits.MaxDecodedBytes where that is lower. Each page
-	// that is being read, and each reading of the document, also holds
-	// the streams it used last, up to as much (SECURITY.md).
+	// 64 MiB, or Limits.MaxDecodedBytes where that is lower.
 	ObjectStreamCacheBytes int64
 	// ObjectCacheBytes is how much of the parsed objects of a file is
-	// kept, so that an object used by many pages is parsed once. An
-	// object weighs the bytes read for it, and 64 bytes for each of its
-	// values. The default is 4 MiB. When more is kept, all of it is let
-	// go: this is what keeps a file of many pages from taking more memory
-	// with every page that is read. An object parsed for the fourth time
-	// is kept from then on, beside it, up to four times ObjectCacheBytes.
-	// Each page that is being read, and each reading of the document, also
-	// holds the objects it used last, up to eight times ObjectCacheBytes
-	// (SECURITY.md).
+	// kept, so that an object used by many pages is parsed once. Their
+	// values and the bytes of their names and strings are weighed. The
+	// default is 4 MiB. When more is kept, all of it is let go: this is
+	// what keeps a file of many pages from taking more memory with every
+	// page that is read. An object parsed for the fourth time is kept
+	// from then on, beside it, up to four times ObjectCacheBytes: an
+	// object that the pages need again and again is parsed four times at
+	// most, however many pages there are, while it fits (SECURITY.md).
 	ObjectCacheBytes int64
 	// NoRuledTables leaves out the tables found by the rules they are
 	// drawn with, and the following of a page's paths that finding them
@@ -272,9 +269,6 @@ type imageRef struct {
 
 // want says what a page is read for besides its part.
 type want struct {
-	// file is the file as the reading that the page belongs to reads it
-	// (state.pdf); nil for an XPS document.
-	file *file.File
 	// lines asks for the lines of the page with their words.
 	lines bool
 	// dests finds where the links of the page go, with Options.Spans.

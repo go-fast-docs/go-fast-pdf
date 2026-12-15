@@ -208,11 +208,10 @@ func (st *state) image(part *gofastcore.Part, ref imageRef, inline *int, view *f
 	}
 	// The image is read through the view of its page (pageOut.view), and
 	// what reading it does to the file is done with the page's. The
-	// functions of the colour spaces are read through the file itself,
-	// in page order, each once.
+	// functions of the colour spaces are too, in page order, each once.
 	f := view
 	if f == nil {
-		f = st.pdf
+		f = st.f.f
 	}
 	img := part.Blocks[ref.block].Image
 	wantData := st.f.opts.Images == gofastcore.ImagesData
@@ -253,10 +252,11 @@ func (st *state) image(part *gofastcore.Part, ref imageRef, inline *int, view *f
 		src = imageSrc{v: f.Object(ref.obj)}
 	}
 	if st.funcs == nil {
-		st.funcs = function.NewReader(st.pdf)
+		st.funcs = function.NewReader(st.f.f)
 		st.funcWork = maxFunctionWorkAll
 		st.kinds = map[int64]imageKind{}
 	}
+	st.funcs.Through(f)
 	// An image shown again is not read again.
 	kind, ok := st.kinds[ref.obj]
 	if !ok || ref.obj == 0 {

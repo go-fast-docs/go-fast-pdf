@@ -450,9 +450,6 @@ func (in *interp) showCodes(f *font.Font, raw []byte) {
 	// it is read under the page's share of the pool (programTake).
 	var most int64
 	if f.ProgramPending() {
-		if in.spent = in.f.Spent(); in.spent {
-			return // as after a font that is not loaded (loadNewFont)
-		}
 		most = in.programTake()
 	}
 	// rtl is set for a string with letters written from right to left,

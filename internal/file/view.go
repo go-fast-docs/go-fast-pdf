@@ -66,11 +66,6 @@ type Record struct {
 	cuts    Cuts
 	xml     []xmlEntry
 	applied atomic.Bool
-	// tally is what was charged for the objects read, without those of
-	// recs, and font the object number of the font that was read, or 0
-	// (reads).
-	tally
-	font int64
 }
 
 // limitOf is the limit of a view of the file: Limits.MaxDecodedBytes,
@@ -88,16 +83,8 @@ func limitOf(c *core) int64 {
 // together; one that would take it past that is not used, and the view
 // is over the limit (Over).
 func (f *File) View() *File {
-	v := f.view()
-	v.Quiet()
-	return v
-}
-
-// view is View, for a page or for a Record.
-func (f *File) view() *File {
 	v := &view{f: File{core: f.core}, l: Log{limit: limitOf(f.core)}}
-	v.f.log, v.f.reads = &v.l, &v.r
-	v.r.limit, v.r.from = f.pageMost(), f.reads
+	v.f.log = &v.l
 	return &v.f
 }
 
@@ -107,7 +94,6 @@ func (f *File) view() *File {
 type view struct {
 	f File
 	l Log
-	r reads
 }
 
 // Within makes the view's object streams decode to left at most, all
@@ -128,25 +114,28 @@ func (f *File) Root() *File { return f.core.root }
 func (f *File) Over() bool { return f.log != nil && f.log.full }
 
 // Record reads with fn through a view of its own, and returns what the
-// reading used and found, for Use: nil for nothing but objects that
-// cost no more than lightRecord. It is how what is read once and kept
-// for many pages is read: its result is the same whoever reads it.
+// reading used and found, for Use: nil for nothing. It is how what is
+// read once and kept for many pages is read: its result is the same
+// whoever reads it. What was read is kept only if the reading was not
+// given up (GaveUp): f has given up with it.
 func (f *File) Record(fn func(*File)) *Record {
-	v := f.view()
+	v := f.View()
+	if f.log != nil {
+		v.log.stop = f.log.stop
+	}
 	fn(v)
-	v.Release()
-	v.reads.from = nil // a font keeps its view
-	return v.record()
+	if v.log.gaveUp && f.log != nil {
+		f.log.gaveUp = true
+	}
+	return v.log.record()
 }
 
-// record is what reading through the view used and found, as a Record:
-// nil for nothing.
-func (f *File) record() *Record {
-	l, t := f.log, &f.reads.tally
-	if l.stms.len() == 0 && l.recs.len() == 0 && len(l.warns) == 0 && len(l.cuts.by) == 0 && len(l.xml) == 0 && len(t.uses) == 0 && t.light <= lightRecord {
+// record is what the log holds, as a Record: nil for nothing.
+func (l *Log) record() *Record {
+	if l.stms.len() == 0 && l.recs.len() == 0 && len(l.warns) == 0 && len(l.cuts.by) == 0 && len(l.xml) == 0 {
 		return nil
 	}
-	r := &Record{warns: l.warns, cuts: l.cuts, xml: l.xml, tally: tally{t.light, slices.Clone(t.uses)}}
+	r := &Record{warns: l.warns, cuts: l.cuts, xml: l.xml}
 	if n := l.stms.len(); n > 0 {
 		r.stms = make([]int64, 0, n)
 		for key := range l.stms.all() {
@@ -170,19 +159,18 @@ func (f *File) Use(r *Record) {
 		return
 	}
 	if f.log == nil {
-		f.payRecord(r)
 		f.chargeMu.Lock()
 		defer f.chargeMu.Unlock()
 		f.applyRecord(r, true)
 		return
 	}
 	l := f.log
-	if !f.noteRecord(r) {
+	if !l.recs.add(r) {
 		return
 	}
 	for _, sub := range r.recs {
 		if sub != nil {
-			f.noteRecord(sub)
+			l.recs.add(sub)
 		}
 	}
 	// What was read is used: its object streams count, even past the
@@ -246,7 +234,6 @@ func (f *File) useStm(key int64, rec *stmRec) bool {
 			}
 		}
 		if rec.fx != nil {
-			f.payRecord(rec.fx)
 			f.applyRecord(rec.fx, false)
 		}
 		return true
@@ -296,9 +283,9 @@ func (f *File) addStm(key int64, rec *stmRec, past bool) bool {
 	for _, dep := range rec.deps() {
 		l.stms.add(dep)
 	}
-	if rec.fx != nil && f.noteRecord(rec.fx) {
+	if rec.fx != nil && l.recs.add(rec.fx) {
 		for _, sub := range rec.fx.recs {
-			f.noteRecord(sub)
+			l.recs.add(sub)
 		}
 	}
 	return true
@@ -440,6 +427,8 @@ func (f *File) Apply() {
 	root.chargeMu.Lock()
 	defer root.chargeMu.Unlock()
 	root.chargeSet(&l.stms)
+	// Records in no fixed order: what they do to the file does not
+	// depend on it.
 	for r := range l.recs.all() {
 		root.applyRecord(r, false)
 	}
@@ -462,7 +451,6 @@ type set[T comparable] struct {
 	few  [4]T
 	n    int
 	more map[T]bool
-	list []T // the members of more, as they were added
 }
 
 func (s *set[T]) has(v T) bool {
@@ -488,13 +476,12 @@ func (s *set[T]) add(v T) bool {
 		s.more = map[T]bool{}
 	}
 	s.more[v] = true
-	s.list = append(s.list, v)
 	return true
 }
 
 func (s *set[T]) len() int { return s.n + len(s.more) }
 
-// all gives the members, in the order they were added.
+// all gives the members, in no fixed order.
 func (s *set[T]) all() iter.Seq[T] {
 	return func(yield func(T) bool) {
 		for i := range s.n {
@@ -502,7 +489,7 @@ func (s *set[T]) all() iter.Seq[T] {
 				return
 			}
 		}
-		for _, v := range s.list {
+		for v := range s.more {
 			if !yield(v) {
 				return
 			}

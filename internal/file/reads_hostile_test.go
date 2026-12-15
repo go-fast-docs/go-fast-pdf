@@ -175,10 +175,8 @@ func TestObjectKeptDoesNotKeepItsStream(t *testing.T) {
 			holds++
 		}
 	}
-	// The first time each is decoded it is charged to the limit on
-	// decoded bytes.
-	if holds > 2 {
-		t.Errorf("%d of %d objects hold the decoded stream they were read from; want the first of each of the 2", holds, 2*n)
+	if holds > 0 {
+		t.Errorf("%d of %d objects hold the decoded stream they were read from", holds, 2*n)
 	}
 }
 
@@ -216,31 +214,116 @@ func TestRecoveredObjectsKeptAreBounded(t *testing.T) {
 			}
 		}
 	}
-	f.Release() // what is left is kept by the file
 	if got, most := live()-before, int64((1+pinTimes)*cache+vals*64); got > most {
 		t.Errorf("%d objects of %d bytes hold %d bytes; want %d at most", n, vals*64, got, most)
 	}
 	runtime.KeepAlive(f)
 }
 
-// A reader that is given up gives up between the objects it reads, when
-// those take long. A thousand entries of the table that lead into one
-// run of white space were all read, and the reader was never asked.
+// A reader that is given up gives up between the objects it reads: it is
+// asked for each, kept or not, and reads nothing after. A view made from
+// it gives up with it.
 func TestReadingObjectsIsStopped(t *testing.T) {
-	const n, long = 1000, 400 << 10
-	f := open(t, ledInto(n, " ", long))
-	gaveUp := errors.New("given up")
+	const n = 100
+	f := open(t, ledInto(n, "(a)", 4<<10))
+	f.Object(3) // kept
 	v, calls := f.View(), 0
-	v.StopBy(stopFunc(func() error { calls++; return gaveUp }))
-	for i := range n {
-		v.Object(int64(10 + i))
+	v.StopBy(stopFunc(func() error {
+		if calls++; calls > 5 {
+			return errors.New("given up")
+		}
+		return nil
+	}))
+	for range n {
+		v.Object(3)
 	}
-	if !v.GaveUp() || calls == 0 {
+	if !v.GaveUp() || calls != 6 || !v.Object(3).IsNull() {
 		t.Errorf("given up: %v, asked %d times", v.GaveUp(), calls)
+	}
+	calls = 5
+	v = f.View()
+	v.StopBy(stopFunc(func() error { calls++; return errors.New("given up") }))
+	v.Record(func(in *File) { in.Object(3) })
+	if !v.GaveUp() {
+		t.Error("a view goes on after a part of its reading was given up")
+	}
+	if f.Object(3).IsNull() {
+		t.Error("the object is lost for the next reader")
 	}
 }
 
-// So is one for which an object stream is decoded again for each object:
+// What is read once for all is read again after a reading that was given
+// up, and not after one that panicked, as with a sync.Once.
+func TestOnce(t *testing.T) {
+	var o Once
+	calls := 0
+	for _, whole := range []bool{false, false, true, true} {
+		o.Do(func() bool { calls++; return whole })
+	}
+	if calls != 3 {
+		t.Errorf("read %d times; want 3", calls)
+	}
+	var p Once
+	func() {
+		defer func() { recover() }()
+		p.Do(func() bool { panic("in the reading") })
+	}()
+	p.Do(func() bool { t.Error("read again after a panic"); return true })
+}
+
+// What stands where the header of an object should be is read no further
+// than longHeader: a number, a word, a string, a comment or white space
+// of any length that a thousand entries of the table lead into was read by
+// each of them to its end. An object after more than that is found by
+// scanning.
+func TestHeaderIsReadNoFurtherThanNeeded(t *testing.T) {
+	for _, fill := range []string{"a", "1", "(", "<41", "/", "[ ] ", "[1 ", "(a)", "0.5", "-", "1 ", "1 1 1 ", "12 0 ob", "%\n1", "%%%%", " ", "\x00", "% a\n"} {
+		data := []byte(strings.Repeat(fill, 1<<20/len(fill)) + "\n12 0 obj 5")
+		f := &File{core: &core{data: data, limits: DefaultLimits()}}
+		if _, _, pos, ok := f.parseHeader(data, 10); ok || pos > 10+longHeader {
+			t.Errorf("fill %q: read as far as %d: %v", fill, pos, ok)
+		}
+	}
+	lead := strings.Repeat(" ", longHeader+10)
+	f := open(t, byTableLed([]string{"(a)\nendobj\n", "(after white space)\nendobj\n"}, lead))
+	if got := string(f.Object(11).Data); got != "after white space" {
+		t.Errorf("the object after %d spaces is %q", len(lead), got)
+	}
+}
+
+// The header of an object is read as the parser reads its parts, and not
+// where it is cut at the end of what is read for it.
+func TestHeaderForms(t *testing.T) {
+	for at, want := range map[string]bool{
+		"12 0 obj 5":                    true,
+		"  \n% c\n12 %d\n 3\r\nobj<<>>": true,
+		"+12 -0 obj[":                   true,
+		"12 70000 obj 1":                true,
+		"12 0 obj":                      true,
+		"12 0 objx":                     false,
+		"12 0 R obj":                    false,
+		"12 0.0 obj":                    false,
+		"12. 0 obj":                     false,
+		"(12) 0 obj":                    false,
+		"12 0":                          false,
+		"12":                            false,
+		"":                              false,
+		" ":                             false,
+		"12 0 % obj":                    false,
+		strings.Repeat(" ", longHeader-9) + "12 0 obj 5": true,
+		strings.Repeat(" ", longHeader-8) + "12 0 objx":  false,
+		strings.Repeat(" ", longHeader-8) + "12 0 obj":   true,
+	} {
+		data := "x" + at
+		f := &File{core: &core{data: []byte(data), limits: DefaultLimits()}}
+		_, num, _, _, err := f.parseTo(1, -1, len(data))
+		if got := err == nil; got != want || got && num != 12 {
+			t.Errorf("%q: object %d, %v; want one: %v", at, num, err, want)
+		}
+	}
+}
+
+// A reader is given up too where an object stream is decoded again for each object:
 // 40 objects of two streams of 40 MB, in a file of 166 KB, took 0.7
 // seconds, whatever the deadline.
 func TestDecodingObjectStreamsAgainIsStopped(t *testing.T) {
@@ -301,4 +384,33 @@ func ledInto(n int, fill string, long int) []byte {
 	}
 	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", 10+n, table)
 	return b.Bytes()
+}
+
+// An object stream whose reading was given up, at its count of objects, which is an
+// object of its own, is read again and whole by the next reader.
+func TestObjectStreamGivenUpIsReadAgain(t *testing.T) {
+	const body = "20 0 (held)"
+	for after := range 6 {
+		f := open(t, noXRef(fmt.Sprintf("9 0 obj\n1\nendobj\n10 0 obj\n<< /Type /ObjStm /N 9 0 R /First 5 /Length %d >>\nstream\n%s\nendstream\nendobj\n", len(body), body)))
+		f.stms.stms, f.stms.recs = nil, nil // as if it was not read before
+		for i := range f.objs {
+			f.objs[i].slot.Store(nil)
+		}
+		v, calls := f.View(), 0
+		v.StopBy(stopFunc(func() error {
+			if calls++; calls > after {
+				return errors.New("given up")
+			}
+			return nil
+		}))
+		if got := v.Object(20); !v.GaveUp() && string(got.Data) != "held" {
+			t.Errorf("given up after %d: the object is %v, and the reading was not given up", after, got)
+		}
+		if after == 0 && !v.GaveUp() || after == 5 && v.GaveUp() {
+			t.Errorf("given up after %d: %v", after, v.GaveUp())
+		}
+		if got := f.Object(20); string(got.Data) != "held" {
+			t.Errorf("given up after %d: the next reader has %v", after, got)
+		}
+	}
 }

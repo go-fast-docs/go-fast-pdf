@@ -914,7 +914,7 @@ func (in *interp) loadFont(ref syntax.Value) *font.Font {
 
 // loadNewFont is loadFont for a font other than the last.
 func (in *interp) loadNewFont(ref syntax.Value) *font.Font {
-	if in.spent = in.spent || in.f.Spent(); in.spent {
+	if in.spent {
 		return nil // nothing more of the page is read
 	}
 	f, ok := font.Lookup(in.f, ref)

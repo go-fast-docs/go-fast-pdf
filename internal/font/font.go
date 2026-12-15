@@ -34,7 +34,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf16"
@@ -478,7 +477,7 @@ func Lookup(f *file.File, ref syntax.Value) (*Font, bool) {
 // the font notes (file.File.Use): the font is the same whoever parsed
 // it.
 type cacheEntry struct {
-	once sync.Once
+	once file.Once
 	done atomic.Bool
 	ok   bool
 	rec  *file.Record
@@ -514,7 +513,7 @@ func LoadParsed(f *file.File, ref syntax.Value) (_ *Font, parsed bool) {
 			// that is still wanted is parsed again. A page keeps the
 			// fonts it is using by itself.
 			counter, _ := f.Cache.LoadOrStore(countKey{}, new(atomic.Int64))
-			if n := counter.(*atomic.Int64); n.Add(1) > file.MaxFonts {
+			if n := counter.(*atomic.Int64); n.Add(1) > maxCachedFonts {
 				f.Cache.Range(func(key, _ any) bool {
 					if _, ok := key.(cacheKey); ok {
 						f.Cache.Delete(key)
@@ -526,17 +525,24 @@ func LoadParsed(f *file.File, ref syntax.Value) (_ *Font, parsed bool) {
 		}
 	}
 	e := v.(*cacheEntry)
-	e.once.Do(func() {
+	e.once.Do(func() bool {
 		e.rec = f.Record(func(f *file.File) {
 			if dict := f.Resolve(ref); dict.Kind == syntax.Dict {
 				parseInto(&e.font, f, dict, num)
 				e.ok = true
 			}
 		})
-		e.rec.OfFont(num)
+		if f.GaveUp() {
+			e.ok, e.font = false, Font{}
+			return false
+		}
 		e.done.Store(true)
 		parsed = true
+		return true
 	})
+	if !e.done.Load() {
+		return nil, false // given up: another reader may be reading it now
+	}
 	f.Use(e.rec)
 	return e.get(), parsed
 }
@@ -651,6 +657,10 @@ func containsFold(s, w string) bool {
 	}
 	return false
 }
+
+// maxCachedFonts is the number of fonts of a file that are kept at a
+// time.
+const maxCachedFonts = 1024
 
 type countKey struct{}
 

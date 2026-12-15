@@ -569,10 +569,6 @@ type objStm struct {
 	// probes counts the entries of the header looked at to find objects
 	// by their number, for the tests.
 	probes atomic.Int64
-	// again says that the stream was decoded before, and let go: what
-	// is parsed from it has names and strings of its own, so that an
-	// object that is kept does not keep another copy of the stream.
-	again bool
 }
 
 // find returns the index of the first entry of the header for object
@@ -649,14 +645,6 @@ func (c *objStmCache) rec(key int64) *stmRec {
 	return c.recs[key]
 }
 
-// get returns the stream with the given key, nil if it is not kept, and
-// its record.
-func (c *objStmCache) get(key int64) (*objStm, *stmRec) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.stms[key], c.recs[key]
-}
-
 // size is what a decoded object stream takes in the cache.
 func (s *objStm) size() int64 { return int64(len(s.data)) + 12*int64(cap(s.nums)) }
 
@@ -680,10 +668,9 @@ func (f *File) objStm(key int64, depth int, get func(*File) syntax.Value) (*objS
 // nil only when the stream was not decoded: it is no stream.
 func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*objStm, *stmRec, error) {
 	c := &f.stms
-	s, rec := c.get(key)
-	if s == nil && rec != nil {
-		s = f.heldStm(key)
-	}
+	c.mu.Lock()
+	s, rec := c.stms[key], c.recs[key]
+	c.mu.Unlock()
 	if s != nil {
 		return s, rec, nil
 	}
@@ -693,7 +680,6 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 	var n, first int64
 	var obj int64
 	stmOK := true
-	again := rec != nil
 	fx := f.Record(func(v *File) {
 		stm := get(v)
 		if stm.Kind != syntax.Stream {
@@ -705,8 +691,8 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 		n, _ = v.resolve(stm.Get("N"), depth+1).Integer()
 		first, _ = v.resolve(stm.Get("First"), depth+1).Integer()
 	})
-	if f.log != nil {
-		f.reads.decoded += int64(len(data))
+	if f.GaveUp() {
+		return nil, nil, errNotRead
 	}
 	if rec == nil {
 		rec = &stmRec{obj: obj, size: int64(len(data)), fx: fx}
@@ -742,7 +728,7 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 	// bytes at least, before First: no more are made room for than it
 	// can hold, whatever N says.
 	room := min(n, first/4+1)
-	s = &objStm{data: data, again: again, first: int(first), nums: make([]int64, 0, room), offs: make([]int32, 0, room)}
+	s = &objStm{data: data, first: int(first), nums: make([]int64, 0, room), offs: make([]int32, 0, room)}
 	pos := 0
 	for i := int64(0); i < n; i++ {
 		// Each number has a digit at least: ParseNumber reads none as 0,
@@ -762,7 +748,6 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 		s.offs = append(s.offs, int32(min(b.N, math.MaxInt32)))
 	}
 
-	f.gotStm(key, s)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stms == nil {
@@ -830,15 +815,32 @@ func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faul
 	p := syntax.NewParser(s.data, int(at), f.limits.MaxNesting)
 	p.Limit(f.maxElems())
 	v, err := p.Object()
-	found.cut, found.skipped, found.bytes = p.Cut, p.Skipped, int64(p.Pos())-at
-	if s.again {
-		detach(&v)
-	}
+	found.cut, found.skipped = p.Cut, p.Skipped
+	detach(&v)
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
 		found.empty = true
 		return syntax.Value{}, found, nil
 	}
 	return v, found, err
+}
+
+// detach gives an object that was just parsed from an object stream names
+// and strings of its own, all in one piece of memory: an object that is
+// kept does not keep the stream.
+func detach(v *syntax.Value) {
+	_, n := count(v)
+	own := make([]byte, 0, n)
+	var move func(v *syntax.Value)
+	move = func(v *syntax.Value) {
+		if n := len(v.Data); n > 0 {
+			own = append(own, v.Data...)
+			v.Data = own[len(own)-n : len(own) : len(own)]
+		}
+		for i := range v.List {
+			move(&v.List[i])
+		}
+	}
+	move(v)
 }
 
 // movedInStm is the warning of objects that their object stream has at

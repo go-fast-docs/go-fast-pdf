@@ -116,6 +116,9 @@ func NewReader(f *file.File) *Reader {
 	return &Reader{f: f, work: maxWork}
 }
 
+// Through makes the Reader read through f, a view of its file.
+func (r *Reader) Through(f *file.File) { r.f = f }
+
 // Check reads the function v as far as its dictionaries go: nothing is
 // decoded, neither the samples of a sampled function nor the program of
 // a calculator function, and the function gives zeros.

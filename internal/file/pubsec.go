@@ -13,6 +13,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"slices"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
@@ -215,12 +216,7 @@ func (f *File) recipients(v syntax.Value) [][]byte {
 // keys of the key that opened it. A nil key is no key, and is passed
 // over.
 func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, which int, err error) {
-	given := 0
-	for _, key := range keys {
-		if key != nil {
-			given++
-		}
-	}
+	given := len(slices.DeleteFunc(slices.Clone(keys), func(key crypto.Decrypter) bool { return key == nil }))
 	if given == 0 {
 		return nil, 0, fmt.Errorf("%w: the file is encrypted for a certificate", gofastcore.ErrKeyRequired)
 	}
