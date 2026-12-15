@@ -16,6 +16,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -216,6 +217,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}()
 		out = file
 	}
+	w := bufio.NewWriter(out)
 	several := len(inputs) > 1 || len(flags.Args()) > 1
 	extractor := &gofastpdf.Extractor{NoOffPageText: *offPage}
 	// JSON: indented for one input, one line per document for several.
@@ -223,7 +225,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !several {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
 	}
-	var buf []byte // see jsonBufferLimit
 
 	for _, path := range inputs {
 		if ctx.Err() != nil {
@@ -256,31 +257,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				if len(docs) > 1 {
 					o = nil // one line per document
 				}
-				buf, err = d.AppendJSON(buf[:0], o)
-				if err == nil {
-					buf = append(buf, '\n')
-					_, err = out.Write(buf)
-				}
-				if cap(buf) > jsonBufferLimit {
-					buf = nil
+				if err = d.WriteJSON(w, o); err == nil {
+					err = w.WriteByte('\n')
 				}
 			case "markdown":
 				if several && i == 0 {
-					fmt.Fprintf(out, "<!-- %s -->\n\n", path)
+					fmt.Fprintf(w, "<!-- %s -->\n\n", path)
 				}
 				if i > 0 {
-					fmt.Fprintln(out)
+					fmt.Fprintln(w)
 				}
-				err = d.WriteMarkdown(out, render)
+				err = d.WriteMarkdown(w, render)
 			case "text":
 				if several && i == 0 {
-					fmt.Fprintf(out, "==> %s <==\n", path)
+					fmt.Fprintf(w, "==> %s <==\n", path)
 				}
 				if i > 0 {
-					fmt.Fprintln(out)
+					fmt.Fprintln(w)
 				}
-				err = d.WriteText(out, render)
+				err = d.WriteText(w, render)
 			}
+		}
+		if e := w.Flush(); err == nil {
+			err = e
 		}
 		if err != nil {
 			failed(path, err)
@@ -288,13 +287,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	return status
 }
-
-// jsonBufferLimit is the largest JSON buffer kept from one document to
-// the next. Each goroutine that writes JSON appends a document's JSON to a
-// buffer of its own, reused for every document it writes; a buffer larger
-// than this after a document is dropped, so that one huge document does
-// not hold its memory for the rest of the run.
-const jsonBufferLimit = 64 << 20 // 64 MiB
 
 // readable reports whether ext is the extension of a format the command
 // reads. A file given by its name is read whatever it is called: what a

@@ -1,0 +1,2 @@
+- **The command writes the JSON of a document as it goes, not made whole first** (go-fast-core's `Document.WriteJSON`). The JSON was made in a buffer beside the document. The output goes through a buffer, as in the other commands, and is written out at the end of each document. The bytes are the same.
+  - New `TestJSONWrittenInPieces`; it failed before the change.
