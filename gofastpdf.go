@@ -219,9 +219,12 @@ type pageOut struct {
 	// actions are the objects of the actions, and of the lists of next
 	// actions, already looked at for these places (scanAction).
 	actions map[int64]bool
-	// doctypes are the document type declarations with an internal
+	// doctypes counts the document type declarations with an internal
 	// subset passed over in the parts read for a page of an XPS document.
-	doctypes doctypePlaces
+	doctypes doctypeCounts
+	// outside counts the elements that name a resource outside the
+	// package, in the parts read for a page of an XPS document.
+	outside xps.Externals
 	// fonts are the font programs the page uses, for a page of an XPS
 	// document: each is counted against the limit on decoded bytes once,
 	// with the first page that uses it (state.newFonts).

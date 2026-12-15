@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,9 +31,141 @@ const (
 
 	// The content type of a font whose first 32 bytes are obfuscated.
 	typeObfuscated = "application/vnd.ms-package.obfuscated-opentype"
-	// The content type of a FixedDocument part, in XPS and OpenXPS alike.
+	// The content type of a FixedDocument part, in XPS and OpenXPS alike,
+	// and that of a FixedDocumentSequence part.
 	typeFixedDocument = "application/vnd.ms-package.xps-fixeddocument+xml"
+	typeFixedSequence = "application/vnd.ms-package.xps-fixeddocumentsequence+xml"
+	// The content type of the core properties part of a package.
+	typeCore = "application/vnd.openxmlformats-package.core-properties+xml"
 )
+
+// otherMain are the types of the relationships by which a package of
+// another kind names its main part: an Office document (as ECMA-376
+// has it, transitional and strict), a Visio drawing, a 3MF model, a
+// NuGet package's manifest. They are compared as normType writes them.
+//
+// The rule they are for: a package whose relationships are whole, name
+// no fixed representation, and lead to the main part of a document of
+// another kind, by one of these types (whatever it names) or to a part
+// it holds with the content type of such a main part (otherMainContent),
+// is that kind of document, and no XPS document: it is not read by the
+// names or the types of its parts (RelsOther, RelsElsewhere). It is so
+// only when none of its relationships leads to a part of an XPS document
+// (leadsToXPS), by the part's content type or its root element: real
+// XPS content is never refused by this rule. A relationship of any other
+// type says nothing of what the package is: the core and extended
+// properties, a thumbnail, digital signatures, a type that nothing knows,
+// whatever it leads to. The table of content types and the relationship
+// parts are no parts (isPart).
+var otherMain = map[string]bool{
+	"http://schemas.openxmlformats.org/officedocument/2006/relationships/officedocument": true,
+	"http://purl.oclc.org/ooxml/officedocument/relationships/officedocument":             true,
+	"http://schemas.microsoft.com/visio/2010/relationships/document":                     true,
+	"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel":                       true,
+	"http://schemas.microsoft.com/packaging/2010/07/manifest":                            true,
+}
+
+// normType writes a relationship type for comparing it with those this
+// reader knows: in small letters, without white space or a slash after
+// it, and with http for https. A type is a URI, compared character by
+// character; a writer that gets its case or its scheme wrong still says
+// what it means, and the reading of one so written is said (LooseType).
+func normType(t string) string {
+	t = strings.ToLower(strings.TrimRight(strings.TrimSpace(t), "/"))
+	if rest, ok := strings.CutPrefix(t, "https://"); ok {
+		t = "http://" + rest
+	}
+	return t
+}
+
+// otherMainType reports whether a relationship type is one of otherMain.
+func otherMainType(t string) bool { return otherMain[normType(t)] }
+
+// fixedRepresentation returns the namespace of the format whose fixed
+// representation a relationship type is, nsXPS or nsOpenXPS, and "" for
+// another type: compared as normType writes them.
+func fixedRepresentation(t string) string {
+	switch normType(t) {
+	case nsXPS + "/fixedrepresentation":
+		return nsXPS
+	case nsOpenXPS + "/fixedrepresentation":
+		return nsOpenXPS
+	}
+	return ""
+}
+
+// otherMainContent reports whether a content type is that of the main
+// part of a document of another kind: an Office document or a Visio
+// drawing (their types end in .main+xml, or .main for a binary
+// workbook), a 3MF model.
+func otherMainContent(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	return strings.HasSuffix(ct, ".main+xml") || strings.HasSuffix(ct, ".main") ||
+		ct == "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+}
+
+// isPart reports whether the package holds name as a part: the table of
+// content types and the relationship parts are members of the archive,
+// and no parts (Open Packaging Conventions, ECMA-376 Part 2).
+func (d *Document) isPart(name string) bool {
+	lower := strings.ToLower(strings.TrimPrefix(name, "/"))
+	if lower == "[content_types].xml" || strings.HasSuffix(lower, ".rels") && (strings.HasPrefix(lower, "_rels/") || strings.Contains(lower, "/_rels/")) {
+		return false
+	}
+	return d.pkg.Has(name)
+}
+
+// xpsTypes are the content types of the parts of an XPS document that a
+// relationship leading to one shows the package to be one.
+var xpsTypes = map[string]bool{
+	typeFixedSequence: true,
+	typeFixedDocument: true,
+	"application/vnd.ms-package.xps-fixedpage+xml": true,
+}
+
+// leadsToXPS reports whether a relationship of the package leads to a
+// part of an XPS document that it holds: by the part's content type, or
+// else by its root element, a FixedDocumentSequence, a FixedDocument or
+// a FixedPage in the namespace of XPS or OpenXPS. Each part is looked at
+// once, and only as far as its root element.
+func (d *Document) leadsToXPS(rels []opc.Rel) bool {
+	seen := map[string]bool{}
+	var s xmlscan.Scanner
+	for i := range rels {
+		rel := &rels[i]
+		if rel.External || seen[rel.Target] || !d.isPart(rel.Target) {
+			continue
+		}
+		seen[rel.Target] = true
+		if xpsTypes[strings.ToLower(d.pkg.ContentType(rel.Target))] || d.xpsRoot(&s, rel.Target) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootOptions are the options a part is read with for its root element
+// only (xpsRoot): what comes before it is passed over, and not noted, as
+// the part is read again if it is read for the document.
+var rootOptions = xmlscan.Options{Spaces: spaces}
+
+// xpsRoot reports whether the root element of the part name is a list
+// of documents, a list of pages or a page of XPS or OpenXPS.
+func (d *Document) xpsRoot(s *xmlscan.Scanner, name string) bool {
+	closer, err := d.pkg.Scan(name, s, &rootOptions)
+	if err != nil {
+		return false
+	}
+	defer closer.Close()
+	for {
+		switch s.Next() {
+		case xmlscan.EOF:
+			return false
+		case xmlscan.Start:
+			return s.Is(spFixed, "FixedDocumentSequence") || s.Is(spFixed, "FixedDocument") || s.Is(spFixed, "FixedPage")
+		}
+	}
+}
 
 // The media types of the two formats.
 const (
@@ -56,7 +189,7 @@ var spaces = map[string]xmlscan.Space{nsXPS: spFixed, nsOpenXPS: spFixed,
 // (doctype.go). They are read without Spans, which costs the reading of
 // every piece of text: an element that names a resource outside the
 // package is known by the offset just past its start tag
-// (Scanner.Offset, Place), which the scanner gives without it.
+// (Scanner.Offset, reader.outside), which the scanner gives without it.
 var scanOptions = xmlscan.Options{Spaces: spaces, Markup: true}
 
 // pageOptions are scanOptions for a page and for the resource
@@ -86,9 +219,83 @@ const (
 	unbounded = math.MaxInt64 / 2
 )
 
-// ErrNotXPS is the error of an input that is no XPS document: not a zip
-// archive, or one whose relationships name no fixed representation.
+// ErrNotXPS is the error of an input that is not a zip archive, and so
+// no XPS document.
 var ErrNotXPS = errors.New("not an XPS document")
+
+// ErrNoDocument is the error of a zip archive that holds no XPS
+// document: its relationships name no fixed representation, and it has
+// no part that lists documents and no FixedDocument part. ErrNothingLeft
+// is the same of an archive that is cut short or damaged, of which the
+// members that could be recovered are read.
+var (
+	ErrNoDocument  = errors.New("a zip archive that holds no XPS document")
+	ErrNothingLeft = errors.New("a zip archive cut short or damaged, with no XPS document in what is left of it")
+)
+
+// NoDocumentError is ErrNoDocument with what is the case in the
+// archive: errors.Is(err, ErrNoDocument) holds for it.
+type NoDocumentError struct {
+	// Rels is what its relationships are: RelsMissing, RelsSilent or
+	// RelsOther.
+	Rels string
+	// NoPage is set when the archive has a part that is named or typed
+	// as a list of documents or as a fixed document, and none of them
+	// leads to a page.
+	NoPage bool
+}
+
+func (e *NoDocumentError) Error() string        { return ErrNoDocument.Error() }
+func (e *NoDocumentError) Is(target error) bool { return target == ErrNoDocument }
+
+// How the part that lists the documents of the sequence was found when
+// the relationships of the package do not name it (Document.StartBy).
+const (
+	// StartByType: by its content type.
+	StartByType = "type"
+	// StartByName: by its name, which ends in .fdseq.
+	StartByName = "name"
+	// StartNone: the archive has no such part; its FixedDocument parts
+	// are the documents (SequenceMissing).
+	StartNone = "none"
+)
+
+// What is wrong with the relationships of the package (Document.Rels).
+const (
+	// RelsMissing: the package has no relationships part (_rels/.rels).
+	RelsMissing = "missing"
+	// RelsUnread: the part cannot be read to its end.
+	RelsUnread = "unread"
+	// RelsSilent: the part is read and names no fixed representation.
+	RelsSilent = "silent"
+	// RelsOther: the part is read, names no fixed representation nor
+	// any part of an XPS document, and names the main part of a
+	// document of another kind (otherMain).
+	// Such a package is not opened; the value is that of a
+	// NoDocumentError only.
+	RelsOther = "other"
+	// RelsElsewhere: the part is read, names no fixed representation,
+	// leads to no part of an XPS document, and leads to a part that the
+	// package holds with the content type of the main part of a
+	// document of another kind (otherMainContent), in a package that
+	// has parts named or typed as those of an XPS document. Such a
+	// package is not opened; the value is that of a NoDocumentError
+	// only.
+	RelsElsewhere = "elsewhere"
+)
+
+// How the core properties part was found when the relationships of the
+// package do not lead in and do not name it (Document.CoreBy).
+const (
+	// CoreByType: by its content type.
+	CoreByType = "type"
+	// CoreByName: by its name, which ends in .psmdcp.
+	CoreByName = "name"
+	// CoreSeveral: several parts have its content type, or else its
+	// kind of name, and nothing says which of them it is: none is read
+	// (Document.CoreSeveral is how many).
+	CoreSeveral = "several"
+)
 
 // Limits bounds what reading a document may cost.
 type Limits struct {
@@ -102,8 +309,33 @@ type Document struct {
 	pkg *opc.Package
 	// OpenXPS is set for an OpenXPS document (ECMA-388); otherwise it is
 	// XPS 1.0. The start part's relationship says which, never the name
-	// of the file.
+	// of the file; where no relationship names the start part (StartBy),
+	// the namespace of the first list of documents or of pages read.
 	OpenXPS bool
+	// Rels says what is wrong with the relationships of the package, ""
+	// for nothing (RelsMissing, RelsUnread, RelsSilent), and StartBy how
+	// the part that lists the documents was found when they do not name
+	// it, "" when they do (StartByType, StartByName, StartNone). The
+	// core properties, which the relationships name too, are then found
+	// as that part is when they are not named before the damage: CoreBy
+	// says how (CoreByType, CoreByName), "" when the relationships name
+	// them or the package has none.
+	Rels, StartBy, CoreBy string
+	// CoreSeveral is the number of parts that could be the core
+	// properties, when CoreBy is CoreSeveral.
+	CoreSeveral int
+	// LooseType is set when the relationship that names the fixed
+	// representation has its type written otherwise than the format
+	// has it, in other letters, with https, or with white space or a
+	// slash after it (normType): it is read as that type.
+	LooseType bool
+	// formatOpen is set while the format is not known (OpenXPS).
+	formatOpen bool
+	// rooted is set, while the package is opened, when a part that
+	// lists documents or pages had the root element of one, in the
+	// namespace of XPS or of OpenXPS; listUnread when one of them could
+	// not be read to its end.
+	rooted, listUnread bool
 	// Pages are the pages of all fixed documents of the sequence, in
 	// order.
 	Pages []Page
@@ -119,6 +351,12 @@ type Document struct {
 	// the documents and the pages listed before the damage are read.
 	SequenceDamaged bool
 	DocsDamaged     int
+	// SequenceUnused is set when the part that lists the documents leads
+	// to no fixed document that the package holds, and the FixedDocument
+	// parts the archive stores were read in its place, as for
+	// SequenceMissing; SequenceOther when that part is of another kind
+	// (its root element is no FixedDocumentSequence of XPS or OpenXPS).
+	SequenceUnused, SequenceOther bool
 	// SequenceMissing is set when the package does not have the part
 	// that lists the documents of the sequence: the FixedDocument parts
 	// of the archive are then the documents, in the order the archive
@@ -174,7 +412,7 @@ type Document struct {
 	// subset passed over in those parts (Doctypes), and pkgDoctypes how
 	// many the package passed over in each part it reads itself
 	// (PackageDoctypes).
-	doctypes    map[Place]bool
+	doctypes    Doctypes
 	pkgDoctypes map[string]int
 
 	// What the signature definitions say, read once: by page.
@@ -211,8 +449,9 @@ type Page struct {
 	Doc int
 }
 
-// Open opens a document. The error is ErrNotXPS when the input is not
-// one at all, and otherwise wraps an error of gofastcore.
+// Open opens a document. The error is ErrNotXPS when the input is not a
+// zip archive, ErrNoDocument or ErrNothingLeft when it is one and holds
+// no XPS document, and otherwise wraps an error of gofastcore.
 func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	// The package counts every byte it decompresses, whichever worker
 	// asks for it, and so cannot say which page of a document is the one
@@ -232,34 +471,91 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		case errors.Is(err, opc.ErrBudget), errors.Is(err, opc.ErrTooManyParts):
 			return nil, fmt.Errorf("%w: %v", gofastcore.ErrLimitExceeded, err)
 		}
-		return nil, fmt.Errorf("%w: %v", gofastcore.ErrMalformed, err)
+		return nil, fmt.Errorf("%w: %v", unread(err), err)
 	}
 	d := &Document{pkg: pkg, limit: lim.MaxDecodedBytes}
 	// Asked once, here: the answer takes a look at every part of the
 	// package, and every page asks for it (marks).
 	d.noFragments = pkg.Typed() && !pkg.HasContentType(typeFragments)
 	pkg.SetDoctypesFunc(d.notePackageDoctypes)
+	// The relationships of the package name the part that lists its
+	// documents. Writers often store them last, so an archive that is cut
+	// has none, or part of them: what they name before the damage is
+	// read, and a package they do not lead into is read by the part that
+	// lists its documents, found by its content type or its name, or
+	// else by the FixedDocument parts it holds. Only the limit on
+	// decompressed bytes and an encrypted member end the reading here.
 	rels, err := pkg.Rels("")
-	if err != nil {
+	switch {
+	case err == nil && !pkg.Has(opc.RelsName("")):
+		d.Rels = RelsMissing
+	case err == nil:
+	case limitCut(err), errors.Is(err, opc.ErrEncryptedMember):
 		return nil, partError("the relationships of the package", err)
+	default:
+		d.Rels = RelsUnread
 	}
-	start := ""
+	relsErr := err
+	start, other, elsewhere := "", false, false
 	for i := range rels {
 		rel := &rels[i]
-		if rel.External {
+		if otherMainType(rel.Type) {
+			// Whatever it names, in the package or outside it: the
+			// type says what the package is.
+			other = true
 			continue
 		}
-		switch {
-		case rel.Type == nsXPS+"/fixedrepresentation" && start == "":
-			start = rel.Target
-		case rel.Type == nsOpenXPS+"/fixedrepresentation" && start == "":
-			start, d.OpenXPS = rel.Target, true
+		if rel.External {
+			continue // nothing outside the package is a part of it
+		}
+		switch fixed := fixedRepresentation(rel.Type); {
+		case fixed != "" && start == "":
+			start, d.OpenXPS = rel.Target, fixed == nsOpenXPS
+			d.LooseType = rel.Type != fixed+"/fixedrepresentation"
 		case rel.Type == relCore && d.Core == "":
 			d.Core = rel.Target
+		case d.isPart(rel.Target) && otherMainContent(pkg.ContentType(rel.Target)):
+			elsewhere = true
 		}
 	}
 	if start == "" {
-		return nil, ErrNotXPS
+		if d.Rels == "" && (other || elsewhere) && !d.leadsToXPS(rels) {
+			if other {
+				// The relationships are whole and say what the package
+				// is: a document of another kind. A part of it that is
+				// named as XPS names its parts does not make it one.
+				return nil, &NoDocumentError{Rels: RelsOther}
+			}
+			// They are whole, and lead to a part that the package
+			// holds with the content type of the main part of a
+			// document of another kind: that is what the package says
+			// it is. Parts of it that are named or typed as those of an
+			// XPS document are not read in the place of what its
+			// relationships name.
+			if _, by := d.sequence(); by != StartNone || d.hasStored() {
+				return nil, &NoDocumentError{Rels: RelsElsewhere}
+			}
+		}
+		if d.Rels == "" {
+			d.Rels = RelsSilent
+		}
+		start, d.StartBy = d.sequence()
+		d.formatOpen = true
+		if d.Core == "" {
+			d.Core, d.CoreBy, d.CoreSeveral = d.coreProperties()
+		}
+	}
+	// nothing is the error of a package in which no document is found:
+	// noPage says that it has parts named or typed as those of a
+	// document, which lead to no page.
+	nothing := func(noPage bool) error {
+		switch {
+		case d.Rels == RelsUnread:
+			return partError("the relationships of the package", relsErr)
+		case pkg.Recovered() != nil:
+			return ErrNothingLeft
+		}
+		return &NoDocumentError{Rels: d.Rels, NoPage: noPage}
 	}
 	var s xmlscan.Scanner
 	// What of the lists of documents and of pages stands before damage
@@ -269,15 +565,30 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	// last) has for its documents the FixedDocument parts it stores.
 	var docs []string
 	var damage error
-	if pkg.Has(start) {
+	if d.StartBy != StartNone && pkg.Has(start) {
 		docs, damage, err = d.sources(&s, start, "FixedDocumentSequence", "DocumentReference", maxDocuments, &d.DocsCut)
 		if err != nil {
 			return nil, err
 		}
-		d.SequenceDamaged = damage != nil
+		d.SequenceDamaged = damage != nil && !d.SequenceOther
+		// A list read to its end that leads to no fixed document that
+		// the package holds (it is empty, lists none, or names only
+		// parts that are not there), or a part of another kind in its
+		// place, leaves the package with the FixedDocument parts it
+		// stores, as one without the list has: they are read, and that
+		// is said (SequenceUnused). A list that breaks off before its
+		// first document is the damage of the document, with its place.
+		if (damage == nil || d.SequenceOther) && !slices.ContainsFunc(docs, d.pkg.Has) {
+			if stored := d.stored(); len(stored) > 0 {
+				docs, d.SequenceUnused = stored, true
+			}
+		}
 	} else {
 		d.SequenceMissing = true
 		docs = d.stored()
+		if len(docs) == 0 && d.StartBy == StartNone {
+			return nil, nothing(false)
+		}
 		if len(docs) == 0 {
 			return nil, fmt.Errorf("%w: the package names %q as the list of its documents and has no such part, and the archive holds no fixed document to read in its place",
 				gofastcore.ErrMalformed, pkg.Label(start))
@@ -330,14 +641,39 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 			}
 		}
 	}
+	d.formatOpen = false
 	if len(d.Pages) == 0 {
+		if d.StartBy != "" && d.Rels != RelsUnread && pkg.Recovered() == nil && !d.rooted && !d.listUnread {
+			// Nothing said that this is an XPS document but the name or
+			// the content type of a part, and no page was found by
+			// them: a whole archive with a part named .fdoc is no XPS
+			// document for that. One that is cut short, or whose
+			// relationships break off, is told what it lacks, below.
+			//
+			// A part of them that has the root element of an XPS list
+			// of documents or of pages does say it: the package is an
+			// XPS document, and one with no page a malformed one, as
+			// a package whose relationships lead in is. So is one of
+			// them that could not be read to its end: what is wrong
+			// with it, and where, is the error (damage), and not that
+			// there is no document.
+			return nil, nothing(true)
+		}
 		if d.SequenceMissing {
 			found := "the fixed document found in the archive lists no page before its end or its damage"
 			if len(docs) > 1 {
 				found = fmt.Sprintf("the %d fixed documents found in the archive list no page before their end or their damage", len(docs))
 			}
-			return nil, fmt.Errorf("%w: the package names %q as the list of its documents and has no such part, and %s",
-				gofastcore.ErrMalformed, pkg.Label(start), found)
+			what := "the package has no part that lists its documents"
+			if d.StartBy != StartNone {
+				what = fmt.Sprintf("the package names %q as the list of its documents and has no such part", pkg.Label(start))
+			}
+			if damage != nil {
+				// The damage, with its class, its part and its place,
+				// is the error; what was looked for is said after it.
+				return nil, fmt.Errorf("%w (%s, and %s)", damage, what, found)
+			}
+			return nil, fmt.Errorf("%w: %s, and %s", gofastcore.ErrMalformed, what, found)
 		}
 		if damage != nil {
 			return nil, damage
@@ -361,7 +697,18 @@ func partError(what string, err error) error {
 	if errors.Is(err, opc.ErrBudget) {
 		return fmt.Errorf("%w: %s: %v", gofastcore.ErrLimitExceeded, what, err)
 	}
-	return fmt.Errorf("%w: %s: %v", gofastcore.ErrMalformed, what, err)
+	return fmt.Errorf("%w: %s: %v", unread(err), what, err)
+}
+
+// unread is the error of the shared model for a part that cannot be
+// read for err: ErrUnsupported for a member of the archive that is
+// encrypted, which is whole and is not read (zip encryption is not), as
+// go-fast-ooxml has it, and ErrMalformed for the rest.
+func unread(err error) error {
+	if errors.Is(err, opc.ErrEncryptedMember) {
+		return gofastcore.ErrUnsupported
+	}
+	return gofastcore.ErrMalformed
 }
 
 // sources reads the part name, whose root element is root, and returns
@@ -386,7 +733,16 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 			continue
 		}
 		if s.Depth() == 1 && !s.Is(spFixed, root) {
-			return nil, nil, fmt.Errorf("%w: %s is not a %s", gofastcore.ErrMalformed, d.pkg.Label(name), root)
+			// A part of another kind where the list is expected is
+			// damage of the list, as one in the place of a list of
+			// pages is (document): it says nothing of XPS, and the
+			// error class is decided where the package is (Open).
+			d.SequenceOther = true
+			return nil, fmt.Errorf("%w: %s is not a %s", gofastcore.ErrMalformed, d.pkg.Label(name), root), nil
+		}
+		if s.Depth() == 1 {
+			d.rooted = true
+			d.noteFormat(s)
 		}
 		if !s.Is(spFixed, item) {
 			continue
@@ -406,9 +762,91 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 	if err := s.Err(); limitCut(err) {
 		return nil, nil, partError(d.pkg.Label(name), err)
 	} else if err != nil {
+		d.listUnread = true
 		return out, partError(d.pkg.Label(name), err), nil
 	}
 	return out, nil, nil
+}
+
+// sequence returns the part that lists the documents of the package when
+// its relationships do not name it, and how it was found: the first part
+// of the archive that its table of content types declares a
+// FixedDocumentSequence, else the first named .fdseq, else none
+// (StartNone).
+func (d *Document) sequence() (name, by string) {
+	names := d.pkg.Names()
+	for _, name := range names {
+		if d.pkg.ContentType(name) == typeFixedSequence {
+			return name, StartByType
+		}
+	}
+	for _, name := range names {
+		if strings.HasSuffix(name, ".fdseq") {
+			return name, StartByName
+		}
+	}
+	return "", StartNone
+}
+
+// coreProperties finds the core properties part when the relationships
+// of the package do not name it, as sequence finds the list of
+// documents: by its content type, or else by its name, which ends in
+// .psmdcp as the writers of XPS documents name it. It is the part only
+// when it is the one part of that type, or of that kind of name: a
+// table of content types can give the type to every part of an
+// extension, and nothing then says which of them holds the properties
+// (CoreSeveral, with how many).
+func (d *Document) coreProperties() (name, by string, several int) {
+	names := d.pkg.Names()
+	pick := func(by string, is func(name string) bool) (string, string, int) {
+		found, n := "", 0
+		for _, name := range names {
+			// The table of content types is no part, whatever type its
+			// own extension has in it.
+			if strings.EqualFold(name, "[Content_Types].xml") || !is(name) {
+				continue
+			}
+			if n++; n == 1 {
+				found = name
+			}
+		}
+		switch n {
+		case 0:
+			return "", "", 0
+		case 1:
+			return found, by, 0
+		}
+		return "", CoreSeveral, n
+	}
+	if name, by, several = pick(CoreByType, func(name string) bool { return d.pkg.ContentType(name) == typeCore }); by != "" {
+		return name, by, several
+	}
+	return pick(CoreByName, func(name string) bool { return strings.HasSuffix(name, ".psmdcp") })
+}
+
+// noteFormat takes the format of the document from the root element of
+// a list of documents or of pages, the scanner's current element, when
+// no relationship of the package said it: OpenXPS when the element
+// declares that namespace its default.
+func (d *Document) noteFormat(s *xmlscan.Scanner) {
+	if !d.formatOpen {
+		return
+	}
+	d.formatOpen = false
+	if ns, ok := s.Attr(xmlscan.NoSpace, "xmlns"); ok && string(ns) == nsOpenXPS {
+		d.OpenXPS = true
+	}
+}
+
+// hasStored reports whether the archive has a FixedDocument part, as
+// stored finds them.
+func (d *Document) hasStored() bool {
+	for _, name := range d.pkg.Names() {
+		if d.pkg.ContentType(name) == typeFixedDocument || strings.HasSuffix(name, ".fdoc") {
+			return true
+		}
+	}
+	return false
 }
 
 // stored returns the FixedDocument parts of the archive, in the order it
@@ -441,6 +879,7 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 	if limitCut(err) {
 		return nil, partError(d.pkg.Label(name), err)
 	} else if err != nil {
+		d.listUnread = true
 		return partError(d.pkg.Label(name), err), nil
 	}
 	defer closer.Close()
@@ -456,6 +895,10 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 		}
 		if s.Depth() == 1 && !s.Is(spFixed, "FixedDocument") {
 			return fmt.Errorf("%w: %s is not a FixedDocument", gofastcore.ErrMalformed, d.pkg.Label(name)), nil
+		}
+		if s.Depth() == 1 {
+			d.rooted = true
+			d.noteFormat(s)
 		}
 		switch {
 		case s.Is(spFixed, "PageContent"):
@@ -497,6 +940,7 @@ func (d *Document) document(s *xmlscan.Scanner, i int) (damage, err error) {
 	if err := s.Err(); limitCut(err) {
 		return nil, partError(d.pkg.Label(name), err)
 	} else if err != nil {
+		d.listUnread = true
 		return partError(d.pkg.Label(name), err), nil
 	}
 	return nil, nil

@@ -3,6 +3,8 @@ package font
 import (
 	"fmt"
 	"math"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -84,11 +86,16 @@ func TestCMapRanges(t *testing.T) {
 		}
 	})
 	t.Run("a huge range costs one entry", func(t *testing.T) {
-		// Defect C6: this used to be expanded code by code.
+		// Defect C6: this used to be expanded code by code. The time is
+		// taken with the collector off, which then cannot add to it.
+		runtime.GC()
+		gc := debug.SetGCPercent(-1)
 		start := time.Now()
 		c := parseCMap([]byte("1 begincodespacerange <00000000> <FFFFFFFF> endcodespacerange\n1 beginbfrange <00000000> <FFFFFFFF> <0041> endbfrange"))
-		if len(c.entries) != 1 || time.Since(start) > time.Second {
-			t.Fatalf("%d entries in %v", len(c.entries), time.Since(start))
+		took := time.Since(start)
+		debug.SetGCPercent(gc)
+		if len(c.entries) != 1 || took > time.Second {
+			t.Fatalf("%d entries in %v", len(c.entries), took)
 		}
 		if got := text(c, 0, 4); got != "A" {
 			t.Errorf("first code: %q", got)
@@ -697,6 +704,10 @@ func TestAppendDoesNotAllocate(t *testing.T) {
 	composite := load(t, dict, extra...)
 	buf := make([]byte, 0, 1024)
 	s1, s2 := []byte("The quick brown fox"), []byte("\x00T\x00h\x00e\x00 \x4e\x00")
+	// With the collector off: a collection between runs empties the
+	// pools, and what is then allocated again depends on when it ran.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	if n := testing.AllocsPerRun(100, func() {
 		simple.Append(buf[:0], s1)
 		composite.Append(buf[:0], s2)
@@ -718,10 +729,23 @@ func FuzzCMap(f *testing.F) {
 		if d := time.Since(start); d > 5*time.Second {
 			t.Fatalf("%d bytes took %v", len(data), d)
 		}
-		// The entries are sorted and their links point backwards.
+		// The entries are sound, and each code shown is found where the
+		// walk from range to the range around it found it (findBefore).
+		outer := outerBefore(c.entries)
+		for n := 1; n <= 4; n++ {
+			for i := 0; i+n <= len(shown) && i < 64; i++ {
+				var code uint32
+				for _, b := range shown[i : i+n] {
+					code = code<<8 | uint32(b)
+				}
+				if got, want := c.find(code, n), findBefore(c, outer, code, n); got != want {
+					t.Fatalf("code %#x of %d bytes: entry %+v, was %+v", code, n, got, want)
+				}
+			}
+		}
 		for i := range c.entries {
 			e := &c.entries[i]
-			if e.hi < e.lo || e.n < 1 || e.n > 4 || int(e.outer) >= i {
+			if e.hi < e.lo || e.n < 1 || e.n > 4 {
 				t.Fatalf("entry %d: %+v", i, *e)
 			}
 			if e.kind != kindCID && int(e.val)+int(e.tlen) > len(c.text) {

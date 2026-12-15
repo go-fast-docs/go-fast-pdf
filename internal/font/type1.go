@@ -28,6 +28,8 @@ const type1Limit = 256 << 10
 //	dup 12 /fi put
 //	readonly def
 //
+// (also written with no space before the name: dup 11/ff put)
+//
 // standard is true for the first form. ok is false when neither is
 // found.
 func type1Encoding(f *file.File, descriptor syntax.Value, decoded *int64) (names *[256]string, standard, ok bool) {
@@ -54,7 +56,9 @@ func type1Encoding(f *file.File, descriptor syntax.Value, decoded *int64) (names
 	found := false
 	// Each entry is "dup <code> /<name> put". The tokens are read one
 	// by one, so that line breaks and comments between them do no harm.
-	tokens := bytes.Fields(data)
+	// A name begins at its slash, with white space before it or without:
+	// some programs write "dup 65/eacute put".
+	tokens := type1Tokens(data)
 	for k := 0; k+3 < len(tokens); k++ {
 		if bytes.Equal(tokens[k], []byte("def")) && found {
 			break // the end of the array's definition
@@ -77,4 +81,25 @@ func type1Encoding(f *file.File, descriptor syntax.Value, decoded *int64) (names
 		k += 3
 	}
 	return names, false, found
+}
+
+// type1Tokens splits the clear text of a Type 1 program into its tokens
+// at white space, and before each slash, which begins a name wherever
+// it stands. The tokens are made in one pass over the fields: a program
+// in which every field is split costs its size.
+func type1Tokens(data []byte) [][]byte {
+	fields := bytes.Fields(data)
+	tokens := make([][]byte, 0, len(fields))
+	for _, tok := range fields {
+		for len(tok) > 1 {
+			at := bytes.IndexByte(tok[1:], '/')
+			if at < 0 {
+				break
+			}
+			tokens = append(tokens, tok[:at+1])
+			tok = tok[at+1:]
+		}
+		tokens = append(tokens, tok)
+	}
+	return tokens
 }

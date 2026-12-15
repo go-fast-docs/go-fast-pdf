@@ -110,12 +110,53 @@
 // or one that lacks it) has for its documents the FixedDocument parts of
 // the archive, those its table of content types declares so and those
 // named .fdoc, read in the order the archive stores them, and the
-// document says so (input.stream_damaged). A package whose lists name no
-// page before their damage, or without the list of its documents and
-// with no FixedDocument part that lists a page, is refused with
-// ErrMalformed; one whose lists the limit on decompressed bytes cuts,
-// with ErrLimitExceeded. The relationships of the package must be sound,
-// and so must its table of content types in a whole archive; a cut
+// document says so (input.stream_damaged). A package whose list of
+// documents is read to its end and leads to no fixed document that it
+// holds (it is empty, names none, or names only parts that are not
+// there), or is of another kind, has them for its documents in the same
+// way, and the document says so (input.repaired). A package whose lists
+// name no page before their damage, or without the list of its
+// documents and with no FixedDocument part that lists a page, is
+// refused with ErrMalformed; one whose lists the limit on decompressed bytes cuts,
+// with ErrLimitExceeded. A package whose relationships (_rels/.rels) do
+// not lead to the part that lists its documents (an archive cut before
+// them, as writers often store them last, a package without them, or
+// relationships that break off or name no fixed representation) is read
+// by that part all the same: the first part its table of content types
+// declares a FixedDocumentSequence, else the first named .fdseq, else by
+// the FixedDocument parts as above; the document says which
+// (input.repaired). The core properties, which the relationships name
+// too, are found the same way, by their content type or else by their
+// name (.psmdcp), and read, the document saying how they were found;
+// when several parts have the type or the name, nothing says which
+// holds them, none is read and that is said. The format is then
+// FormatOpenXPS when the root element of the first list read declares
+// that namespace its default. Relationships that are whole, name no
+// fixed representation and no part of an XPS document, and name the
+// main part of a document of another kind (an Office document, a Visio
+// drawing, a 3MF model, a NuGet package's manifest), by the type of a
+// relationship or by the content type of the part they lead to, say
+// what the package is, and it is not read by the names of its parts; a
+// relationship of any other type, the core or extended properties, a
+// thumbnail, signatures or a type that nothing knows, says nothing of
+// what it is. The type of a relationship is compared in small letters,
+// without white space or a slash after it and with http for https, and
+// a fixed representation named so is read and said (input.repaired).
+// Relationships of the package that break off after they
+// name that part are read up to the damage (input.stream_damaged). A zip
+// archive in which none of this finds a document is read as a PDF file,
+// which a zip archive can hold unpacked, and when it is none either it
+// is refused as a zip archive that holds no XPS document:
+// ErrUnsupported, or ErrMalformed when the archive is cut short. So is
+// a whole archive in which nothing but the name or the content type of
+// a part says XPS and no page is found by it; a part that lists
+// documents or pages and has the root element of one says XPS, and
+// such a package with no page is a malformed XPS document. The message
+// says what is
+// the case: no relationships part, relationships that name no fixed
+// representation, the main part of a document of another kind, or
+// parts that lead to no page. The
+// table of content types must be sound in a whole archive; a cut
 // archive's table is read up to the cut, and a package without one is
 // read by the relationships and references that lead to its parts and
 // by their names, and says so (input.repaired). A resource
@@ -130,7 +171,12 @@
 // limit.exceeded. Text in a font that the package lacks is read all the
 // same, with WarnFontUnreadable. The envelope of an encrypted package,
 // which a document under rights management is in, is refused with
-// ErrUnsupported and what it is.
+// ErrUnsupported and what it is. A package with an encrypted zip member
+// that the document is not read without (its table of content types,
+// its relationships, a list of its documents or of its pages) is
+// refused with ErrUnsupported too: the archive is whole, and zip
+// encryption is not read. A page that is such a member is a part with
+// part.failed.
 //
 // The paths of a page are followed as those of a PDF page are: the thin
 // boxes and lines that run along its axes are the rules of tables, and
@@ -551,7 +597,11 @@
 // document says so (input.repaired, info); so is a date of the packet
 // (xmp:CreateDate, xmp:ModifyDate, as "createdate", "modifydate"), and
 // one of the core properties of an XPS document (dcterms:created,
-// dcterms:modified, as "created", "modified"). The
+// dcterms:modified, as "created", "modified"). When an XPS document was
+// last printed (cp:lastPrinted) is in Extra["printed"] as the file
+// writes it, with the same warning when it is not a date that can be
+// read, and the dc:identifier of its core properties in
+// Extra["identifier"]; their cp:version is not read. The
 // metadata packet (XMP) adds to it. Its lists of authors (dc:creator)
 // and of keywords (dc:subject) are the authors and the keywords, an
 // entry for each item as the file declares it, unless the information
@@ -921,7 +971,20 @@
 //	                          decoded to its end, or its XML could not
 //	                          be read to its end; the message says which,
 //	                          and where and why, and what was read
-//	                          before it is used; a warning. In an
+//	                          before it is used; a warning. Also the
+//	                          ToUnicode stream of a font, named by its
+//	                          object number where it has one, that could
+//	                          not be decoded, or not to its end (what
+//	                          was decoded before the damage is read), or
+//	                          that decodes and holds no CMap: the text
+//	                          of the codes it gives none is read as that
+//	                          of a font without the stream. Also the
+//	                          CMap stream that is the encoding of a
+//	                          composite font and could not be decoded
+//	                          (the message says how its codes were
+//	                          read), or not to its end. One of the two
+//	                          cut at the limit for one stream is
+//	                          limit.exceeded. In an
 //	                          XPS document, also a part that is damaged
 //	                          or missing (see above)
 //	input.ambiguous           the file had to be read by scanning and
@@ -1053,7 +1116,9 @@
 // PDF, including one without pages; ErrPasswordRequired and
 // ErrWrongPassword; ErrKeyRequired for a file encrypted for a
 // certificate that no key of Options.Keys opens; ErrUnsupported for an
-// encryption this package does not have; ErrLimitExceeded for input larger than MaxInputBytes;
+// encryption this package does not have, for an XPS package with an
+// encrypted zip member that the document is not read without, and for
+// a zip archive that holds no XPS document and is no PDF file; ErrLimitExceeded for input larger than MaxInputBytes;
 // ErrNoPartsSelected. A file that can be read in part is not an error:
 // a page that cannot be read is a part with part.failed, in its place.
 package gofastpdf

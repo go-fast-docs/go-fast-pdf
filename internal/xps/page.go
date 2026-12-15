@@ -104,14 +104,15 @@ type PageInfo struct {
 	// Spent is set when the limit on decompressed bytes was reached
 	// while the page was read.
 	Spent bool
-	// External are the elements of the page that name a resource
-	// outside the package, a resource dictionary or an image, each once.
-	// Nothing is fetched.
-	External []Place
-	// Doctypes are the document type declarations with an internal
+	// External counts the elements that name a resource outside the
+	// package, a resource dictionary or an image, in the parts read for
+	// the page, by part, as Doctypes counts declarations: an element of
+	// a part read more than once counts once. Nothing is fetched.
+	External Externals
+	// Doctypes counts the document type declarations with an internal
 	// subset passed over in the parts read for the page (doctype.go), by
-	// their places.
-	Doctypes []Place
+	// part.
+	Doctypes Doctypes
 	// Links are the links of the page and Anchors the places on it that
 	// the document lists as addressable, when they are asked for.
 	Links   []Link
@@ -292,34 +293,16 @@ type reader struct {
 	// the elements nested past the bounds, read by flat.
 	alts, deep int
 
-	// external is what goes to PageInfo.External, and seen its places.
-	external []Place
-	seen     map[Place]bool
+	// external is what goes to PageInfo.External.
+	external Externals
 }
 
-// Place is an element of a part of the package, or a document type
-// declaration in one: the part's name and an offset in it that is the
-// element's or the declaration's own, the offset just past the
-// element's start tag (Scanner.Offset at its Start token) or where the
-// declaration starts. An element read for several pages, in a part they
-// share, is one place.
-type Place struct {
-	Part   string
-	Offset int64
-}
-
-// outside notes the element known by offset at in the part being read
-// (Place), which names a resource outside the package.
+// outside notes the element known by offset at in the part being read,
+// the offset just past its start tag (Scanner.Offset at its Start
+// token), which names a resource outside the package. An element read
+// for several pages, in a part they share, is counted once (Externals).
 func (r *reader) outside(at int64) {
-	p := Place{Part: r.name, Offset: at}
-	if r.seen[p] {
-		return
-	}
-	if r.seen == nil {
-		r.seen = map[Place]bool{}
-	}
-	r.seen[p] = true
-	r.external = append(r.external, p)
+	r.external.note(r.name, at)
 }
 
 // ReadPage reads page i of the document into a page of positioned
@@ -342,14 +325,14 @@ func (d *Document) ReadPage(i int, opts extract.Options, res *extract.Result, w 
 		info.limit = max(opts.MaxDecodedBytes, -1)
 	}
 	// What the page declares of its elements, before they are read.
-	marks, marksDamaged, relsDamaged := d.marks(name, &w.s, info)
+	marks, marksDamaged, relsDamaged := d.marks(name, &w.s, info, opts.Stop)
 	info.Marks, w.marks = marks, marks
 	closer, err := d.scan(name, &w.s, &pageOptions, info)
 	if err != nil {
 		if errors.Is(err, opc.ErrNotFound) {
 			return fmt.Errorf("%w: the document names a page %q that the package does not have", gofastcore.ErrMalformed, d.pkg.Label(name))
 		}
-		return fmt.Errorf("%w: %v", gofastcore.ErrMalformed, err)
+		return fmt.Errorf("%w: %v", unread(err), err)
 	}
 	defer closer.Close()
 	fx := extract.NewFixed(opts, res)
