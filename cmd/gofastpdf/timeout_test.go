@@ -100,7 +100,7 @@ func TestSharedFlagHelp(t *testing.T) {
 	help = strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
 		"-timeout duration the longest one file may take, with the files embedded in it; one that takes longer fails, and the next is read (0: no limit) (default 30s)",
-		"-max-decoded-bytes int decompressed bytes read from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)",
+		"-max-decoded-bytes int decompressed bytes read from a file and the files embedded in it (0: the default, 1 GiB and 8 times the size of the file; -1: no limit)",
 		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)",
 		"-quiet say nothing about files that were read; failures are still reported",
 		"-version print the version and exit",

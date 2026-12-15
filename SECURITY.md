@@ -150,12 +150,20 @@ that the limits bound, but for the names above. A service should set
 `MaxInputBytes` to what it is willing to hold, pass a context with a deadline, and bound the number of files
 it reads at once.
 
+Two defaults grow with the size of the file, so that a large file that is full of text or of pictures is read
+whole: `MaxDecodedBytes`, 1 GiB and 8 times its bytes, and `MaxTextBytes`, 256 MiB and 8 times its bytes. A
+hostile file gains by it too: one of 100 MB may have 1.87 GB (1.75 GiB) decoded, where it was 1.07 GB (1 GiB). The
+dearest content tried, pages of text in tables with ruled lines, all drawn from one stream of 39 KB, takes
+1.37, 2.74 and 5.14 seconds of processor time for 32, 64 and 128 MiB decoded, so about 70 seconds for 1.87 GB if it goes
+on so (about 40 for 1 GiB), shared by the cores. A service that reads files from strangers sets both limits
+itself, beside the deadline.
+
 Limits of `gofastcore.Limits`, set through `Options.Limits`:
 
 | Limit | Default | What happens at the limit |
 |---|---|---|
 | `MaxInputBytes` | 1 GiB | `ErrLimitExceeded`, before the input is read |
-| `MaxDecodedBytes` | 1 GiB | The document ends before the page that would pass it, with `limit.exceeded`. Counted in page order: the content of each page and what it draws, each font's CMaps and program once, with the first page that uses it, each object stream whole and once, with the first page that uses it (or, read for no page, when it is first used: one that does not fit what is left then is not read), and 280 bytes for each page of the page tree. One page decodes no more than 512 MiB, nor more than the limit, and the pages read side by side no more than what is left of it together. The first page of a document that is not attached to another is read as far as the limit goes, with `limit.exceeded` on it, rather than leave the document with no part. A content stream that the limit cuts is read up to the cut, and the warning gives the bytes read; a font that decodes nothing when it is loaded (one of the standard 14 with no program, or one whose program is read only where its text needs it) takes no room and is still used, while one that decodes anything is not loaded once the page has used its limit, and neither its text nor any after it is read |
+| `MaxDecodedBytes` | 1 GiB and 8 times the size of the file | The document ends before the page that would pass it, with `limit.exceeded`. Counted in page order: the content of each page and what it draws, each font's CMaps and program once, with the first page that uses it, each object stream whole and once, with the first page that uses it (or, read for no page, when it is first used: one that does not fit what is left then is not read), and 280 bytes for each page of the page tree. One page decodes no more than 512 MiB, nor more than the limit, and the pages read side by side no more than what is left of it together. The first page of a document that is not attached to another is read as far as the limit goes, with `limit.exceeded` on it, rather than leave the document with no part. A content stream that the limit cuts is read up to the cut, and the warning gives the bytes read; a font that decodes nothing when it is loaded (one of the standard 14 with no program, or one whose program is read only where its text needs it) takes no room and is still used, while one that decodes anything is not loaded once the page has used its limit, and neither its text nor any after it is read |
 | `MaxTextBytes` | 256 MiB and 8 times the size of the file | The titles of the outline, the names of the parts, and for every block its text and 128 bytes are counted. The page that reaches the limit is cut before the block that does not fit, with `limit.exceeded`; nothing after it is read and attached files are listed only. The pages after it that were already being read add nothing, neither warnings nor attached files. Before a page is laid out, its text with 128 bytes for each piece of it is held to the limit: a page that passes it is cut there, with `limit.exceeded`, and ends the document. The pages read side by side hold no more of such text together than the limit, besides the first of them |
 | `MaxParts` | none | The first pages of the range are returned, with `limit.exceeded` |
 | `MaxDepth` | 4 | Attached files further down are listed and not extracted |

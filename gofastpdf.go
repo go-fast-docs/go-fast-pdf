@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -32,9 +33,27 @@ const (
 	// DefaultMaxInputBytes is the largest input read.
 	DefaultMaxInputBytes = 1 << 30
 	// DefaultMaxDecodedBytes is the most that the streams of one
-	// document may decode to, taken together.
+	// document may decode to, taken together, besides 8 bytes for each
+	// byte of the file: the default grows with the file.
 	DefaultMaxDecodedBytes = 1 << 30
 )
+
+// decodedPerInputByte is what the default limit on decoded bytes grows by
+// for each byte of the file, as that on text does (gofastcore's
+// Limits.TextLimit).
+const decodedPerInputByte = 8
+
+// defaultDecoded returns the default of Limits.MaxDecodedBytes for a file
+// of size bytes: DefaultMaxDecodedBytes and 8 times size, or the largest
+// int64 where that does not fit in one. The limit is there for a small
+// file that stands for far more than it is, and a large one full of
+// pictures is none: a report of 404 MiB needs more than 1 GiB for them.
+func defaultDecoded(size int64) int64 {
+	if size = max(size, 0); size > (math.MaxInt64-DefaultMaxDecodedBytes)/decodedPerInputByte {
+		return math.MaxInt64
+	}
+	return DefaultMaxDecodedBytes + decodedPerInputByte*size
+}
 
 // maxStreamBytes is the most one stream may decode to, unless the limit
 // on all of them together is lower.

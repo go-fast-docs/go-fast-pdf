@@ -230,7 +230,7 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 	if err := checkSize(int64(len(data)), opts); err != nil {
 		return nil, err
 	}
-	budget := gofastcore.ResolveLimit(opts.Limits.MaxDecodedBytes, DefaultMaxDecodedBytes)
+	budget := gofastcore.ResolveLimit(opts.Limits.MaxDecodedBytes, defaultDecoded(int64(len(data))))
 	stream := e.MaxStreamBytes
 	if stream <= 0 {
 		stream = maxStreamBytes
@@ -553,7 +553,7 @@ func (f *File) newState() *state {
 // happens to be read.
 func (f *File) begin(ctx context.Context) (context.Context, *state) {
 	st := &state{f: f, images: map[string]bool{}, embedded: gofastcore.DecodeBudgetFrom(ctx) != nil}
-	ctx, st.dec = gofastcore.WithDecodeBudget(ctx, f.opts.Limits, DefaultMaxDecodedBytes)
+	ctx, st.dec = gofastcore.WithDecodeBudget(ctx, f.opts.Limits, defaultDecoded(f.size))
 	st.budget = st.dec.Left()
 	ctx, st.text = gofastcore.WithTextBudgetFor(ctx, f.opts.Limits, f.size)
 	d := f.describe()

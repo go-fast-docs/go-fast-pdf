@@ -720,8 +720,9 @@
 //     gofastcore.ErrNoPartsSelected. File.Page gives any page.
 //
 //   - Limits: MaxInputBytes (default 1 GiB) is checked before the input
-//     is read. MaxDecodedBytes (default 1 GiB) bounds what the streams
-//     of a document decode to, taken together and counted in page
+//     is read. MaxDecodedBytes (default 1 GiB and 8 times the size of
+//     the file) bounds what the streams of a document decode to, taken
+//     together and counted in page
 //     order: the document ends before the page that would exceed it.
 //     Fonts, object streams and the pages of the page tree count
 //     against it too, and the pages read side by side decode no more
