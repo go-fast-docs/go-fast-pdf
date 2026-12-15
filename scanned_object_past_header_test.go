@@ -55,8 +55,9 @@ func TestScannedFileWithAHeaderInItsTitle(t *testing.T) {
 }
 
 // A file with more objects that are not closed at the next header than
-// are read further says, as a warning, that content of theirs may be
-// lost; the same for any number of workers.
+// are read further says that the bound left content of theirs out
+// (limit.exceeded: a bound of the work, no fault of the file); the same
+// for any number of workers.
 func TestScannedFileWithMoreUnclosedObjectsThanAreReadFurther(t *testing.T) {
 	var tail strings.Builder
 	for i := range 4200 {
@@ -78,7 +79,7 @@ func TestScannedFileWithMoreUnclosedObjectsThanAreReadFurther(t *testing.T) {
 		var said []string
 		for _, w := range doc.Warnings {
 			if strings.Contains(w.Message, "not closed where the next object begins") {
-				if w.Code != gofastcore.WarnInputRepaired || w.Severity != gofastcore.SeverityWarning || !strings.Contains(w.Message, "content of theirs may be lost") {
+				if w.Code != gofastcore.WarnLimitExceeded || w.Severity != gofastcore.SeverityError || !strings.Contains(w.Message, "what they have after it is left out") {
 					t.Errorf("%d workers: %v", workers, w)
 				}
 				said = append(said, w.Message)

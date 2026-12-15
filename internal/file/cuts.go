@@ -29,9 +29,6 @@ type Bound struct {
 	// something of the file that is not as the format has it, read all
 	// the same, nothing left out. Its warning is input.repaired, info.
 	Repair bool
-	// Lossy is set, with Repair, for what was read all the same but may
-	// have had more than was read: its warning is input.repaired, warning.
-	Lossy bool
 }
 
 type cutCount struct {
@@ -91,11 +88,7 @@ func (c *Cuts) Warnings() []gofastcore.Warning {
 	for _, k := range keys {
 		cc := c.by[k]
 		if cc.bound.Repair {
-			severity := gofastcore.SeverityInfo
-			if cc.bound.Lossy {
-				severity = gofastcore.SeverityWarning
-			}
-			out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: severity,
+			out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
 				Message: cc.bound.Message(cc.n, cc.bytes)})
 			continue
 		}

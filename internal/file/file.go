@@ -175,6 +175,9 @@ type core struct {
 	// before its last page (PagesCut).
 	pagesCut bool
 	rec      recovery
+	// bounds are the places that the cross-reference data gives, in
+	// order: where an object it leads to ends at the latest (parseAtCut).
+	bounds tableBounds
 	// ends is where the endstream keywords of the file are, found when a
 	// stream first has to be ended by its keyword (rawBounds).
 	ends endstreams
@@ -293,7 +296,8 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 	f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
 		"the cross-reference data is unusable; the objects were found by scanning the file")
 	if f.rec.spent {
-		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputRepaired, fmt.Sprintf(
+		// A bound of the work, and no fault of the file: limit.exceeded.
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
 			"the scan of the file for its objects read more than %d times its size, and was ended there: the file is read by what was found, and objects of it may not have been found", scanWork))
 	}
 	return f.finish(), nil
@@ -960,9 +964,10 @@ type faults struct {
 	// it was read as far as there (parseBounded): it does not close
 	// where an object ends, anywhere in the file.
 	short bool
-	// lost: as short, and where it closes was not looked for, the file
-	// having more such objects than are read past the next header
-	// (File.closes): what it has past that header is not in it.
+	// lost: as short, in a file read by scanning, and where it closes was
+	// not looked for, the file having more such objects than are read
+	// past the next header (File.closes): what it has past that header is
+	// not in it (limit.exceeded).
 	lost bool
 }
 
@@ -989,24 +994,26 @@ func (x faults) note(r *Record, num int64) {
 	}
 }
 
-// boundObjShort counts the objects of a file read by scanning that have
-// a string, an array or a dictionary that is not closed where the next
-// object of the file begins, and that do not close where an object
-// ends anywhere after it (File.closes). Such an object is read as far
-// as the next object: what follows is that object, and no part of this
-// one. That is said, with how many (input.repaired).
+// boundObjShort counts the objects that have a string, an array or a
+// dictionary that is not closed where the next object begins: in a file
+// read by scanning, objects that do not close where an object ends
+// anywhere after it either (File.closes); in a file read by its
+// cross-reference data, objects not closed where the next place of that
+// data begins (parseByTable). Such an object is read as far as the next
+// object: what follows is that object, and no part of this one. That is
+// said, with how many (input.repaired).
 var boundObjShort = &Bound{Key: "objshort", Repair: true, Message: func(n, _ int64) string {
 	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the next object begins; they were read as far as there (%d objects)", n)
 }}
 
-// boundObjLost counts the objects of a file read by scanning that are
-// not closed where the next object begins, and for which where they
-// close was not looked for: the file has more such objects than are
-// read past the next one (pastTimes, pastObjects). They are read as far
-// as the next object, and may have had more: that is said as a warning,
-// with how many (input.repaired).
-var boundObjLost = &Bound{Key: "objlost", Repair: true, Lossy: true, Message: func(n, _ int64) string {
-	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the next object begins, and this file has more of them than are read further; they were read as far as there, and content of theirs may be lost (%d objects)", n)
+// boundObjLost counts the objects found by scanning that are not closed
+// where the next object begins, and for which where they close was not
+// looked for: the file has more such objects than are read past the
+// next one (pastTimes, pastObjects). They are read as far as the next
+// object, and may have had more. That is a bound of the work, and no
+// fault of the file: limit.exceeded, with how many.
+var boundObjLost = &Bound{Key: "objlost", Message: func(n, _ int64) string {
+	return fmt.Sprintf("objects found by scanning that are not closed where the next object begins are read past it within a bound (twice the size of the file, 4,096 objects); those past the bound were read as far as the next object, and what they have after it is left out (%d objects)", n)
 }}
 
 // boundObjSkipped counts the objects that have, inside an array or a
@@ -1022,20 +1029,31 @@ var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, p
 // numbered num, rather than counting it: that it had more elements than
 // maxElems, and was cut there, and where bytes of it were read past.
 //
-// An object ends where the header of the next one begins, at the
-// latest, unless it closes further on as an object does (parseBounded):
-// in a file read by scanning, and in one read by its cross-reference
-// data. An object that opens a string and never closes it was read to
-// the end of the file when a table led to it, and a file of them cost
-// their number times its size.
+// An object ends where it closes, or where the next object begins,
+// whichever comes first: an object that opens a string and never closes
+// it was read to the end of the file when a table led to it, and a file
+// of them cost their number times its size. Where the next object
+// begins is known in three ways:
 //
-// Where the next header begins is known from a scan of the file, which
-// a file with sound objects does not need: an object that is closed
-// within longObject bytes, and holds nothing that reads as a header, is
-// closed before the next header, and is read as it stands. The first
-// object that is not makes the scan (heads); from then on every object
-// is read by it. What an object is does not depend on which was read
-// first: the two ways give the same.
+//   - In a file read by scanning, it is the next header the scan found
+//     (parseBounded), and an object not closed there is read on when it
+//     closes further on (closes).
+//   - In a file read by its cross-reference data, it is the next place
+//     that data gives (bounds): text that reads as a header inside an
+//     object, in a string of it, is no object of the file and does not
+//     end it, whatever other objects of the file are. An object is cut
+//     only where it is not closed by the next place the data names.
+//   - While the cross-reference data is still read, there are no places
+//     to go by, and a cross-reference stream is read as in a file read by
+//     scanning (heads).
+//
+// The places of the cross-reference data are put in order once, for the
+// first object that is not closed within longObject bytes, holds what
+// reads as a header, or has white space and its header not alone before
+// it (tableBounds): a file whose objects are all closed, with no such
+// text in them, does not need them, and its objects are read as they
+// stand. What an object is does not depend on which was read first: an
+// object read as it stands is closed before the next place.
 func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
 		return f.parseBounded(offset, want, len(f.data)) // the error of that
@@ -1048,10 +1066,67 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 		}
 		return f.parseBounded(offset, want, end)
 	}
-	// The offset is one the cross-reference data gives: white space or
-	// a comment can come before the header there, and the header is
-	// what the parser reads as one. Where it is, is where its keyword
-	// is: the next header is the first that begins after that.
+	if f.objs == nil {
+		return f.parseWhileXRef(offset, want)
+	}
+	if !f.bounds.built.Load() {
+		end := int(min(int64(len(f.data)), offset+longObject))
+		v, num, found, pos, kw, err := f.parseFrom(offset, want, end)
+		if err != nil {
+			return v, num, found, err
+		}
+		if !found.short && (pos < end || end == len(f.data)) && f.alone(offset, kw) &&
+			!headerWithin(f.data, int64(kw), pos, f.limits.MaxObjects) {
+			return v, num, found, nil
+		}
+		f.bounds.build(f)
+	}
+	return f.parseByTable(offset, want)
+}
+
+// parseByTable reads the object at an offset that the cross-reference
+// data gives, as far as it closes or the next place of that data at the
+// latest (tableBounds). An object whose header stands alone after white
+// space at offset ends at the next place where the header of the object
+// that the data names there stands so: a place that leads elsewhere,
+// into an object, does not end the objects before it. Any other object
+// ends at the next place that the data gives at all. Not closed there,
+// it is read as far as there, and that is said (input.repaired). The end
+// of the file is no such place.
+func (f *File) parseByTable(offset int64, want int64) (syntax.Value, int64, faults, error) {
+	kw, ok := f.keywordAt(offset)
+	if !ok {
+		return f.parseBounded(offset, want, len(f.data)) // the error of that
+	}
+	b := &f.bounds
+	end := b.after(b.offs, int(kw), len(f.data))
+	if f.alone(offset, int(kw)) {
+		end = b.after(b.heads, int(kw), len(f.data))
+	}
+	v, num, found, pos, err := f.parseTo(offset, want, end)
+	b.parsed.Add(int64(pos) - offset)
+	if end >= len(f.data) {
+		found.short = false // the end of the file is no bound
+	}
+	return v, num, found, err
+}
+
+// alone reports whether the header of the object read at offset, whose
+// keyword obj is at kw, begins after nothing but white space there, and
+// is a header as the scan finds them (headerAt).
+func (f *File) alone(offset int64, kw int) bool {
+	at := skipWhite(f.data, int(offset))
+	k, ok := headerKeyword(f.data, at, f.limits.MaxObjects)
+	return ok && k == kw
+}
+
+// parseWhileXRef reads an object while the cross-reference data is
+// read: a cross-reference stream, or an object it refers to. There are
+// no places of that data to end it by yet: one that is not closed within
+// longObject bytes, or holds what reads as a header, ends where the next
+// header that a scan of the file finds begins, and is read past it as in
+// a file read by scanning (parseBoundedAt).
+func (f *File) parseWhileXRef(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
 	var keyword int64
 	if !f.rec.scanned.Load() {
 		end := int(min(int64(len(f.data)), offset+longObject))
@@ -1100,10 +1175,11 @@ func (f *File) keywordAt(offset int64) (int64, bool) {
 }
 
 // longObject is how far an object of a file read by its cross-reference
-// data is read before the file is scanned for the headers of its
-// objects (parseAtCut): an object that is not closed by then is either
-// very long or not closed at all, and where the next header begins
-// says which.
+// data is read before the places of that data are put in order
+// (parseAtCut), or, while that data is read, the file is scanned for the
+// headers of its objects (parseWhileXRef): an object that is not closed
+// by then is either very long or not closed at all, and where the next
+// object begins says which.
 const longObject = 1 << 20
 
 // parseBounded is parseAtCut of an object that ends at end at the

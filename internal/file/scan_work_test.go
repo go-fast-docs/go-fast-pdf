@@ -181,7 +181,7 @@ func TestScanEndedAtItsBound(t *testing.T) {
 	for round := range 3 {
 		f, work := open()
 		ws := warned(f, said)
-		if len(ws) != 1 || ws[0].Code != gofastcore.WarnInputRepaired || ws[0].Severity != gofastcore.SeverityWarning ||
+		if len(ws) != 1 || ws[0].Code != gofastcore.WarnLimitExceeded || ws[0].Severity != gofastcore.SeverityError ||
 			!strings.Contains(ws[0].Message, "9 times its size") || !strings.Contains(ws[0].Message, "objects of it may not have been found") {
 			t.Fatalf("said %v; want one warning that the scan was ended at 9 times the size of the file", f.Warnings())
 		}

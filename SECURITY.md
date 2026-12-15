@@ -59,25 +59,29 @@ The library
     streams), the parsing of those that have one, and the look at objects that are not closed where the next
     begins. The bound is enforced: a file made to take more (objects that each say they are all four, around
     others that are not closed: 16.3 times is the most such a file was made to take) has the scan ended
-    there. It is then read by what was found, and the document says, as a warning (`input.repaired`), that
-    objects of it may not have been found. A file as writers damage them takes about 7 times.
+    there. It is then read by what was found, and the document says (`limit.exceeded`) that objects of it
+    may not have been found. A file as writers damage them takes about 7 times.
   - The scan for an object that usable cross-reference data gets wrong or does not name, made once: at
     most 11 times its size (6.0 is the most a file was made to take).
   - After that, reading every object once: at most 8 times its size (2.4 is the most a file was made to
     take). An object that is read again, because it is numbered beyond what the cross-reference data covers
     and is not kept, costs what it holds again.
 
-  An object is parsed no further than the next object, unless it is not closed there and closes further on
-  as an object does (a string can hold what reads as the header of an object): it is then read to where it
-  closes. What is parsed past the next object is bounded for the file, by twice its size and by 4,096
-  objects, used in file order; past that, objects are read as far as the next object, and the document
-  says, as a warning, that content of theirs may be lost. This holds for a file read by scanning and for one
-  read by its cross-reference data. An object that usable cross-reference data leads to, and that opens a
-  string, an array or a dictionary and never closes it, was parsed to the end of the file, and a file of
-  many of them cost their number times its size (8,000 in 534 KB: 1.3 seconds on one core). A file read by
-  its cross-reference data is scanned for where its objects begin, once, when an object of it is first found
-  not closed within 1 MiB, or holding what reads as the header of an object; a file whose objects are
-  closed, with no such text in them, is not scanned and is read as before.
+  An object found by scanning is parsed no further than the next object, unless it is not closed there and
+  closes further on as an object does (a string can hold what reads as the header of an object): it is then
+  read to where it closes. What is parsed past the next object is bounded for the file, by twice its size
+  and by 4,096 objects, used in file order; past that, objects are read as far as the next object, and the
+  document says what the bound left out (`limit.exceeded`). An object that usable cross-reference data leads
+  to ends where it closes, or at the latest where the next place that data gives begins: for an object whose
+  header stands alone after white space, the next place where the header of the object the data names there
+  stands so; for any other, the next place at all. Text that reads as a header inside an object ends
+  nothing, and a closed object is read whole, whatever the other objects of the file are. One that is not
+  closed there is read as far as there (`input.repaired`). Such objects, never closed, were parsed to the
+  end of the file, and a file of many of them cost their number times its size (8,000 in 534 KB: 1.3
+  seconds on one core); reading every object that the data leads to now parses the file twice at most
+  (once, for objects whose headers stand alone). The places are put in order once, when an object is
+  first found not closed within 1 MiB, holding what reads as a header, or with something other than white
+  space before its header; a file whose objects are closed, with no such text in them, does not need them.
 
   One cost is not bounded by the size of the file. The objects inside an object stream have no headers:
   one that opens a string, an array or a dictionary and never closes it is parsed to the end of the decoded
@@ -133,6 +137,7 @@ Bounds that are fixed:
 |---|---|
 | Objects in a file | 8,388,607, the most the format allows. The table of where they are is no longer than 65,536 entries or eight times the entries the file gives, whichever is more; an object numbered beyond it is kept by itself |
 | Where the `endstream` keywords are, kept for a file with a stream whose `/Length` is wrong or missing | 4 bytes for each 256 bytes of the file (8 in a file of 4 GiB or more): 1/64 of its size, whatever it holds. Nothing in a file whose lengths are right |
+| The places of the cross-reference data, put in order when an object needs them | 16 bytes for each object of the table while they are made, and 16 at most after |
 | Where the objects begin, kept for a file that was scanned | 4 bytes for each object header (8 in a file of 4 GiB or more), for the first 65,536 headers of the file or one for each 32 bytes of it, whichever is more: 1/8 of its size at most, or 256 KiB. Past them, where the next object begins is found by searching the file from the object. While the file is scanned, 24 bytes for each header it has, in a list made at that length, are held and then released: three times the size of a file of nothing but the shortest headers |
 | Values of the arrays and dictionaries of one object, keys included | `MaxDecodedBytes` divided by 64 bytes, and 65,536 at least; past it the object is cut, with `limit.exceeded` |
 | Objects of one object stream | What its header holds: an object stream whose /N says more is read for the numbers it has, and decoded no further than `MaxDecodedBytes` allows |

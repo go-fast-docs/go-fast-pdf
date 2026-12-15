@@ -22,7 +22,7 @@ func warned(f *File, part string) []gofastcore.Warning {
 
 const (
 	saidShort = "is not closed where the next object begins; they were read as far as there"
-	saidLost  = "content of theirs may be lost"
+	saidLost  = "what they have after it is left out"
 )
 
 // A string can hold what reads as the header of an object. In a file
@@ -117,8 +117,8 @@ func headerInString(n, pad int) string {
 
 // What is parsed past the next header is bounded for the file: twice
 // its size, and 4,096 objects. Objects past the bound are read as far
-// as the next header, and the file says, as a warning, that content of
-// theirs may be lost. Which objects those are depends on the file
+// as the next header, and the file says that the bound left content of
+// theirs out (limit.exceeded). Which objects those are depends on the file
 // alone: on their order in it, and not on the order they are asked for.
 func TestScannedObjectsPastTheBound(t *testing.T) {
 	// More objects than are read past the next header.
@@ -152,7 +152,7 @@ func TestScannedObjectsPastTheBound(t *testing.T) {
 			t.Errorf("%s: %d objects read whole, want %d", order, whole, pastObjects)
 		}
 		ws := warned(f, saidLost)
-		if len(ws) != 1 || ws[0].Code != gofastcore.WarnInputRepaired || ws[0].Severity != gofastcore.SeverityWarning || !strings.HasSuffix(ws[0].Message, fmt.Sprintf("(%d objects)", 100)) {
+		if len(ws) != 1 || ws[0].Code != gofastcore.WarnLimitExceeded || ws[0].Severity != gofastcore.SeverityError || !strings.HasSuffix(ws[0].Message, fmt.Sprintf("(%d objects)", 100)) {
 			t.Errorf("%s: said %v, want one warning for 100 objects", order, ws)
 		}
 		if ws := warned(f, saidShort); len(ws) != 0 {

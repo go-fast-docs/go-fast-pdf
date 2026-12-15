@@ -122,11 +122,11 @@ func TestScannedObjectEndsAtTheNext(t *testing.T) {
 	}
 }
 
-// A file read by its cross-reference data whose objects are sound is
-// not scanned: an object that is closed, and holds nothing that reads
-// as a header, is closed before the next header wherever that is. An
-// object that holds such text is read whole as it was, and the file is
-// scanned for it: where the next header begins says how it is read
+// A file read by its cross-reference data is not scanned: an object
+// that is closed, and holds nothing that reads as a header, is closed
+// before the next object wherever that is. An object that holds such
+// text is read whole as it was: the places of the table, put in order
+// for it, say where the next object begins
 // (TestObjectsByTableEndAtTheNext).
 func TestObjectByTableWithNoScan(t *testing.T) {
 	f := open(t, doc(nil, "one").Bytes())
@@ -142,8 +142,8 @@ func TestObjectByTableWithNoScan(t *testing.T) {
 	if got := string(f.Object(int64(n)).Data); got != "a string that holds 5 0 obj in it" {
 		t.Errorf("object %d is %q", n, got)
 	}
-	if !f.rec.scanned.Load() {
-		t.Error("an object that holds what reads as a header: the file was not scanned for its headers")
+	if f.rec.scanned.Load() || !f.bounds.built.Load() {
+		t.Errorf("an object that holds what reads as a header: scanned %v, the places of the table in order %v", f.rec.scanned.Load(), f.bounds.built.Load())
 	}
 	if ws := append(warned(f, saidShort), warned(f, saidLost)...); len(ws) != 0 {
 		t.Errorf("said %v of an object that is closed", ws)

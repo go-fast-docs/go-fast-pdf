@@ -925,19 +925,13 @@
 //	                          the message counts the objects and the
 //	                          places. Objects have a string, an
 //	                          array or a dictionary that is not closed
-//	                          where the
-//	                          next object begins nor, as an object
-//	                          ends, anywhere after, and were read as
-//	                          far as there; the message counts them.
-//	                          All of these at severity info. At
-//	                          severity warning: the file has more such
-//	                          objects than are read past the next one
-//	                          (twice its size, 4,096 objects), and
-//	                          content of those left may be lost; or the
-//	                          scan of a file whose cross-reference data
-//	                          is unusable read more than 16 times its
-//	                          size and was ended there, and objects of
-//	                          the file may not have been found. Also, at
+//	                          where the next object begins (found by
+//	                          scanning: nor, as an object ends, anywhere
+//	                          after; led to by the cross-reference data:
+//	                          where the next place it gives begins),
+//	                          and were read as far as there; the
+//	                          message counts them. All of these at
+//	                          severity info. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
 //	                          of the rules of XML, and the document type
@@ -1064,6 +1058,11 @@
 // limit.exceeded, an error, reports what a limit cut of the output: of
 // the Limits, and of the fixed bounds of this package that SECURITY.md
 // lists, such as the annotations read on a page or the length of a name.
+// Two bound the work of objects found by scanning: those not closed
+// where the next object begins are read past it for twice the size of
+// the file and 4,096 objects, and what is past that is left out of the
+// others; the scan of a file whose cross-reference data is unusable ends
+// at 16 times its size, and objects of the file may not have been found.
 // It is given once for each limit, on the part or the document that was
 // cut, with a count ("names longer than 1024 bytes were cut there (2
 // names, 600 bytes left out)"). A bound on what is used only inside the

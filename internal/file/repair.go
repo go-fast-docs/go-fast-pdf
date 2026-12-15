@@ -459,26 +459,39 @@ func (f *File) endsAt(pos int) bool {
 // digits follow white space, white space, and the keyword obj on its
 // own.
 func headerAt(data []byte, at, maxObjects int) bool {
+	_, ok := headerKeyword(data, at, maxObjects)
+	return ok
+}
+
+// headerKeyword is headerAt, and returns where the keyword obj of the
+// header is.
+func headerKeyword(data []byte, at, maxObjects int) (int, bool) {
+	_, kw, ok := headerParts(data, at, maxObjects)
+	return kw, ok
+}
+
+// headerParts is headerKeyword, and returns the number of the object.
+func headerParts(data []byte, at, maxObjects int) (num int64, kw int, ok bool) {
 	if at < 0 || at >= len(data) || at > 0 && syntax.IsRegular(data[at-1]) {
-		return false
+		return 0, 0, false
 	}
-	i, num := at, int64(0)
+	i := at
 	for i < len(data) && data[i] >= '0' && data[i] <= '9' {
 		if i-at >= 10 {
-			return false // the ten digits before the white space follow a digit
+			return 0, 0, false // the ten digits before the white space follow a digit
 		}
 		num = num*10 + int64(data[i]-'0')
 		i++
 	}
 	if i == at || num <= 0 || num >= int64(maxObjects) {
-		return false
+		return 0, 0, false
 	}
 	sep := i
 	for i < len(data) && syntax.IsSpace(data[i]) {
 		i++
 	}
 	if i == sep {
-		return false
+		return 0, 0, false
 	}
 	gen := i
 	for i < len(data) && data[i] >= '0' && data[i] <= '9' {
@@ -487,16 +500,19 @@ func headerAt(data []byte, at, maxObjects int) bool {
 	// A generation of more than five digits is read by its last five,
 	// which then follow a digit and no white space.
 	if i == gen || i-gen > 5 {
-		return false
+		return 0, 0, false
 	}
 	sep = i
 	for i < len(data) && syntax.IsSpace(data[i]) {
 		i++
 	}
 	if i == sep || !syntax.HasPrefixAt(data, i, "obj") {
-		return false
+		return 0, 0, false
 	}
-	return i+3 >= len(data) || !syntax.IsRegular(data[i+3])
+	if i+3 < len(data) && syntax.IsRegular(data[i+3]) {
+		return 0, 0, false
+	}
+	return num, i, true
 }
 
 // headerWithin reports whether the header of an object begins after
@@ -983,13 +999,11 @@ func (f *File) index() error {
 }
 
 // heads makes sure that where the headers of the objects of the file
-// begin is known (rec.scan): by a scan of the file, made for the first
-// object that is not closed within longObject bytes, or that holds
-// what reads as a header (parseAtCut). A file read by its
-// cross-reference data whose objects are all closed, with no such
-// text in them, is never scanned. The error is that of a reading given
-// up: nothing is kept then, and the next reader that needs the scan
-// makes it.
+// begin is known (rec.scan): by a scan of the file, made, while the
+// cross-reference data is read, for the first object that is not
+// closed within longObject bytes, or that holds what reads as a header
+// (parseWhileXRef). The error is that of a reading given up: nothing is
+// kept then, and the next reader that needs the scan makes it.
 func (f *File) heads() error {
 	if f.rec.scanned.Load() {
 		return nil

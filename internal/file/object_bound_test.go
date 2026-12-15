@@ -54,10 +54,9 @@ func byTableLed(bodies []string, lead string) []byte {
 // Objects that a sound cross-reference table leads to, and that each
 // open a string and never close it, were each read to the end of the
 // file: 8,000 of them in 534 KB took 1.3 s, their number times the
-// size of the file. An object ends where the next one begins, in a
-// file read by its table as in one read by scanning: what reading all
-// of them costs is a few times the size of the file, the scan that
-// finds where the objects begin included.
+// size of the file. An object ends where the next that the table names
+// begins: reading all of them parses the file once, and nothing scans
+// it.
 func TestUnclosedObjectsByTableCostTheSizeOfTheFile(t *testing.T) {
 	for _, n := range []int{2000, 8000, 32000} {
 		bodies := make([]string, n)
@@ -82,27 +81,22 @@ func TestUnclosedObjectsByTableCostTheSizeOfTheFile(t *testing.T) {
 				t.Fatalf("%d objects: object %d is %.60q (%d bytes), want %.60q (%d bytes)", n, 10+i, got, len(got), want, len(want))
 			}
 		}
-		// The two passes for the headers; then each object as far as
-		// the next header, once to look at it in file order and once to
-		// read it; and twice the size of the file for the first of
-		// them, which are looked at further (pastTimes).
-		const most = 2 + 2 + pastTimes
-		if work := f.rec.scan.work(); work > int64(most*len(data))+longObject {
-			t.Errorf("%d objects: a file of %d bytes, and %d bytes parsed and searched; want at most %d times its size", n, len(data), work, most)
+		// Each object as far as the next: the file once.
+		if parsed := f.bounds.parsed.Load(); parsed > int64(len(data)) || f.rec.scan.work() != 0 || f.rec.scanned.Load() {
+			t.Errorf("%d objects: a file of %d bytes, %d bytes parsed by the places of the table, %d for a scan; want the size of the file at most, and no scan", n, len(data), parsed, f.rec.scan.work())
 		}
 		short, lost := warned(f, saidShort), warned(f, saidLost)
-		if len(short) != 1 || len(lost) != 1 {
-			t.Errorf("%d objects: said %v and %v; want both said once", n, short, lost)
+		if len(short) != 1 || !strings.HasSuffix(short[0].Message, fmt.Sprintf("(%d objects)", n-1)) || len(lost) != 0 {
+			t.Errorf("%d objects: said %v and %v; want %d objects not closed where the next begins, and nothing lost", n, short, lost, n-1)
 		}
 	}
 }
 
 // What an object is does not depend on which objects were read before
-// it. A file read by its table is scanned for the headers of its
-// objects when an object is first found not closed, or holding what
-// reads as a header; the objects read before that were read as they
-// stand, and those after it by where the next header begins. The two
-// ways give the same.
+// it. The places that the table gives are put in order when an object
+// is first found not closed, or holding what reads as a header; the
+// objects read before that were read as they stand, and those after it
+// by the next place of the table. The two ways give the same.
 func TestObjectsByTableEndAtTheNext(t *testing.T) {
 	long := strings.Repeat("0123456789abcde\n", longObject/16+10)
 	bodies := []string{
@@ -196,25 +190,26 @@ func TestObjectsByTableEndAtTheNext(t *testing.T) {
 	if v := f.Object(15); v.Kind != syntax.Array || len(v.List) != 3 {
 		t.Errorf("object 15 is %v", v)
 	}
-	// One that closes, and does not end there as an object does, is
-	// read as far as what reads as a header in it.
-	if got := text(7, "A"); got != "closed, and then what is no end of an object " {
+	// One that closes before the next object, and holds what reads as a
+	// header, is whole: what reads as a header ends nothing.
+	if got := text(7, "A"); got != "closed, and then what is no end of an object 7 0 obj text" {
 		t.Errorf("object 17 /A is %q", got)
 	}
-	// A number that is the first of a header is no number of the
-	// object before.
-	if v := f.Object(18); !v.IsNull() {
-		t.Errorf("object 18 is %v", v)
+	// The table puts object 19 inside the number that object 18 is
+	// (1219 0 obj): no header stands alone there, and the number is
+	// read as it is written, as it was before objects were bounded.
+	if v, ok := f.Object(18).Integer(); !ok || v != 1219 {
+		t.Errorf("object 18 is %v", f.Object(18))
 	}
-	if ws := warned(f, saidShort); len(ws) != 1 || !strings.HasSuffix(ws[0].Message, "(3 objects)") {
-		t.Errorf("said %v; want 3 objects not closed where the next begins", ws)
+	if ws := warned(f, saidShort); len(ws) != 1 || !strings.HasSuffix(ws[0].Message, "(2 objects)") {
+		t.Errorf("said %v; want 2 objects not closed where the next begins", ws)
 	}
 }
 
 // The cross-reference data can lead to a comment or to white space
 // before the header of an object, as some writers make it: the object
-// is the one the parser reads there, and ends where the header after
-// its own begins, whatever the comment says.
+// is the one the parser reads there, and ends where the table puts the
+// object after it, whatever the comment says.
 func TestObjectsByTableAfterAComment(t *testing.T) {
 	bodies := []string{
 		"<< /Sound true >>\nendobj\n",
@@ -232,10 +227,7 @@ func TestObjectsByTableAfterAComment(t *testing.T) {
 			t.Fatalf("lead %q: the file is read by scanning", lead)
 		}
 		got := fmt.Sprintf("%v|%q|%q|%d|%v", f.Object(10).Has("Sound"), f.Object(11).Data, f.Object(12).Get("Title").Data, len(f.Object(13).List), f.Object(14).Has("Last"))
-		// What reads as a header ends the object before, in a comment
-		// too: the scan does not know comments.
-		rest, _, _ := strings.Cut(lead, "77 0 obj")
-		if want := `true|"never closed\n` + strings.ReplaceAll(rest, "\n", `\n`) + `"|"as written in 9 0 obj of the old file"|3|true`; got != want {
+		if want := `true|"never closed\n"|"as written in 9 0 obj of the old file"|3|true`; got != want {
 			t.Errorf("lead %q: the objects are %s, want %s", lead, got, want)
 		}
 		if ws := warned(f, "the cross-reference data is wrong about some objects"); len(ws) != 0 {
@@ -247,42 +239,24 @@ func TestObjectsByTableAfterAComment(t *testing.T) {
 	}
 }
 
-// The scan for where the objects of a file read by its table begin is
-// given up when the reader's function says so: the object is not kept,
-// nor the scan, and it is not looked for as one that the table is wrong
-// about. The next reader makes the scan and has the object.
-func TestHeadsOfAFileByTableGivenUp(t *testing.T) {
+// A file read by its table is not scanned for where its objects begin:
+// the places of the table say it. Nothing asks the reader's function,
+// nothing is given up, and the object is kept.
+func TestHeadsOfAFileByTableNotScanned(t *testing.T) {
 	bodies := make([]string, 3000)
 	for i := range bodies {
 		bodies[i] = fmt.Sprintf("(object %d is a string that is never closed\n", 10+i)
 	}
-	data := byTable(bodies)
-	gone := fmt.Errorf("given up")
-	for _, after := range []int{0, 1, 3} {
-		f, err := Open(data, Limits{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, calls := f.View(), 0
-		v.StopBy(stopFunc(func() error {
-			if calls++; calls > after {
-				return gone
-			}
-			return nil
-		}))
-		if got := v.Object(500); !got.IsNull() || !v.GaveUp() {
-			t.Errorf("given up at call %d: the reader has %.40v, gave up: %v", after+1, got, v.GaveUp())
-		}
-		if f.objs[500].Load() != nil || f.rec.built.Load() {
-			t.Errorf("given up at call %d: the object is kept: %v; the file was scanned for an object the table is wrong about: %v",
-				after+1, f.objs[500].Load() != nil, f.rec.built.Load())
-		}
-		if ws := warned(f, "the cross-reference data is wrong"); len(ws) != 0 {
-			t.Errorf("given up at call %d: said %v", after+1, ws)
-		}
-		next := f.View()
-		if got := string(next.Object(500).Data); next.GaveUp() || got != bodies[490][1:] {
-			t.Errorf("given up at call %d: the next reader has %q, gave up: %v", after+1, got, next.GaveUp())
-		}
+	f, err := Open(byTable(bodies), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, calls := f.View(), 0
+	v.StopBy(stopFunc(func() error { calls++; return fmt.Errorf("given up") }))
+	if got := string(v.Object(500).Data); got != bodies[490][1:] || v.GaveUp() || calls != 0 {
+		t.Errorf("the reader has %q, gave up: %v, asked %d times", got, v.GaveUp(), calls)
+	}
+	if f.objs[500].Load() == nil || f.rec.built.Load() || f.rec.scanned.Load() {
+		t.Errorf("kept: %v; scanned: %v, %v", f.objs[500].Load() != nil, f.rec.built.Load(), f.rec.scanned.Load())
 	}
 }
