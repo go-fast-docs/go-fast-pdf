@@ -215,7 +215,8 @@ func TestFilterBombs(t *testing.T) {
 	} {
 		var out []byte
 		var err error
-		n := pdftest.AllocBytes(func() { out, err = run() })
+		var n uint64
+		collectorOff(func() { n = pdftest.AllocBytes(func() { out, err = run() }) })
 		if !errors.Is(err, ErrTruncated) || len(out) != limit {
 			t.Errorf("%s: %d bytes, error %v", name, len(out), err)
 		}

@@ -5,6 +5,8 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -246,6 +248,9 @@ func TestStreamData(t *testing.T) {
 // Names and strings without escapes must point into the input.
 func TestNoCopyForPlainTokens(t *testing.T) {
 	src := []byte("/Name (string) keyword 12 0 R 1.5 true")
+	// With the collector off, which then cannot add to the count.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	allocs := testing.AllocsPerRun(100, func() {
 		p := NewParser(src, 0, 0)
 		for {
