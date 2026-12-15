@@ -1391,7 +1391,8 @@ const keepAfter = 4
 // (objSlot.weigh). An object parsed for the keepAfter-th time that would
 // pass it is kept as any other, and parsed again when it is let go, as
 // before keepAfter: that takes a file whose objects needed again and
-// again weigh more than 16 MiB parsed.
+// again weigh more than 16 MiB parsed. The nodes of a number tree that
+// are kept without their arrays are within it (NumberTree.short).
 const pinTimes = 4
 
 // pin reserves w bytes of what may be kept for the rest of the reading,
@@ -1421,8 +1422,14 @@ type objSlot struct {
 }
 
 func (f *File) object(num int64, depth int) syntax.Value {
+	return f.read(num, f.slot(num, depth))
+}
+
+// slot returns object num as it is kept, or as it is parsed now, which f
+// does not note yet (read); nil for one that f cannot read.
+func (f *File) slot(num int64, depth int) *objSlot {
 	if num <= 0 || depth > 8 || f.stoppedNow() {
-		return syntax.Value{}
+		return nil
 	}
 	var cell *objCell
 	far := false
@@ -1444,7 +1451,7 @@ func (f *File) object(num int64, depth int) syntax.Value {
 			if ok && f.objs != nil {
 				f.farCells.LoadOrStore(num, &objCell{})
 			}
-			return f.read(num, s)
+			return s
 		}
 		cell, far = c.(*objCell), true
 	} else if f.objs != nil {
@@ -1453,7 +1460,7 @@ func (f *File) object(num int64, depth int) syntax.Value {
 	}
 	if cell != nil {
 		if cached := cell.slot.Load(); cached != nil {
-			return f.read(num, cached)
+			return cached
 		}
 	}
 	s, err := f.parseObject(num, depth)
@@ -1461,18 +1468,18 @@ func (f *File) object(num int64, depth int) syntax.Value {
 		// The reading was given up: what the object is is not known,
 		// and nothing is kept, nor said. The reader throws away what it
 		// read (GaveUp).
-		return syntax.Value{}
+		return nil
 	}
 	if err != nil {
 		// The object stream it is in is not used: nothing is kept, for
 		// another reader may use it.
 		f.Warn(gofastcore.SeverityWarning, "pdf.object_unreadable", fmt.Sprintf("object %d: %v", num, err))
-		return syntax.Value{}
+		return nil
 	}
 	// What was read through a view that was given up is not kept: an
 	// object can be null, or cut, because a scan it needed was ended.
 	if cell == nil || f.GaveUp() {
-		return f.read(num, s)
+		return s
 	}
 	// An object parsed for the keepAfter-th time is kept for the rest
 	// of the reading: one that every page refers to, and that is let go
@@ -1483,7 +1490,7 @@ func (f *File) object(num int64, depth int) syntax.Value {
 			if !cell.slot.CompareAndSwap(nil, s) {
 				f.pinned.Add(-w) // another reader kept it first
 			}
-			return f.read(num, s)
+			return s
 		}
 		// Past pinTimes: kept as any other object, below.
 	}
@@ -1509,7 +1516,7 @@ func (f *File) object(num int64, depth int) syntax.Value {
 			f.letGo.Store(false)
 		}
 	}
-	return f.read(num, s)
+	return s
 }
 
 // parseObject reads object num as the cross-reference data, or else the

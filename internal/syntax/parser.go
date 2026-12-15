@@ -446,6 +446,7 @@ func (p *Parser) array(i, depth int) error {
 	if depth >= p.maxDepth {
 		return ErrTooDeep
 	}
+	p.stack[i].N = int64(p.pos)
 	p.pos++ // the opening bracket
 	base := p.open()
 	for {

@@ -41,9 +41,8 @@ import (
 // structure is what is read of a document's structure tree once. A page
 // reads the tree through its view of the file (on).
 type structure struct {
-	f          *file.File
-	parentTree syntax.Value
-	roles      map[string]string
+	f     *file.File
+	roles map[string]string
 	// ids is set when the tree lists identifiers of elements.
 	ids bool
 	// root is the object number of the tree's root.
@@ -55,6 +54,7 @@ type structure struct {
 // with what reading it read (file.File.Record), which each page that
 // uses it notes.
 type structMemo struct {
+	parentTree file.NumberTree
 	// The grids of the tables, read once each (tables.go).
 	mu    sync.Mutex
 	grids map[int64]gridMemo
@@ -97,10 +97,11 @@ func newStructure(f *file.File, catalog syntax.Value) *structure {
 	both := &struct {
 		s structure
 		m structMemo
-	}{s: structure{f: f, parentTree: root.Get("ParentTree"), root: file.RefNumber(catalog.Get("StructTreeRoot"))}}
+	}{s: structure{f: f, root: file.RefNumber(catalog.Get("StructTreeRoot"))}}
 	s := &both.s
 	s.structMemo = &both.m
-	if !f.Resolve(s.parentTree).IsDict() {
+	s.parentTree.Root = root.Get("ParentTree")
+	if !f.Resolve(s.parentTree.Root).IsDict() {
 		return nil
 	}
 	s.ids = !f.Resolve(root.Get("IDTree")).IsNull()
@@ -189,7 +190,7 @@ func (s *structure) pageTags(p *file.Page, limits *file.Cuts) ([]tag, *treePage)
 	if !ok {
 		return nil, nil
 	}
-	elems := f.Resolve(findNumber(f, s.parentTree, key)).Elems()
+	elems := f.Resolve(s.parentTree.Find(f, key)).Elems()
 	if len(elems) == 0 {
 		return nil, nil
 	}
@@ -400,48 +401,6 @@ func (w *walker) begins(el syntax.Value, child int64, mcid int, page int64) bool
 	}
 	n, ok := item.Integer()
 	return ok && n == int64(mcid) && page != 0 && file.RefNumber(pg) == page
-}
-
-// findNumber looks one key up in a number tree: each node says which
-// keys its branches hold, and the keys of a leaf are sorted.
-func findNumber(f *file.File, root syntax.Value, key int64) syntax.Value {
-	node := f.Resolve(root)
-	for depth := 0; depth < 32 && node.IsDict(); depth++ {
-		if list := f.Resolve(node.Get("Nums")).Elems(); len(list) > 1 {
-			lo, hi := 0, len(list)/2
-			for lo < hi {
-				mid := (lo + hi) / 2
-				k, ok := f.Resolve(list[2*mid]).Integer()
-				switch {
-				case !ok:
-					return syntax.Value{}
-				case k == key:
-					return list[2*mid+1]
-				case k < key:
-					lo = mid + 1
-				default:
-					hi = mid
-				}
-			}
-			return syntax.Value{}
-		}
-		var next syntax.Value
-		for _, kid := range f.Resolve(node.Get("Kids")).Elems() {
-			k := f.Resolve(kid)
-			limits := f.Resolve(k.Get("Limits")).Elems()
-			if len(limits) != 2 {
-				continue
-			}
-			first, ok1 := f.Resolve(limits[0]).Integer()
-			last, ok2 := f.Resolve(limits[1]).Integer()
-			if ok1 && ok2 && key >= first && key <= last {
-				next = kid
-				break
-			}
-		}
-		node = f.Resolve(next)
-	}
-	return syntax.Value{}
 }
 
 // clipText cuts text at a character boundary to at most n bytes.
