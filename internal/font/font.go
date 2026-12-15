@@ -34,7 +34,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf16"
@@ -478,7 +477,7 @@ func Lookup(f *file.File, ref syntax.Value) (*Font, bool) {
 // the font notes (file.File.Use): the font is the same whoever parsed
 // it.
 type cacheEntry struct {
-	once sync.Once
+	once file.Once
 	done atomic.Bool
 	ok   bool
 	rec  *file.Record
@@ -526,16 +525,24 @@ func LoadParsed(f *file.File, ref syntax.Value) (_ *Font, parsed bool) {
 		}
 	}
 	e := v.(*cacheEntry)
-	e.once.Do(func() {
+	e.once.Do(func() bool {
 		e.rec = f.Record(func(f *file.File) {
 			if dict := f.Resolve(ref); dict.Kind == syntax.Dict {
 				parseInto(&e.font, f, dict, num)
 				e.ok = true
 			}
 		})
+		if f.GaveUp() {
+			e.ok, e.font = false, Font{}
+			return false
+		}
 		e.done.Store(true)
 		parsed = true
+		return true
 	})
+	if !e.done.Load() {
+		return nil, false // given up: another reader may be reading it now
+	}
 	f.Use(e.rec)
 	return e.get(), parsed
 }

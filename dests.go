@@ -35,7 +35,7 @@ type destMemo struct {
 	allRec, oldRec *file.Record
 	// byPart holds the named destinations by the part they have a place
 	// on, read once (anchors.go).
-	namedOnce sync.Once
+	namedOnce file.Once
 	byPart    map[int][]named
 	namedRec  *file.Record
 }
@@ -93,6 +93,9 @@ func (d *destinations) lookup(name string) syntax.Value {
 				return true
 			})
 		})
+		if f.GaveUp() {
+			return syntax.Value{} // not kept
+		}
 		d.all = all
 	}
 	f.Use(d.allRec)
@@ -111,6 +114,9 @@ func (d *destinations) lookup(name string) syntax.Value {
 				}
 			}
 		})
+		if f.GaveUp() {
+			return syntax.Value{} // not kept
+		}
 		d.old = old
 	}
 	f.Use(d.oldRec)

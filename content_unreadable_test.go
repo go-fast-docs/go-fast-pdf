@@ -69,6 +69,10 @@ func TestContentStreamThatIsNullOrMissing(t *testing.T) {
 		{"6 0 R", ""}, // an empty array
 		{"99 0 R", fmt.Sprintf(missing, "99")},
 		{"7 0 R", fmt.Sprintf(missing, "7")}, // deleted
+		// The file has the object, with nothing in it: in the table, and
+		// as only a scan finds it.
+		{"10 0 R", "a content stream of the page, object 10, could not be read: the object is empty"},
+		{"11 0 R", "a content stream of the page, object 11, could not be read: the object is empty"},
 		{"[4 0 R 98 0 R 99 0 R 98 0 R]", fmt.Sprintf(missing, "98") + " (the first of 3 such, of the 4 that the page names)"},
 		{"[1 0 R 99 0 R]", "a content stream of the page, object 1, could not be read: the object is not a stream (dictionary) (the first of 2 such, of the 2 that the page names)"},
 	} {
@@ -84,6 +88,8 @@ func TestContentStreamThatIsNullOrMissing(t *testing.T) {
 		offs[5] += 3
 		obj(6, "[]")
 		obj(8, fmt.Sprintf("<< /Type /ObjStm /N 1 /First 4 /Length %d >>\nstream\n%s\nendstream", len(inStream), inStream))
+		obj(10, "")
+		obj(11, "")
 		table := b.Len()
 		b.WriteString("xref\n0 9\n")
 		for n := range 9 {
@@ -93,7 +99,8 @@ func TestContentStreamThatIsNullOrMissing(t *testing.T) {
 				b.WriteString("0000000000 65535 f \n")
 			}
 		}
-		fmt.Fprintf(&b, "trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", table)
+		fmt.Fprintf(&b, "10 1\n%010d 00000 n \n", offs[10])
+		fmt.Fprintf(&b, "trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", table)
 		d, err := gofastpdf.Extract(context.Background(), bytes.NewReader(b.Bytes()), int64(b.Len()), nil)
 		if err != nil || len(d.Parts) != 1 {
 			t.Fatalf("%v, %v", d, err)

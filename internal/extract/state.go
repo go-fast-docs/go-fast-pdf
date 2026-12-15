@@ -179,6 +179,9 @@ func optionalContent(f *file.File) *ocConfig {
 			cfg.off[file.RefNumber(ref)] = true
 		}
 	})
+	if f.GaveUp() {
+		return cfg // not kept
+	}
 	actual, _ := f.Cache.LoadOrStore(ocKey{}, &ocEntry{cfg: cfg, rec: rec})
 	e := actual.(*ocEntry)
 	f.Use(e.rec)

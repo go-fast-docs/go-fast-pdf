@@ -76,6 +76,9 @@ func (s *structure) grid(n int64) *tableGrid {
 	m, ok := s.grids[n]
 	if !ok {
 		m.rec = s.f.Record(func(f *file.File) { m.grid = s.on(f).readGrid(n) })
+		if s.f.GaveUp() {
+			return nil // not kept
+		}
 		if s.grids == nil {
 			s.grids = map[int64]gridMemo{}
 		}
