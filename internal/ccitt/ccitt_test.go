@@ -131,6 +131,50 @@ func TestShortAndDamaged(t *testing.T) {
 	}
 }
 
+// A row has at most two changes for each of its pixels: runs of no pixels
+// take it no further, and kept without a bound they made a few KB of
+// compressed data take 11 bytes of memory for each byte decoded.
+func TestRunsOfNoPixels(t *testing.T) {
+	// coded packs codes written as 0 and 1.
+	coded := func(codes string) []byte {
+		out := make([]byte, (len(codes)+7)/8)
+		for i := range codes {
+			out[i/8] |= (codes[i] - '0') << (7 - i%8)
+		}
+		return out
+	}
+	const white0, black0, white1, black1, white8 = "00110101", "0000110111", "000111", "010", "10011"
+	const horizontal = "001"
+	pair := white0 + black0
+	for _, c := range []struct {
+		name, codes string
+		k           int
+		want        byte // the row of 8 pixels, a 1 bit black; 0 where it is damaged
+	}{
+		{"a change at each pixel", strings.Repeat(white1+black1, 4), 0, 0b01010101},
+		{"a change at each pixel, black first", white0 + strings.Repeat(black1+white1, 4), 0, 0b10101010},
+		{"a run of none before each pixel", strings.Repeat(pair+white1+black1, 4), 0, 0b01010101},
+		{"runs of none without end", strings.Repeat(pair, 1000) + white1 + black1 + white8, 0, 0},
+		{"pairs of none", strings.Repeat(horizontal+pair, 2) + horizontal + white1 + black1 + "1", -1, 0b01000000},
+		{"pairs of none without end", strings.Repeat(horizontal+pair, 1000) + horizontal + white1 + black1 + "1", -1, 0},
+	} {
+		out, n, err := Decode(coded(c.codes), Params{K: c.k, Columns: 8, BlackIs1: true}, 1)
+		if c.want != 0 && (err != nil || n != 1 || out[0] != c.want) || c.want == 0 && err != ErrDamaged {
+			t.Errorf("%s: %d rows, %08b, %v", c.name, n, out, err)
+		}
+		d := decoder{r: reader{data: coded(c.codes)}, cols: 8}
+		var cur []int
+		if c.k == 0 {
+			cur, _ = d.row1D(nil)
+		} else {
+			cur, _ = d.row2D([]int{8, 8, 8}, nil)
+		}
+		if len(cur) > 2*8+6 {
+			t.Errorf("%s: %d changes in a row of 8 pixels", c.name, len(cur))
+		}
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	names, _ := filepath.Glob("testdata/*.bin")
 	for _, name := range names {

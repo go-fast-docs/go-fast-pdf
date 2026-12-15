@@ -153,13 +153,19 @@ func (d *decoder) endsOfLine() int {
 	return n
 }
 
+// tooMany reports whether a row has more changes of colour than any coder
+// writes: one for each of its pixels, and as many again for runs of no
+// pixels between them. Runs of no pixels take the row no further, so
+// without this bound a row is as long as the data that codes it.
+func (d *decoder) tooMany(cur []int) bool { return len(cur) > 2*d.cols+4 }
+
 // row1D reads a row coded by its runs, white first, and appends where
 // its colour changes to cur.
 func (d *decoder) row1D(cur []int) ([]int, bool) {
 	a0, white := 0, true
 	for a0 < d.cols {
 		run, ok := d.run(white)
-		if !ok {
+		if !ok || d.tooMany(cur) {
 			return cur, false
 		}
 		a0 = min(a0+run, d.cols)
@@ -214,7 +220,7 @@ func (d *decoder) row2D(ref, cur []int) ([]int, bool) {
 			a0 = a1
 			white = !white
 		}
-		if d.r.over() {
+		if d.r.over() || d.tooMany(cur) {
 			return cur, false
 		}
 	}
