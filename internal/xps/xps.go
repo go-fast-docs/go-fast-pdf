@@ -40,42 +40,130 @@ const (
 
 // otherMain are the types of the relationships by which a package of
 // another kind names its main part: an Office document (as ECMA-376
-// has it, transitional and strict), a Visio drawing, a 3MF model. A
-// package whose relationships are whole and name one of these and no
-// fixed representation is that kind of document, whatever parts it
-// holds besides, and no XPS document (RelsOther).
+// has it, transitional and strict), a Visio drawing, a 3MF model, a
+// NuGet package's manifest. They are compared as normType writes them.
+//
+// The rule they are for: a package whose relationships are whole, name
+// no fixed representation, and lead to the main part of a document of
+// another kind, by one of these types (whatever it names) or to a part
+// it holds with the content type of such a main part (otherMainContent),
+// is that kind of document, and no XPS document: it is not read by the
+// names or the types of its parts (RelsOther, RelsElsewhere). It is so
+// only when none of its relationships leads to a part of an XPS document
+// (leadsToXPS), by the part's content type or its root element: real
+// XPS content is never refused by this rule. A relationship of any other
+// type says nothing of what the package is: the core and extended
+// properties, a thumbnail, digital signatures, a type that nothing knows,
+// whatever it leads to. The table of content types and the relationship
+// parts are no parts (isPart).
 var otherMain = map[string]bool{
-	"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument": true,
-	"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument":             true,
+	"http://schemas.openxmlformats.org/officedocument/2006/relationships/officedocument": true,
+	"http://purl.oclc.org/ooxml/officedocument/relationships/officedocument":             true,
 	"http://schemas.microsoft.com/visio/2010/relationships/document":                     true,
 	"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel":                       true,
+	"http://schemas.microsoft.com/packaging/2010/07/manifest":                            true,
 }
 
-// ofPackage reports whether a relationship of the package is of a type
-// that a package of XPS has: one of XPS or of OpenXPS (the fixed
-// representation, a print ticket, a discard control), or one that the
-// Open Packaging Conventions define for any package (core properties,
-// the thumbnail, the origin of digital signatures).
-//
-// A package whose relationships are whole, name no fixed
-// representation, and lead by a relationship of any other type to a
-// part that the package holds, is what that relationship says, and no
-// XPS document (RelsElsewhere): it is not read by the names or the
-// types of its parts. A relationship to a part that the package does
-// not hold, or to something outside it, says nothing of what the
-// package holds, and such a package is read by them as one with no
-// relationships is.
-//
-// The types of otherMain were the whole of this rule, as a list of what
-// a package of another kind says. Types are compared here character by
-// character, as the names of XML namespaces are, so the type of an
-// Office document in capitals, or with a space or a slash after it, is
-// another type, and the list did not have it; neither had it the
-// types of a NuGet or a VSIX package. This rule does not depend on how
-// a type is written: what counts is that the part it names is there.
-func ofPackage(relType string) bool {
-	return strings.HasPrefix(relType, nsXPS+"/") || strings.HasPrefix(relType, nsOpenXPS+"/") ||
-		strings.HasPrefix(relType, "http://schemas.openxmlformats.org/package/2006/relationships/")
+// normType writes a relationship type for comparing it with those this
+// reader knows: in small letters, without white space or a slash after
+// it, and with http for https. A type is a URI, compared character by
+// character; a writer that gets its case or its scheme wrong still says
+// what it means, and the reading of one so written is said (LooseType).
+func normType(t string) string {
+	t = strings.ToLower(strings.TrimRight(strings.TrimSpace(t), "/"))
+	if rest, ok := strings.CutPrefix(t, "https://"); ok {
+		t = "http://" + rest
+	}
+	return t
+}
+
+// otherMainType reports whether a relationship type is one of otherMain.
+func otherMainType(t string) bool { return otherMain[normType(t)] }
+
+// fixedRepresentation returns the namespace of the format whose fixed
+// representation a relationship type is, nsXPS or nsOpenXPS, and "" for
+// another type: compared as normType writes them.
+func fixedRepresentation(t string) string {
+	switch normType(t) {
+	case nsXPS + "/fixedrepresentation":
+		return nsXPS
+	case nsOpenXPS + "/fixedrepresentation":
+		return nsOpenXPS
+	}
+	return ""
+}
+
+// otherMainContent reports whether a content type is that of the main
+// part of a document of another kind: an Office document or a Visio
+// drawing (their types end in .main+xml, or .main for a binary
+// workbook), a 3MF model.
+func otherMainContent(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	return strings.HasSuffix(ct, ".main+xml") || strings.HasSuffix(ct, ".main") ||
+		ct == "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+}
+
+// isPart reports whether the package holds name as a part: the table of
+// content types and the relationship parts are members of the archive,
+// and no parts (Open Packaging Conventions, ECMA-376 Part 2).
+func (d *Document) isPart(name string) bool {
+	lower := strings.ToLower(strings.TrimPrefix(name, "/"))
+	if lower == "[content_types].xml" || strings.HasSuffix(lower, ".rels") && (strings.HasPrefix(lower, "_rels/") || strings.Contains(lower, "/_rels/")) {
+		return false
+	}
+	return d.pkg.Has(name)
+}
+
+// xpsTypes are the content types of the parts of an XPS document that a
+// relationship leading to one shows the package to be one.
+var xpsTypes = map[string]bool{
+	typeFixedSequence: true,
+	typeFixedDocument: true,
+	"application/vnd.ms-package.xps-fixedpage+xml": true,
+}
+
+// leadsToXPS reports whether a relationship of the package leads to a
+// part of an XPS document that it holds: by the part's content type, or
+// else by its root element, a FixedDocumentSequence, a FixedDocument or
+// a FixedPage in the namespace of XPS or OpenXPS. Each part is looked at
+// once, and only as far as its root element.
+func (d *Document) leadsToXPS(rels []opc.Rel) bool {
+	seen := map[string]bool{}
+	var s xmlscan.Scanner
+	for i := range rels {
+		rel := &rels[i]
+		if rel.External || seen[rel.Target] || !d.isPart(rel.Target) {
+			continue
+		}
+		seen[rel.Target] = true
+		if xpsTypes[strings.ToLower(d.pkg.ContentType(rel.Target))] || d.xpsRoot(&s, rel.Target) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootOptions are the options a part is read with for its root element
+// only (xpsRoot): what comes before it is passed over, and not noted, as
+// the part is read again if it is read for the document.
+var rootOptions = xmlscan.Options{Spaces: spaces}
+
+// xpsRoot reports whether the root element of the part name is a list
+// of documents, a list of pages or a page of XPS or OpenXPS.
+func (d *Document) xpsRoot(s *xmlscan.Scanner, name string) bool {
+	closer, err := d.pkg.Scan(name, s, &rootOptions)
+	if err != nil {
+		return false
+	}
+	defer closer.Close()
+	for {
+		switch s.Next() {
+		case xmlscan.EOF:
+			return false
+		case xmlscan.Start:
+			return s.Is(spFixed, "FixedDocumentSequence") || s.Is(spFixed, "FixedDocument") || s.Is(spFixed, "FixedPage")
+		}
+	}
 }
 
 // The media types of the two formats.
@@ -179,16 +267,19 @@ const (
 	RelsUnread = "unread"
 	// RelsSilent: the part is read and names no fixed representation.
 	RelsSilent = "silent"
-	// RelsOther: the part is read, names no fixed representation, and
-	// names the main part of a document of another kind (otherMain).
+	// RelsOther: the part is read, names no fixed representation nor
+	// any part of an XPS document, and names the main part of a
+	// document of another kind (otherMain).
 	// Such a package is not opened; the value is that of a
 	// NoDocumentError only.
 	RelsOther = "other"
 	// RelsElsewhere: the part is read, names no fixed representation,
-	// and leads to a part that the package holds by a relationship
-	// that is none of XPS (ofPackage), in a package that has parts
-	// named or typed as those of an XPS document. Such a package is
-	// not opened; the value is that of a NoDocumentError only.
+	// leads to no part of an XPS document, and leads to a part that the
+	// package holds with the content type of the main part of a
+	// document of another kind (otherMainContent), in a package that
+	// has parts named or typed as those of an XPS document. Such a
+	// package is not opened; the value is that of a NoDocumentError
+	// only.
 	RelsElsewhere = "elsewhere"
 )
 
@@ -232,6 +323,11 @@ type Document struct {
 	// CoreSeveral is the number of parts that could be the core
 	// properties, when CoreBy is CoreSeveral.
 	CoreSeveral int
+	// LooseType is set when the relationship that names the fixed
+	// representation has its type written otherwise than the format
+	// has it, in other letters, with https, or with white space or a
+	// slash after it (normType): it is read as that type.
+	LooseType bool
 	// formatOpen is set while the format is not known (OpenXPS).
 	formatOpen bool
 	// rooted is set, while the package is opened, when a part that
@@ -396,7 +492,7 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	start, other, elsewhere := "", false, false
 	for i := range rels {
 		rel := &rels[i]
-		if otherMain[rel.Type] {
+		if otherMainType(rel.Type) {
 			// Whatever it names, in the package or outside it: the
 			// type says what the package is.
 			other = true
@@ -405,35 +501,35 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		if rel.External {
 			continue // nothing outside the package is a part of it
 		}
-		switch {
-		case rel.Type == nsXPS+"/fixedrepresentation" && start == "":
-			start = rel.Target
-		case rel.Type == nsOpenXPS+"/fixedrepresentation" && start == "":
-			start, d.OpenXPS = rel.Target, true
+		switch fixed := fixedRepresentation(rel.Type); {
+		case fixed != "" && start == "":
+			start, d.OpenXPS = rel.Target, fixed == nsOpenXPS
+			d.LooseType = rel.Type != fixed+"/fixedrepresentation"
 		case rel.Type == relCore && d.Core == "":
 			d.Core = rel.Target
-		case !ofPackage(rel.Type) && pkg.Has(rel.Target):
+		case d.isPart(rel.Target) && otherMainContent(pkg.ContentType(rel.Target)):
 			elsewhere = true
 		}
 	}
 	if start == "" {
-		if d.Rels == "" {
+		if d.Rels == "" && (other || elsewhere) && !d.leadsToXPS(rels) {
 			if other {
 				// The relationships are whole and say what the package
 				// is: a document of another kind. A part of it that is
 				// named as XPS names its parts does not make it one.
 				return nil, &NoDocumentError{Rels: RelsOther}
 			}
-			if elsewhere {
-				// They are whole, and lead to a part that the package
-				// holds by a relationship that is none of XPS: that is
-				// what the package says it is. Parts of it that are
-				// named or typed as those of an XPS document are not
-				// read in the place of what its relationships name.
-				if _, by := d.sequence(); by != StartNone || d.hasStored() {
-					return nil, &NoDocumentError{Rels: RelsElsewhere}
-				}
+			// They are whole, and lead to a part that the package
+			// holds with the content type of the main part of a
+			// document of another kind: that is what the package says
+			// it is. Parts of it that are named or typed as those of an
+			// XPS document are not read in the place of what its
+			// relationships name.
+			if _, by := d.sequence(); by != StartNone || d.hasStored() {
+				return nil, &NoDocumentError{Rels: RelsElsewhere}
 			}
+		}
+		if d.Rels == "" {
 			d.Rels = RelsSilent
 		}
 		start, d.StartBy = d.sequence()

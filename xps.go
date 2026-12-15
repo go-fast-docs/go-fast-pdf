@@ -105,7 +105,7 @@ func noDocument(err error) string {
 		xps.RelsMissing:   "it has no relationships part (_rels/.rels)",
 		xps.RelsSilent:    "its relationships (_rels/.rels) name no fixed representation",
 		xps.RelsOther:     "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind",
-		xps.RelsElsewhere: "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds by a relationship that is none of an XPS document; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that",
+		xps.RelsElsewhere: "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds with the content type of the main part of a document of another kind; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that",
 	}[e.Rels]
 	switch {
 	case e.Rels == xps.RelsOther, e.Rels == xps.RelsElsewhere:
@@ -323,6 +323,11 @@ func (f *File) fixedWarnings(outside xps.Externals, doctypes doctypeCounts) []go
 	if !pkg.Typed() {
 		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo,
 			"the package has no table of content types ([Content_Types].xml); its parts were read by the relationships and references that lead to them and by their names")
+	}
+	// A fixed representation named by a type written otherwise than the
+	// format has it.
+	if f.x.LooseType {
+		ws = repaired(ws, "the relationships of the package (_rels/.rels) name the fixed representation by a type written otherwise than the format has it (in other letters, with https, or with white space or a slash after it); it was read as that type")
 	}
 	// A package whose relationships do not lead to the part that lists
 	// its documents: how that part was found, or that there is none.

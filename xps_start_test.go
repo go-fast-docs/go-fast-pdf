@@ -376,23 +376,29 @@ func TestZipThatIsNoXPSDocumentSaysWhy(t *testing.T) {
 	}
 }
 
-// A package whose relationships are whole, name no fixed
-// representation and lead to a part that it holds, by a relationship
-// that is none of XPS, is what they say it is. It was read as an XPS
-// document by the names of its other parts unless the type of the
-// relationship was, to the letter, one of four: the type of an Office
-// document in capitals, or with a space or a slash after it, and the
-// types of other kinds of package, were not among them. A relationship
-// that leads to no part of the package, or outside it, says nothing of
-// what the package holds, and the package is read as it was.
+// A package whose relationships are whole and name no fixed
+// representation is a document of another kind, and is not read by the
+// names or the types of its parts, only when they lead to the main part
+// of a document of another kind, by the type of the relationship or by
+// the content type of the part, and to no part of an XPS document. The
+// third round of the review refused it for a relationship of any type
+// but those of XPS and of OPC to any part it holds: real XPS content was
+// refused for the fixed representation's type in other letters or with
+// https, for a relationship of a type that nothing knows to its list of
+// documents, a page or a font, for the core or extended properties in
+// the namespace of Office documents, and for a relationship to the
+// table of content types or to the relationships part itself.
 func TestXPSPartsInAPackageThatLeadsElsewhere(t *testing.T) {
 	extract := func(data []byte) (*gofastcore.Document, error) {
 		return gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), nil)
 	}
 	const (
 		office    = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
-		elsewhere = "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds by a relationship that is none of an XPS document; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that"
+		fixed     = "http://schemas.microsoft.com/xps/2005/06/fixedrepresentation"
+		elsewhere = "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds with the content type of the main part of a document of another kind; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that"
 		another   = "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind"
+		loose     = "name the fixed representation by a type written otherwise than the format has it"
+		docx      = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 	)
 	rel := func(kind, target, more string) string {
 		return fmt.Sprintf(`<Relationship Id="R0" Type="%s" Target="%s"%s/>`, kind, target, more)
@@ -401,28 +407,55 @@ func TestXPSPartsInAPackageThatLeadsElsewhere(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		rels string
-		want string // "" for a package that is read
+		// mainType gives /word/document.xml the content type of the
+		// main part of a Word document.
+		mainType bool
+		want     string // "" for a package that is read
+		repaired string // what input.repaired says of it, when read
 	}{
-		{"the type of an Office document", rel(office, "/word/document.xml", ""), another},
-		{"the same in capitals", rel(strings.ToUpper(office), "/word/document.xml", ""), elsewhere},
-		{"the same with a space after it", rel(office+" ", "/word/document.xml", ""), elsewhere},
-		{"the same with a slash after it", rel(office+"/", "/word/document.xml", ""), elsewhere},
-		{"the same, to a target outside the package", rel(office, "http://example.com/document.xml", ` TargetMode="External"`), another},
-		{"the manifest of a NuGet package", rel("http://schemas.microsoft.com/packaging/2010/07/manifest", "/word/document.xml", "") + core, elsewhere},
-		{"the manifest of a VSIX package", rel("http://schemas.microsoft.com/developer/vsx-schema/2011", "/word/document.xml", ""), elsewhere},
-		{"a type that nothing knows", rel("http://example.com/other", "/word/document.xml", ""), elsewhere},
-		// What says nothing of what the package holds.
-		{"a type that nothing knows, to a part that is not there", rel("http://example.com/other", "/Other.xml", ""), ""},
-		{"a type that nothing knows, to a target outside the package", rel("http://example.com/other", "http://example.com/word/document.xml", ` TargetMode="External"`), ""},
-		{"the core properties and the thumbnail of any package", core + `<Relationship Id="R2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="/word/document.xml"/>`, ""},
-		{"a fixed representation outside the package", rel("http://schemas.microsoft.com/xps/2005/06/fixedrepresentation", "http://example.com/FixedDocSeq.fdseq", ` TargetMode="External"`), ""},
+		{name: "the type of an Office document", rels: rel(office, "/word/document.xml", ""), want: another},
+		{name: "the same in capitals", rels: rel(strings.ToUpper(office), "/word/document.xml", ""), want: another},
+		{name: "the same with a space after it", rels: rel(office+" ", "/word/document.xml", ""), want: another},
+		{name: "the same with a slash after it", rels: rel(office+"/", "/word/document.xml", ""), want: another},
+		{name: "the same with https", rels: rel(strings.Replace(office, "http:", "https:", 1), "/word/document.xml", ""), want: another},
+		{name: "the same, to a target outside the package", rels: rel(office, "http://example.com/document.xml", ` TargetMode="External"`), want: another},
+		{name: "the manifest of a NuGet package", rels: rel("http://schemas.microsoft.com/packaging/2010/07/manifest", "/word/document.xml", "") + core, want: another},
+		{name: "a type that nothing knows, to the main part of a Word document", rels: rel("http://example.com/other", "/word/document.xml", ""), mainType: true, want: elsewhere},
+		// What says nothing of what the package is.
+		{name: "a type that nothing knows, to a part that is no main part", rels: rel("http://example.com/other", "/word/document.xml", "")},
+		{name: "the manifest of a VSIX package", rels: rel("http://schemas.microsoft.com/developer/vsx-schema/2011", "/word/document.xml", "")},
+		{name: "a type that nothing knows, to a part that is not there", rels: rel("http://example.com/other", "/Other.xml", "")},
+		{name: "a type that nothing knows, to a target outside the package", rels: rel("http://example.com/other", "http://example.com/word/document.xml", ` TargetMode="External"`)},
+		{name: "the core properties and the thumbnail of any package", rels: core + `<Relationship Id="R2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="/word/document.xml"/>`},
+		{name: "a fixed representation outside the package", rels: rel(fixed, "http://example.com/FixedDocSeq.fdseq", ` TargetMode="External"`)},
+		{name: "the core properties in the namespace of Office documents", rels: rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/metadata/core-properties", "/docProps/core.xml", "")},
+		{name: "the extended properties", rels: rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties", "/docProps/app.xml", "")},
+		{name: "a type that nothing knows, to the list of documents", rels: rel("http://example.com/other", "/FixedDocSeq.fdseq", "")},
+		{name: "a type that nothing knows, to a page", rels: rel("http://example.com/other", "/Documents/1/Pages/1.fpage", "")},
+		{name: "a type that nothing knows, to a font", rels: rel("http://example.com/other", xpstest.FontName, "")},
+		{name: "a type that nothing knows, to the table of content types", rels: rel("http://example.com/other", "/[Content_Types].xml", "")},
+		{name: "a type that nothing knows, to the relationships themselves", rels: rel("http://example.com/other", "/_rels/.rels", "")},
+		{name: "the main part of another kind, beside one to the list of documents", rels: rel(office, "/word/document.xml", "") + `<Relationship Id="R3" Type="http://example.com/other" Target="/FixedDocSeq.fdseq"/>`, mainType: true},
+		{name: "the type of an Office document, to the list of documents", rels: rel(strings.ToUpper(office), "/FixedDocSeq.fdseq", "")},
+		{name: "the type of an Office document, to a part whose root is a list of documents", rels: rel(office, "/Seq.bin", "")},
+		// The fixed representation in other letters or with https.
+		{name: "the fixed representation in other letters", rels: rel(strings.Replace(fixed, "xps", "XPS", 1), "/FixedDocSeq.fdseq", ""), repaired: loose},
+		{name: "the fixed representation in capitals", rels: rel(strings.ToUpper(fixed), "/FixedDocSeq.fdseq", ""), repaired: loose},
+		{name: "the fixed representation with https", rels: rel(strings.Replace(fixed, "http:", "https:", 1), "/FixedDocSeq.fdseq", ""), repaired: loose},
+		{name: "the fixed representation with a slash after it", rels: rel(fixed+"/", "/FixedDocSeq.fdseq", ""), repaired: loose},
 	} {
-		pkg := xpsOne(xpstest.XPS, "The page of the package.").Add("word/document.xml", []byte("<document/>")).Add("docProps/core.xml", []byte("<a/>"))
+		pkg := xpsOne(xpstest.XPS, "The page of the package.").Add("word/document.xml", []byte("<document/>")).Add("docProps/core.xml", []byte("<a/>")).Add("docProps/app.xml", []byte("<Properties/>"))
+		pkg.Add("Seq.bin", pkg.Get("FixedDocSeq.fdseq"))
+		if c.mainType {
+			pkg.Overrides["/word/document.xml"] = docx
+		}
 		pkg.Add("_rels/.rels", xpsRels(c.rels))
 		doc, err := extract(pkg.Bytes())
 		if c.want == "" {
 			if err != nil || len(doc.Parts) != 1 || !strings.Contains(doc.Text(), "The page of the package.") {
-				t.Errorf("%s: %v; want the package read by its parts", c.name, err)
+				t.Errorf("%s: %v; want the package read", c.name, err)
+			} else if c.repaired != "" && !repairedHas(doc, c.repaired) {
+				t.Errorf("%s: read, but input.repaired does not say %q: %v", c.name, c.repaired, doc.Warnings)
 			}
 			continue
 		}
@@ -436,5 +469,13 @@ func TestXPSPartsInAPackageThatLeadsElsewhere(t *testing.T) {
 	plain := xpstest.New().Add("_rels/.rels", xpsRels(rel("http://example.com/other", "/a.xml", ""))).Add("a.xml", []byte("<a/>"))
 	if _, err := extract(plain.Bytes()); !errors.Is(err, gofastcore.ErrUnsupported) || !strings.HasSuffix(err.Error(), "name no fixed representation, and it has no part that lists documents and no fixed document") {
 		t.Errorf("nothing of XPS: %v", err)
+	}
+	// A damaged list of pages in a package whose fixed representation is
+	// named in other letters is a malformed XPS document, with its place.
+	pkg := xpsOne(xpstest.XPS, "The page of the package.")
+	pkg.Add("_rels/.rels", xpsRels(rel(strings.Replace(fixed, "xps", "XPS", 1), "/FixedDocSeq.fdseq", "")))
+	pkg.Add("Documents/1/FixedDoc.fdoc", []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"><PageCont`))
+	if _, err := extract(pkg.Bytes()); !errors.Is(err, gofastcore.ErrMalformed) || !strings.Contains(err.Error(), "fixeddoc.fdoc") || !strings.Contains(err.Error(), "at byte") {
+		t.Errorf("a damaged list of pages, the fixed representation in other letters: %v; want ErrMalformed with the part and the place", err)
 	}
 }

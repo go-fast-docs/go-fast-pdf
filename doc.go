@@ -127,13 +127,18 @@
 // when several parts have the type or the name, nothing says which
 // holds them, none is read and that is said. The format is then
 // FormatOpenXPS when the root element of the first list read declares
-// that namespace its default. Relationships that are whole and name the
+// that namespace its default. Relationships that are whole, name no
+// fixed representation and no part of an XPS document, and name the
 // main part of a document of another kind (an Office document, a Visio
-// drawing, a 3MF model) say what the package is, and it is not read by
-// the names of its parts; neither is one whose relationships are whole
-// and lead to a part that it holds by a relationship that is none of
-// XPS and none of the package relationships of the Open Packaging
-// Conventions. Relationships of the package that break off after they
+// drawing, a 3MF model, a NuGet package's manifest), by the type of a
+// relationship or by the content type of the part they lead to, say
+// what the package is, and it is not read by the names of its parts; a
+// relationship of any other type, the core or extended properties, a
+// thumbnail, signatures or a type that nothing knows, says nothing of
+// what it is. The type of a relationship is compared in small letters,
+// without white space or a slash after it and with http for https, and
+// a fixed representation named so is read and said (input.repaired).
+// Relationships of the package that break off after they
 // name that part are read up to the damage (input.stream_damaged). A zip
 // archive in which none of this finds a document is read as a PDF file,
 // which a zip archive can hold unpacked, and when it is none either it
