@@ -105,6 +105,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// The flags for the renderers, which every go-fast command has.
 	renderFlags := gofastcore.AddRenderFlags(flags)
 	flags.Lookup("stored").Usage += "; a PDF file has macro, custom_property, custom_xml, form_field and after_end"
+	timeout := flags.Duration("timeout", defaultTimeout, timeoutHelp)
 	quiet := flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	flags.Usage = func() {
@@ -155,6 +156,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return usage("-pages: %v", err)
 		}
 		opts.Parts = r
+	}
+	if *timeout < 0 {
+		return usage("-timeout %v: 0 for no limit, or more", *timeout)
 	}
 	if *workers < 0 {
 		return usage("-workers %d: not a number of workers", *workers)
@@ -223,7 +227,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			failed(path, ctx.Err())
 			break
 		}
-		doc, err := extractor.ExtractFile(ctx, path, opts)
+		fctx, timed := startFile(ctx, *timeout)
+		doc, err := extractor.ExtractFile(fctx, path, opts)
+		err = timed(err)
 		if err != nil {
 			failed(path, err)
 			continue

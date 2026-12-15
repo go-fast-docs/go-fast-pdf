@@ -128,6 +128,10 @@ error naming them (`file.pdf: warnings: limit.exceeded (2)`, go-fast-core's `Doc
 go-fast command; `--quiet` leaves that out); a file that cannot be read is reported there and makes the
 exit status 1.
 
+`--timeout` is the longest one file may take, with the files embedded in it (a duration such as `10s`;
+30s by default, `0` for no limit): one that takes longer fails with a line that names it and the limit,
+nothing of it is written, and the next is read.
+
 ### Library
 
 ```go
@@ -561,7 +565,7 @@ tree count against the limit on decoded bytes, and the pages read side by side d
 it together, and hold no more text than the limit on text, so the memory of a reading follows its limits whatever
 the file stands for and however many workers read it, but for what [SECURITY.md](SECURITY.md) says is not bounded. For an XPS document the same limits bound what its package
 decompresses to, counted page by page. A limit that cuts a document is reported as a warning or
-an error, never passed over. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
+an error, never passed over. The library sets no limit of time of its own: a program sets one by giving `Extract` a context with a deadline (`context.WithTimeout`), and a service that reads untrusted files must. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
 file whose cross-reference data is unusable, or wrong about an object, is scanned for its objects. One opened
 file can be read from many goroutines, and the result is the same for any number of workers.
 [SECURITY.md](SECURITY.md) has the threat model, every default, and how to report a problem.
