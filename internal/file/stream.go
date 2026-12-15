@@ -825,22 +825,24 @@ func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faul
 }
 
 // detach gives an object that was just parsed from an object stream names
-// and strings of its own, all in one piece of memory: an object that is
-// kept does not keep the stream.
+// and strings of its own, in one piece: kept, it does not keep the stream.
 func detach(v *syntax.Value) {
-	_, n := count(v)
-	own := make([]byte, 0, n)
-	var move func(v *syntax.Value)
-	move = func(v *syntax.Value) {
-		if n := len(v.Data); n > 0 {
-			own = append(own, v.Data...)
-			v.Data = own[len(own)-n : len(own) : len(own)]
-		}
-		for i := range v.List {
-			move(&v.List[i])
+	if _, n := count(v); n > 0 {
+		move(v, make([]byte, 0, n))
+	}
+}
+
+func move(v *syntax.Value, own []byte) []byte {
+	if n := len(v.Data); n > 0 {
+		own = append(own, v.Data...)
+		v.Data = own[len(own)-n : len(own) : len(own)]
+	}
+	for i := range v.List {
+		if e := &v.List[i]; len(e.Data) > 0 || len(e.List) > 0 {
+			own = move(e, own)
 		}
 	}
-	move(v)
+	return own
 }
 
 // movedInStm is the warning of objects that their object stream has at

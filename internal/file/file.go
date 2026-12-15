@@ -1247,10 +1247,9 @@ func (f *File) keywordAt(offset int64) (int64, bool) {
 }
 
 // longHeader is how far the header of an object, "12 0 obj", is read with
-// the white space and the comments before and in it. Where none ends by
-// then, the cross-reference data is wrong about the object, and a scan of
-// the file finds it: a number, a word, a string or a comment of a million
-// bytes was read to its end for each of the entries that led into it.
+// the white space and the comments before and in it: a string or a comment
+// of a million bytes was read to its end for each entry that led into it.
+// An object whose header ends further on is found by a scan of the file.
 const longHeader = 4 << 10
 
 // parseHeader reads the header of an object at offset, within data, and
@@ -1619,9 +1618,8 @@ func (f *File) stmObj(key int64) int64 {
 }
 
 // weigh estimates the memory an object that is kept takes: its values, the
-// bytes of its names and strings, whether they are copies or not (one
-// written with an escape is, and each object that begins at its bytes
-// holds one), and what was found wrong with it.
+// bytes of its names and strings, copies or not (one written with an escape
+// is), and what was found wrong with it.
 func (s *objSlot) weigh() int64 {
 	values, data := count(&s.v)
 	if s.note != nil {
@@ -1635,7 +1633,10 @@ func (s *objSlot) weigh() int64 {
 func count(v *syntax.Value) (values, data int64) {
 	values, data = 1, int64(len(v.Data))
 	for i := range v.List {
-		n, b := count(&v.List[i])
+		n, b := int64(1), int64(len(v.List[i].Data))
+		if len(v.List[i].List) > 0 {
+			n, b = count(&v.List[i])
+		}
 		values, data = values+n, data+b
 	}
 	return values, data

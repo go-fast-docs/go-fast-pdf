@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
@@ -141,7 +142,7 @@ func TestDeepValuesAreWeighed(t *testing.T) {
 	if len(v.List) != n {
 		t.Fatalf("the innermost array has %d values", len(v.List))
 	}
-	if got := f.kept.Load() - before; got < n*64 {
+	if got := f.kept.Load() - before; got < n*int64(unsafe.Sizeof(v)) {
 		t.Errorf("an object of %d values is weighed as %d bytes", n+deep, got)
 	}
 }

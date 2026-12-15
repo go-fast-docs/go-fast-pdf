@@ -12,8 +12,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unsafe"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
 
 // packedPages is a file of pages with everything in one compressed
@@ -299,5 +301,48 @@ func TestPageGivenUpLeavesNothing(t *testing.T) {
 				t.Fatal("no end")
 			}
 		}
+	}
+}
+
+// A page whose reading was given up while its images were read is not
+// handed on: they are read through its view when the page itself is done.
+func TestPageGivenUpAtItsImagesIsNotWhole(t *testing.T) {
+	f, err := OpenBytes(structured().write(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st := f.begin(context.Background())
+	defer st.end()
+	for _, ended := range []bool{false, true} {
+		out := f.readPage(0, want{}, nil)
+		if ended {
+			out.view.StopBy(endAfter(1))
+		}
+		out.view.Object(3)
+		if whole := st.finish(&out); whole == ended {
+			t.Errorf("ended: %v, and the page is whole: %v", ended, whole)
+		}
+	}
+}
+
+// The prefix of a page label is held to the length of other names, and
+// what was cut of it is not kept: 600 of 1 MiB each, in a file of 9 KB,
+// were all held.
+func TestLabelPrefixesAreHeldToALength(t *testing.T) {
+	long := strings.Repeat("a", maxNameBytes+500)
+	f, err := OpenBytes(packedPages(1, ""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := clipName(f.f, long); got != long[:maxNameBytes] || unsafe.StringData(got) == unsafe.StringData(long) {
+		t.Errorf("a name of %d bytes is cut to %d, of the same memory: %v", len(long), len(got), unsafe.StringData(got) == unsafe.StringData(long))
+	}
+	p := syntax.NewParser([]byte("<</Nums[0<</S/D/P("+long+")>>]>>"), 0, 10)
+	tree, err := p.Object()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := pageLabels(f.f, tree, nil)(1), long[:maxNameBytes]+"2"; got != want {
+		t.Errorf("the label has %d bytes; want %d", len(got), len(want))
 	}
 }
