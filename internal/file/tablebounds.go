@@ -25,8 +25,8 @@ import (
 // the objects whose header stands alone at their place, and once more
 // for the others, whatever the order they are read in.
 //
-// They take 16 bytes for each object of the table while they are made,
-// and 16 at most after.
+// They take 16 to 20 bytes for each object of the table, as the lists
+// grow, and 16 more while they are made.
 type tableBounds struct {
 	mu    sync.Mutex
 	built atomic.Bool

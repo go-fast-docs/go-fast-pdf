@@ -568,6 +568,34 @@ func (f *File) stopper() func() error {
 	return nil
 }
 
+// ask asks, before an object is parsed, whether the reading was given
+// up, when what was read and decoded since it was last asked is more
+// than askEvery, and returns the error of that: a few objects that take
+// long can be all that a page reads.
+func (f *File) ask() error {
+	r := f.reads
+	var stop Stopper
+	switch {
+	case f.stop != nil:
+		stop = stopFunc(f.stop) // the opening, which one goroutine does
+	case f.log != nil && f.log.stop != nil:
+		stop = f.log.stop
+	default:
+		return nil
+	}
+	if r.spent+r.decoded-r.asked < askEvery {
+		return nil
+	}
+	if err := stop.Err(); err != nil {
+		return err // and asked again for the next object
+	}
+	r.asked = r.spent + r.decoded
+	return nil
+}
+
+// askEvery is a millisecond of reading or so.
+const askEvery = 1 << 20
+
 // A Stopper says whether a reading was given up: Err returns the error
 // of that, and nil while the reading goes on. A context.Context is one.
 // A pointer is one without an allocation, where a function that refers
@@ -740,6 +768,9 @@ func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 	for n, o := range objects {
 		if err := f.stopped(n); err != nil {
 			return nil, err
+		}
+		if f.Spent() {
+			break // said already (take)
 		}
 		if f.spent() {
 			if f.rec.unlooked == 0 {
@@ -961,7 +992,6 @@ type recovery struct {
 	// scan is where the scan found the objects: of the scan that
 	// replaced the table (rebuild), or of the one that made index.
 	scan scanned
-	objs sync.Map // object number -> *objSlot
 }
 
 // index makes the second index, of a scan of the file, for the first
@@ -1099,9 +1129,6 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	if !ok {
 		return nil, false, nil
 	}
-	if cached, ok := f.rec.objs.Load(num); ok {
-		return cached.(*objSlot), true, nil
-	}
 	s := &objSlot{}
 	var err error
 	var bad bool
@@ -1141,9 +1168,6 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	if f.rec.used != nil {
 		s.note.recs = []*Record{f.rec.used}
 	}
-	if f.GaveUp() {
-		return s, true, nil // read through a view that was given up: not kept
-	}
-	actual, _ := f.rec.objs.LoadOrStore(num, s)
-	return actual.(*objSlot), true, nil
+	s.cost, s.empty = what.bytes+weigh(&s.v)+noteCost, what.empty
+	return s, true, nil
 }

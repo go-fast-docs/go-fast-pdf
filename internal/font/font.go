@@ -514,7 +514,7 @@ func LoadParsed(f *file.File, ref syntax.Value) (_ *Font, parsed bool) {
 			// that is still wanted is parsed again. A page keeps the
 			// fonts it is using by itself.
 			counter, _ := f.Cache.LoadOrStore(countKey{}, new(atomic.Int64))
-			if n := counter.(*atomic.Int64); n.Add(1) > maxCachedFonts {
+			if n := counter.(*atomic.Int64); n.Add(1) > file.MaxFonts {
 				f.Cache.Range(func(key, _ any) bool {
 					if _, ok := key.(cacheKey); ok {
 						f.Cache.Delete(key)
@@ -533,6 +533,7 @@ func LoadParsed(f *file.File, ref syntax.Value) (_ *Font, parsed bool) {
 				e.ok = true
 			}
 		})
+		e.rec.OfFont(num)
 		e.done.Store(true)
 		parsed = true
 	})
@@ -650,10 +651,6 @@ func containsFold(s, w string) bool {
 	}
 	return false
 }
-
-// maxCachedFonts is the number of fonts of a file that are kept at a
-// time.
-const maxCachedFonts = 1024
 
 type countKey struct{}
 

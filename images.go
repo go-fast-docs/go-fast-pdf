@@ -212,7 +212,7 @@ func (st *state) image(part *gofastcore.Part, ref imageRef, inline *int, view *f
 	// in page order, each once.
 	f := view
 	if f == nil {
-		f = st.f.f
+		f = st.pdf
 	}
 	img := part.Blocks[ref.block].Image
 	wantData := st.f.opts.Images == gofastcore.ImagesData
@@ -253,7 +253,7 @@ func (st *state) image(part *gofastcore.Part, ref imageRef, inline *int, view *f
 		src = imageSrc{v: f.Object(ref.obj)}
 	}
 	if st.funcs == nil {
-		st.funcs = function.NewReader(st.f.f)
+		st.funcs = function.NewReader(st.pdf)
 		st.funcWork = maxFunctionWorkAll
 		st.kinds = map[int64]imageKind{}
 	}

@@ -212,9 +212,16 @@ func (f *File) recipients(v syntax.Value) [][]byte {
 
 // openEnvelopes finds an envelope that one of the keys opens and returns
 // what is in it: the seed and the permissions; which is the index in
-// keys of the key that opened it.
+// keys of the key that opened it. A nil key is no key, and is passed
+// over.
 func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, which int, err error) {
-	if len(keys) == 0 {
+	given := 0
+	for _, key := range keys {
+		if key != nil {
+			given++
+		}
+	}
+	if given == 0 {
 		return nil, 0, fmt.Errorf("%w: the file is encrypted for a certificate", gofastcore.ErrKeyRequired)
 	}
 	// An envelope that is malformed, or of what is not supported, does
@@ -223,6 +230,9 @@ func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, w
 	var malformed, unsupported error
 	for _, r := range recipients {
 		for i, key := range keys {
+			if key == nil {
+				continue
+			}
 			seed, err := openEnvelope(r, key)
 			switch {
 			case err == nil:
@@ -240,7 +250,7 @@ func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, w
 	if unsupported != nil {
 		return nil, 0, unsupported
 	}
-	return nil, 0, fmt.Errorf("%w: none of the %d keys opens any of the %d envelopes of the file", gofastcore.ErrKeyRequired, len(keys), len(recipients))
+	return nil, 0, fmt.Errorf("%w: none of the %d keys opens any of the %d envelopes of the file", gofastcore.ErrKeyRequired, given, len(recipients))
 }
 
 // CallerPanic is the value of a panic that began in a function of the

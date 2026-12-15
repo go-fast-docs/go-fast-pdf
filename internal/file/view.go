@@ -66,6 +66,9 @@ type Record struct {
 	cuts    Cuts
 	xml     []xmlEntry
 	applied atomic.Bool
+	// cost is what the objects read cost, without those of recs, and
+	// font the object number of the font that was read, or 0 (reads).
+	cost, font int64
 }
 
 // limitOf is the limit of a view of the file: Limits.MaxDecodedBytes,
@@ -83,8 +86,18 @@ func limitOf(c *core) int64 {
 // together; one that would take it past that is not used, and the view
 // is over the limit (Over).
 func (f *File) View() *File {
+	v := f.view()
+	if f.log == nil {
+		v.reads.from = f.reads
+	}
+	return v
+}
+
+// view is View, for the page of no reading.
+func (f *File) view() *File {
 	v := &view{f: File{core: f.core}, l: Log{limit: limitOf(f.core)}}
-	v.f.log = &v.l
+	v.f.log, v.f.reads = &v.l, &v.r
+	v.r.limit = f.pageMost()
 	return &v.f
 }
 
@@ -94,6 +107,7 @@ func (f *File) View() *File {
 type view struct {
 	f File
 	l Log
+	r reads
 }
 
 // Within makes the view's object streams decode to left at most, all
@@ -114,21 +128,24 @@ func (f *File) Root() *File { return f.core.root }
 func (f *File) Over() bool { return f.log != nil && f.log.full }
 
 // Record reads with fn through a view of its own, and returns what the
-// reading used and found, for Use: nil for nothing. It is how what is
-// read once and kept for many pages is read: its result is the same
-// whoever reads it.
+// reading used and found, for Use: nil for nothing but objects that
+// cost no more than lightRecord. It is how what is read once and kept
+// for many pages is read: its result is the same whoever reads it.
 func (f *File) Record(fn func(*File)) *Record {
-	v := f.View()
+	v := f.view()
 	fn(v)
-	return v.log.record()
+	v.Release()
+	return v.record()
 }
 
-// record is what the log holds, as a Record: nil for nothing.
-func (l *Log) record() *Record {
-	if l.stms.len() == 0 && l.recs.len() == 0 && len(l.warns) == 0 && len(l.cuts.by) == 0 && len(l.xml) == 0 {
+// record is what reading through the view used and found, as a Record:
+// nil for nothing.
+func (f *File) record() *Record {
+	l, cost := f.log, f.reads.spent-f.reads.records
+	if l.stms.len() == 0 && l.recs.len() == 0 && len(l.warns) == 0 && len(l.cuts.by) == 0 && len(l.xml) == 0 && cost <= lightRecord {
 		return nil
 	}
-	r := &Record{warns: l.warns, cuts: l.cuts, xml: l.xml}
+	r := &Record{warns: l.warns, cuts: l.cuts, xml: l.xml, cost: cost}
 	if n := l.stms.len(); n > 0 {
 		r.stms = make([]int64, 0, n)
 		for key := range l.stms.all() {
@@ -152,18 +169,19 @@ func (f *File) Use(r *Record) {
 		return
 	}
 	if f.log == nil {
+		f.payRecord(r)
 		f.chargeMu.Lock()
 		defer f.chargeMu.Unlock()
 		f.applyRecord(r, true)
 		return
 	}
 	l := f.log
-	if !l.recs.add(r) {
+	if !f.noteRecord(r) {
 		return
 	}
 	for _, sub := range r.recs {
 		if sub != nil {
-			l.recs.add(sub)
+			f.noteRecord(sub)
 		}
 	}
 	// What was read is used: its object streams count, even past the
@@ -227,6 +245,7 @@ func (f *File) useStm(key int64, rec *stmRec) bool {
 			}
 		}
 		if rec.fx != nil {
+			f.payRecord(rec.fx)
 			f.applyRecord(rec.fx, false)
 		}
 		return true
@@ -276,9 +295,9 @@ func (f *File) addStm(key int64, rec *stmRec, past bool) bool {
 	for _, dep := range rec.deps() {
 		l.stms.add(dep)
 	}
-	if rec.fx != nil && l.recs.add(rec.fx) {
+	if rec.fx != nil && f.noteRecord(rec.fx) {
 		for _, sub := range rec.fx.recs {
-			l.recs.add(sub)
+			f.noteRecord(sub)
 		}
 	}
 	return true

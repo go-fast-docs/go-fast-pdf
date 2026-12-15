@@ -279,7 +279,9 @@ func TestPublicKeyHandler(t *testing.T) {
 	t.Run("no key, a key that does not fit", func(t *testing.T) {
 		doc := pubsecDoc(t, pubsecSpec{sub: "s5", v: 4, cfm: "AESV2", encryptMetadata: true, recipients: []*rsa.PublicKey{&theirs.PublicKey}})
 		data := doc.layout(cipherAESV2, cipherAESV2, nil)
-		for _, keys := range [][]crypto.Decrypter{nil, {mine}} {
+		// A nil key is no key: calling it was a panic, handed on as the
+		// caller's.
+		for _, keys := range [][]crypto.Decrypter{nil, {mine}, {nil}, {nil, mine, nil}} {
 			if _, err := OpenKeys(data, Limits{}, "", keys); !errors.Is(err, gofastcore.ErrKeyRequired) {
 				t.Errorf("%d keys: %v", len(keys), err)
 			}
@@ -287,6 +289,15 @@ func TestPublicKeyHandler(t *testing.T) {
 		// A password is no key.
 		if _, err := OpenKeys(data, Limits{}, "secret", nil); !errors.Is(err, gofastcore.ErrKeyRequired) {
 			t.Errorf("with a password: %v", err)
+		}
+	})
+
+	t.Run("nil keys beside the one that fits", func(t *testing.T) {
+		doc := pubsecDoc(t, pubsecSpec{sub: "s5", v: 4, cfm: "AESV2", encryptMetadata: true, recipients: []*rsa.PublicKey{&mine.PublicKey}})
+		doc.keys = []crypto.Decrypter{nil, mine, nil}
+		f := doc.build(t, cipherAESV2, cipherAESV2, nil)
+		if got := allContent(t, f); got != "the content stream\f" {
+			t.Errorf("content %q", got)
 		}
 	})
 

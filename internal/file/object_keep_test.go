@@ -58,14 +58,14 @@ func sharedObjects(pages, n, vals int) []byte {
 // at most, however many pages there are.
 func TestSharedObjectIsParsedABoundedNumberOfTimes(t *testing.T) {
 	for _, pages := range []int{100, 400} {
-		data := sharedResources(pages, 4000)
+		data := sharedResources(pages, 3900)
 		f, err := Open(data, Limits{ObjCacheBytes: 64 << 10})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, p := range f.Pages() {
 			v := f.Object(4)
-			if !v.IsDict() || len(v.Get("Big").List) != 4000 {
+			if !v.IsDict() || len(v.Get("Big").List) != 3900 {
 				t.Fatalf("%d pages: the resources of page %v are %.40v", pages, p, v)
 			}
 			f.Object(4).Get("Font") // read again, as a page does
@@ -73,7 +73,7 @@ func TestSharedObjectIsParsedABoundedNumberOfTimes(t *testing.T) {
 		if got := f.objs[4].parses.Load(); got > keepAfter {
 			t.Errorf("%d pages: the shared resources were parsed %d times; want %d at most", pages, got, keepAfter)
 		}
-		if got, w := f.pinned.Load(), weigh(new(f.Object(4)), 0); got < w || got > 2*w {
+		if got, w := f.pinned.Load(), f.slotOf(4, 0).cost; got < w || got > 2*w {
 			t.Errorf("%d pages: %d bytes kept for good; want those of the shared resources, %d", pages, got, w)
 		}
 	}
@@ -98,7 +98,7 @@ func TestObjectsKeptForGoodAreBounded(t *testing.T) {
 			}
 		}
 	}
-	w := weigh(new(f.Object(4)), 0)
+	w := f.slotOf(4, 0).cost
 	most := pinTimes * limits.ObjCacheBytes
 	if got := f.pinned.Load(); got > most || got < most-w {
 		t.Errorf("%d bytes kept for good; want at most %d, and all but less than one object of it (%d)", got, most, w)

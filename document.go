@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -217,6 +218,11 @@ func (st *state) attach(ctx context.Context, doc *gofastcore.Document, list []at
 		}
 		if len(doc.Children) >= maxAttachments {
 			cutDoc(st.f.f, boundAttachments, int64(len(list)-i), 0)
+			break
+		}
+		if st.pdf != nil && st.pdf.Spent() {
+			doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
+				st.pdf.ReadLimitMessage(fmt.Sprintf("attached files after it are not read (%d, of %d)", len(list)-i, len(list))))
 			break
 		}
 		a := &list[i]
@@ -874,7 +880,7 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	if panicHook != nil {
 		panicHook("child")
 	}
-	f := st.f.f
+	f := st.pdf
 	spec := f.Resolve(a.spec)
 	if !spec.IsDict() {
 		return nil
@@ -975,6 +981,12 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	// text it makes against what this document has left of both, which
 	// the context tells it, and what it used is gone when it returns.
 	st.settle()
+	// So is what reading the objects of an attached PDF takes.
+	var left atomic.Int64
+	before := f.ReadsLeft()
+	left.Store(before)
+	ctx = context.WithValue(ctx, readsLeft{}, &left)
+	defer func() { f.SpendReads(before - left.Load()) }()
 	// Decode made data for the file alone (dst is not nil), so the child
 	// is given it, not a copy.
 	child := opts.ExtractChild(ctx, name, mime, gofastcore.OwnedBytes(data), int64(len(data)))

@@ -75,6 +75,9 @@ func (s *structure) grid(n int64) *tableGrid {
 	defer s.mu.Unlock()
 	m, ok := s.grids[n]
 	if !ok {
+		if s.f.Spent() {
+			return nil // nothing more is read for the page
+		}
 		m.rec = s.f.Record(func(f *file.File) { m.grid = s.on(f).readGrid(n) })
 		if s.grids == nil {
 			s.grids = map[int64]gridMemo{}
