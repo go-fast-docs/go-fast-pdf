@@ -360,7 +360,17 @@
 // kind list_item: a bullet, a dash, or a number or letter that counts
 // ("3.", "(a)", "iv)", "4.2.1"). The marker is in Block.Marker, out of
 // the text, and Ordered says whether it counts; the renderers put it
-// back in front. Every line that starts with a marker starts an item.
+// back in front. Every line that starts with a bullet, a dash before a
+// letter or a number of several levels starts an item. One that starts
+// with another number or a letter does when the page has the next marker
+// or the one before it, in the same form, at the start of another line
+// ("3." with "2." or "4."). A marker by itself does only before a letter,
+// and only where it is the first of a list ("1.", "a)", "(i)") under a
+// line that ends a sentence, or where its line would start a paragraph
+// without it: "(515) 281-8373" is not an item, nor is a line of prose
+// that breaks before the number of a page ("Id. at", "72. The court"),
+// and an item alone on its page, set like the text above it, can be
+// missed.
 // Level is how deep the item is nested, by how far right its marker
 // stands against the items before it on the page. Not markers: a
 // decimal number, a year, an initial ("J. Smith"), an em dash (prose

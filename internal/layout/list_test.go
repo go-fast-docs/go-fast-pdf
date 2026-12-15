@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestListMarker(t *testing.T) {
 	for text, want := range map[string]string{
@@ -78,5 +81,64 @@ func TestItemMarker(t *testing.T) {
 	// A list found by its markers is read as before.
 	if _, _, _, ok := ListMarker("C. BCRA, which"); ok {
 		t.Error("ListMarker reads a capital before a full stop")
+	}
+}
+
+// A marker that counts is of a list when the next or the one before it, in
+// the same form, is on the page; by itself it can be one before a letter.
+func TestMarkers(t *testing.T) {
+	for _, c := range []struct {
+		on           string // the markers of the page
+		marker, rest string
+		counts, item bool
+	}{
+		{"1. 2.", "2.", "2010", true, true},
+		{"1. 2.", "1.", "2010", true, true},
+		{"1. 3.", "3.", "Text", false, true},
+		{"1. 3.", "3.", "2010", false, false},
+		{"2. 2.", "2.", "2010", false, false},
+		{"1. (2) 3)", "(2)", "2010", false, false}, // another form
+		{"(515) (802)", "(515)", "281-8373", false, false},
+		{"(9) (10)", "(10)", "2010", true, true},
+		{"0. 1.", "0.", "2010", true, true},
+		{"998. 999.", "999.", "2010", true, true},
+		{"(a) (b)", "(b)", "“Quoted”", true, true},
+		{"(A) (b)", "(b)", "“Quoted”", false, false},
+		{"(A) (B)", "(A)", "“Quoted”", true, true},
+		{"h. i.", "i.", "2010", true, true},  // the letter
+		{"i. ii.", "i.", "2010", true, true}, // the Roman number
+		{"iii) iv)", "iv)", "2010", true, true},
+		{"iv. v.", "v.", "2010", true, true},
+		{"viii. ix. x.", "ix.", "2010", true, true},
+		{"xxxxx.", "xxxxx.", "2010", false, false},
+		{"z. A) 999)", "z.", "2010", false, false}, // the ends of the kinds do not meet
+		{"4.2.1", "4.2.1", "2010", true, true},
+		{"v.", "v.", "Brown", false, true},
+		{"v.", "v.", ")", false, false},
+		{"1.", "1.", "", false, false},
+	} {
+		var m Markers
+		for _, s := range strings.Fields(c.on) {
+			m.Add(s)
+		}
+		if counts, item := m.Counts(c.marker), m.Item(c.marker, c.rest); counts != c.counts || item != c.item {
+			t.Errorf("%q before %q on a page with %s: counts %v, item %v; want %v, %v", c.marker, c.rest, c.on, counts, item, c.counts, c.item)
+		}
+	}
+	// No two markers of different kinds are next to each other.
+	for _, form := range [...]string{"(%s)", "%s)", "%s."} {
+		var m Markers
+		for _, s := range []string{"0", "999", "a", "z", "i", "xxxxx"} {
+			m.Add(strings.Replace(form, "%s", s, 1))
+		}
+		if form != "%s." {
+			m.Add(strings.Replace(form, "%s", "A", 1))
+			m.Add(strings.Replace(form, "%s", "Z", 1))
+		}
+		for _, s := range []string{"0", "999", "a", "z", "xxxxx"} {
+			if marker := strings.Replace(form, "%s", s, 1); m.Counts(marker) {
+				t.Errorf("%q counts on from a marker of another kind", marker)
+			}
+		}
 	}
 }
