@@ -3,6 +3,8 @@ package xps
 import (
 	"bytes"
 	"fmt"
+	"runtime"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -39,14 +41,20 @@ func TestMarksOfNoFragmentsNotByPackageSize(t *testing.T) {
 	cost := func(d *Document) time.Duration {
 		best := time.Duration(1 << 62)
 		for range 9 {
+			// A round is timed with the collector off, which then
+			// cannot add to it; it runs between the rounds.
+			runtime.GC()
+			gc := debug.SetGCPercent(-1)
 			start := time.Now()
 			for range calls {
 				var info PageInfo
 				if m, damaged, relsDamaged := d.marks(d.Pages[0].Part, nil, &info, nil); m != nil || damaged || relsDamaged {
+					debug.SetGCPercent(gc)
 					t.Fatal("story fragments in a package that has none")
 				}
 			}
 			best = min(best, time.Since(start))
+			debug.SetGCPercent(gc)
 		}
 		return best
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -495,21 +496,27 @@ func TestXPSDepthHostile(t *testing.T) {
 			}
 			data := pkg.Bytes()
 			body, inner = "", ""
-			runtime.GC()
 			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
 			var doc *gofastcore.Document
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				doc = xpsExtract(t, nil, data)
-			}()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Minute):
-				t.Fatalf("not read in 2 minutes")
-			}
-			runtime.ReadMemStats(&after)
+			// With the collector off, which then cannot change what is
+			// allocated (a collection empties the pools); a memory limit
+			// stands in for it should the reading go far past the
+			// ceiling.
+			measured(func() {
+				defer debug.SetMemoryLimit(debug.SetMemoryLimit(256 << 20))
+				runtime.ReadMemStats(&before)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					doc = xpsExtract(t, nil, data)
+				}()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Minute):
+					t.Fatalf("not read in 2 minutes")
+				}
+				runtime.ReadMemStats(&after)
+			})
 			// All that the reading allocated, garbage too, bounds what it
 			// held at once: under what keeping some 24 bytes for each
 			// level open would take at these depths.
