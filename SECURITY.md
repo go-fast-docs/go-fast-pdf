@@ -108,18 +108,23 @@ The library
     400 objects in turn from two streams of 36 MiB, a file of 154 KB, take 5.9 seconds; a page that names 600
     objects that open a string in front of one of 1 MiB, a file of 7 KB, takes 0.8 seconds.
   - A name is looked for in a node of a name tree, which is parsed for each name if it does not fit what is kept.
-    An outline of 100 entries onto a node of 50,000 names, a file of 918 KB, takes 1.7 seconds; 20,000 entries
-    onto a node of 20,000 names, which fits, take 0.05 seconds.
+    An outline of 100 entries onto a node of 50,000 names whose destinations are written `/XYZ 40 700 0`, a
+    file of 918 KB, takes 1.7 seconds. The same node with destinations written `/Fit` fits, and takes 0.06
+    seconds, as 20,000 entries onto a node of 20,000 names do (0.05).
 
   With a deadline of 100 ms each of these files is given up within 120 ms, and so is every other that was made to
   test this, within 220 ms. One object, and one stream, is read to its end before the context is looked at again.
+  What describes a document (its outline, destinations, form fields and the like) is read once for a `File`: a
+  caller that waits while another goroutine reads it is not stopped by its own deadline until that reading ends,
+  so each caller of a `File` that is shared needs a deadline.
 - **bounds its memory** by the limits below, with one exception. Each is a number that a caller can lower. The
   objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings: a file
   of 3.3 KB, 100 objects that lead to one string of 1 MiB, holds 1.1 MiB after it is read once, and 19 MiB
   after six readings. The exception is a name tree that is not in order, or does not have a name that is
   looked for: it is read whole, once, and the destinations in it are kept as the file gives them, outside these
   limits. 60 nodes that open in front of one
-  array of 30,000 numbers, a file of 1.2 KB, take about 110 MiB. A caller that reads untrusted files should bound the
+  array of 30,000 numbers, a file of 1.2 KB, take about 160 MiB at the peak, and 90 MiB are held for as long as the
+  file is open. A caller that reads untrusted files should bound the
   memory of the process from outside.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 

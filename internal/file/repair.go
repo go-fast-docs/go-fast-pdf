@@ -1171,7 +1171,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 		return nil, false, nil
 	}
 	s.note = &Record{warns: []gofastcore.Warning{{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
-		Message: "the cross-reference data is wrong about some objects; they were found by scanning the file"}}}
+		Message: "some objects could not be read where the cross-reference data says, or it does not name them; they were found by scanning the file"}}}
 	if bad {
 		s.note.warns = append(s.note.warns, undecryptable)
 	}

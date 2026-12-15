@@ -181,6 +181,44 @@ func TestObjectKeptDoesNotKeepItsStream(t *testing.T) {
 	}
 }
 
+// Nor does an object whose strings and names are empty: they are places in
+// the stream as well. 40 objects of as many streams of 1 MiB held 67 MiB.
+func TestEmptyStringDoesNotKeepTheStream(t *testing.T) {
+	const n, pad = 8, 1 << 20
+	for _, body := range []string{"<< /E () >>", "[ () ]", "()", "<< /E <> >>", "<< /E / >>", "[ 1 [ () ] ]", "[ (a) () ]"} {
+		var bodies []string
+		var places []place
+		for i := range n {
+			bodies = append(bodies, body+strings.Repeat(" ", pad))
+			places = append(places, place{num: 100 + i, stm: i})
+		}
+		data := packed(bodies, places)
+		live := func() int64 {
+			runtime.GC()
+			runtime.GC() // what a sync.Pool holds goes with the second
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			return int64(m.HeapAlloc)
+		}
+		before := live()
+		f, err := Open(data, Limits{ObjStmCacheBytes: pad + pad/2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			if f.Object(int64(100 + i)).IsNull() {
+				t.Fatalf("%s: object %d is null", body, 100+i)
+			}
+		}
+		// One stream is kept for itself.
+		if held := live() - before; held > 4*pad {
+			t.Errorf("%s: %d objects of %d streams of %d bytes hold %d bytes", body, n, n, pad, held)
+		}
+		runtime.KeepAlive(f)
+		runtime.KeepAlive(data)
+	}
+}
+
 // Objects that only a scan of the file finds are kept within the same
 // bound as the others. They were all kept, for as long as the file was
 // open, and not weighed.
@@ -289,6 +327,9 @@ func TestHeaderIsReadNoFurtherThanNeeded(t *testing.T) {
 	f := open(t, byTableLed([]string{"(a)\nendobj\n", "(after white space)\nendobj\n"}, lead))
 	if got := string(f.Object(11).Data); got != "after white space" {
 		t.Errorf("the object after %d spaces is %q", len(lead), got)
+	}
+	if ws := warned(f, "some objects could not be read where the cross-reference data says"); len(ws) != 1 {
+		t.Errorf("said %v of an object that is found by scanning", f.Warnings())
 	}
 }
 

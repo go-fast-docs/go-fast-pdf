@@ -824,21 +824,20 @@ func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faul
 	return v, found, err
 }
 
-// detach gives an object that was just parsed from an object stream names
-// and strings of its own, in one piece: kept, it does not keep the stream.
+// detach gives an object that was just parsed from an object stream names and
+// strings of its own, also the empty ones: kept, it does not keep the stream.
 func detach(v *syntax.Value) {
-	if _, n := count(v); n > 0 {
-		move(v, make([]byte, 0, n))
-	}
+	_, n := count(v)
+	move(v, make([]byte, 0, n))
 }
 
 func move(v *syntax.Value, own []byte) []byte {
-	if n := len(v.Data); n > 0 {
+	if v.Data != nil {
 		own = append(own, v.Data...)
-		v.Data = own[len(own)-n : len(own) : len(own)]
+		v.Data = own[len(own)-len(v.Data) : len(own) : len(own)]
 	}
 	for i := range v.List {
-		if e := &v.List[i]; len(e.Data) > 0 || len(e.List) > 0 {
+		if e := &v.List[i]; e.Data != nil || len(e.List) > 0 {
 			own = move(e, own)
 		}
 	}

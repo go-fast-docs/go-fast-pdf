@@ -234,7 +234,7 @@ func TestObjectsByTableAfterAComment(t *testing.T) {
 		if want := `true|"never closed\n"|"as written in 9 0 obj of the old file"|3|true`; got != want {
 			t.Errorf("lead %q: the objects are %s, want %s", lead, got, want)
 		}
-		if ws := warned(f, "the cross-reference data is wrong about some objects"); len(ws) != 0 {
+		if ws := warned(f, "some objects could not be read where the cross-reference data says"); len(ws) != 0 {
 			t.Errorf("lead %q: said %v of objects that are where the table says", lead, ws)
 		}
 		data := byTableLed(bodies, lead)
