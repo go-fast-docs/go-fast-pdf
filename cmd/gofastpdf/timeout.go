@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,7 +10,9 @@ import (
 )
 
 // defaultTimeout is the longest one file may take when -timeout is not
-// given, the same in every go-fast command.
+// given, the same in every go-fast command. It comes from measurement: on
+// a Raspberry Pi 4 with 2 GB the slowest legitimate file that fitted in
+// its memory took 23.8 s beside other work.
 const defaultTimeout = 30 * time.Second
 
 // timeoutHelp is the help of -timeout, the same sentence in every go-fast
@@ -26,6 +29,9 @@ func (e *timeoutError) Error() string {
 
 func (e *timeoutError) Unwrap() error { return gofastcore.ErrLimitExceeded }
 
+// withTimeout is context.WithTimeout. A test puts another in its place.
+var withTimeout = context.WithTimeout
+
 // startFile starts the clock of one file. It returns the context to read
 // the file with, and a function to call once with the error the reading
 // gave, which stops the clock and returns the file's error: a
@@ -36,10 +42,12 @@ func startFile(ctx context.Context, limit time.Duration) (context.Context, func(
 	if limit == 0 {
 		return ctx, func(err error) error { return err }
 	}
-	fctx, cancel := context.WithTimeout(ctx, limit)
+	fctx, cancel := withTimeout(ctx, limit)
 	return fctx, func(err error) error {
 		defer cancel()
-		if ctx.Err() == nil && fctx.Err() != nil {
+		// A library can see that the deadline has passed a moment before
+		// the context's Err says so.
+		if ctx.Err() == nil && (fctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) {
 			return &timeoutError{limit}
 		}
 		return err
