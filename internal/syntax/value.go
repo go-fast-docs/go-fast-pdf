@@ -55,7 +55,8 @@ type Value struct {
 	Obj uint32
 	// N is the value of an Int or Bool (0 or 1), the bits of the float64
 	// of a Real (Float and Number read it), the object number of a Ref,
-	// or the data offset of a Stream. Of a Null it is 1 where the input
+	// the data offset of a Stream, or where the opening bracket of an
+	// Array is in the input. Of a Null it is 1 where the input
 	// has the keyword null, and 0 for what is not there (WrittenNull).
 	N int64
 	// Data is the bytes of a Name, String or Keyword.
