@@ -742,6 +742,9 @@ func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 			return nil, err
 		}
 		if f.spent() {
+			if f.rec.unlooked == 0 {
+				f.rec.unlooked, f.rec.found = len(objects)-n, len(objects)
+			}
 			break
 		}
 		if !f.mentions(o.off, nextOff(objects, n), "/ObjStm") {
@@ -949,9 +952,11 @@ type recovery struct {
 	// begin (rebuild, index, heads).
 	scanned atomic.Bool
 	// spent is set when the opening of the file by a scan reached its
-	// bound of work (File.spent).
-	spent bool
-	index map[int64]located
+	// bound of work (File.spent). unlooked are the objects of the found
+	// that the look for object streams had not reached then (locate).
+	spent           bool
+	unlooked, found int
+	index           map[int64]located
 	// used is what building index used and found, through a view of its
 	// own: every object stream of the file, as far as the limit goes.
 	used *Record

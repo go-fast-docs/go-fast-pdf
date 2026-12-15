@@ -62,15 +62,23 @@ The library
     begins. The bound is enforced: a file made to take more (objects that each say they are all four, around
     others that are not closed: 16.3 times is the most such a file was made to take) has the scan ended
     there. It is then read by what was found, and the document says (`limit.exceeded`) that objects of it
-    may not have been found. A file as writers damage them takes about 7 times.
+    may not have been found, with how many of the objects found were not looked at for an object stream.
+    A file as writers damage them takes about 7 times.
   - The scan for an object that usable cross-reference data gets wrong or does not name, made once: at
     most 11 times its size (6.0 is the most a file was made to take).
   - After that, reading every object once: at most 8 times its size (2.4 is the most a file was made to
-    take). An object is parsed four times at most, however often the pages read it: what is kept of the
-    objects read is let go when it passes `ObjectCacheBytes`, and an object parsed for the fourth time is
-    kept from then on (an object heavier than that budget, named by every page, was parsed again for every
-    page: 400 pages of a file of 184 KB took 2.1 seconds, and take 18 ms). Reading the objects as often as
-    the pages need them costs four times the bound above at most.
+    take). An object is parsed four times at most, however often the pages read it, while what is kept
+    for good fits: what is kept of the objects read is let go when it passes `ObjectCacheBytes`, and an
+    object parsed for the fourth time is kept from then on, up to four times `ObjectCacheBytes` (16 MiB by
+    default) of the estimated size of the parsed objects (an object heavier than that budget, named by
+    every page, was parsed again for every page: 400 pages of a file of 184 KB took 2.1 seconds, and take
+    18 ms). Within that, reading the objects as often as the pages need them costs four times the bound
+    above at most, and the parsed objects take five times `ObjectCacheBytes` and one object at most.
+    Past it, an object is kept as any other and parsed again each time it is needed after it is let go, as
+    before: a file needs objects that weigh more than 16 MiB parsed, all named again and again, for that.
+    It is then pages times what they parse of those objects: 400 pages that each name 100 objects of 4,000
+    values (a file of 1.3 MB) took 2.0 seconds, and 400 pages that each name one object of 300,000 values
+    (622 KB) 7.0 seconds, against 47 ms for 70 objects of 4,000 values (920 KB).
 
   An object found by scanning is parsed no further than the next object, unless it is not closed there and
   closes further on as an object does (a string can hold what reads as the header of an object): it is then
@@ -81,7 +89,8 @@ The library
   header stands alone after white space, the next place where the header of the object the data names there
   stands so; for any other, the next place at all. Text that reads as a header inside an object ends
   nothing, and a closed object is read whole, whatever the other objects of the file are. One that is not
-  closed there is read as far as there (`input.repaired`). Such objects, never closed, were parsed to the
+  closed there is read as far as there (`input.repaired`, naming the first such object, where it begins and
+  where it was cut: the file states two things that do not agree). Such objects, never closed, were parsed to the
   end of the file, and a file of many of them cost their number times its size (8,000 in 534 KB: 1.3
   seconds on one core); reading every object that the data leads to now parses the file twice at most
   (once, for objects whose headers stand alone). The places are put in order once, when an object is
@@ -134,7 +143,7 @@ Limits of `gofastpdf.Extractor`:
 |---|---|---|
 | `MaxStreamBytes` | 64 MiB | A stream that decodes to more is cut there; its page gets `limit.exceeded` |
 | `ObjectStreamCacheBytes` | 64 MiB, or `MaxDecodedBytes` if less | Decoded object streams beyond it, with their tables, are decoded again when needed |
-| `ObjectCacheBytes` | 4 MiB | Parsed objects beyond it are let go and parsed again when needed; an object parsed for the fourth time is kept from then on, beside it (at most what the objects of the file parse to, each once) |
+| `ObjectCacheBytes` | 4 MiB | Parsed objects beyond it are let go and parsed again when needed; an object parsed for the fourth time is kept from then on, beside it, up to four times `ObjectCacheBytes`; past that it is kept as any other |
 
 Bounds that are fixed:
 

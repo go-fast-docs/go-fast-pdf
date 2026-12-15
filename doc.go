@@ -928,9 +928,13 @@
 //	                          where the next object begins (found by
 //	                          scanning: nor, as an object ends, anywhere
 //	                          after; led to by the cross-reference data:
-//	                          where the next place it gives begins),
-//	                          and were read as far as there; the
-//	                          message counts them. All of these at
+//	                          where the next place it gives begins,
+//	                          the file stating two things that do not
+//	                          agree), and were read as far as there;
+//	                          the message counts them, and names the
+//	                          first of those that the cross-reference
+//	                          data leads to with its two places. All
+//	                          of these at
 //	                          severity info. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
@@ -1062,7 +1066,9 @@
 // where the next object begins are read past it for twice the size of
 // the file and 4,096 objects, and what is past that is left out of the
 // others; the scan of a file whose cross-reference data is unusable ends
-// at 16 times its size, and objects of the file may not have been found.
+// at 16 times its size, and objects of the file may not have been found
+// (the message counts the objects found that were not looked at for an
+// object stream).
 // It is given once for each limit, on the part or the document that was
 // cut, with a count ("names longer than 1024 bytes were cut there (2
 // names, 600 bytes left out)"). A bound on what is used only inside the

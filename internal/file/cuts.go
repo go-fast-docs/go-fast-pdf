@@ -3,6 +3,7 @@ package file
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 )
@@ -25,6 +26,10 @@ type Bound struct {
 	// Key names the bound; bounds are given in the order of their keys.
 	Key     string
 	Message func(n, bytes int64) string
+	// First, when set, names the first of what was counted by an id
+	// (AddOnce), in the order of the ids: its text is put at the end of
+	// the message. Ids for it sort in the order they are to be named in.
+	First func(id string) string
 	// Repair is set for what is counted in the same way and is no bound:
 	// something of the file that is not as the format has it, read all
 	// the same, nothing left out. Its warning is input.repaired, info.
@@ -87,13 +92,28 @@ func (c *Cuts) Warnings() []gofastcore.Warning {
 	out := make([]gofastcore.Warning, 0, len(keys))
 	for _, k := range keys {
 		cc := c.by[k]
+		msg := cc.bound.Message(cc.n, cc.bytes)
+		if cc.bound.First != nil && len(cc.seen) > 0 {
+			first := ""
+			for id := range cc.seen {
+				if first == "" || id < first {
+					first = id
+				}
+			}
+			// Inside the closing parenthesis of the count, if it has one.
+			if extra := cc.bound.First(first); strings.HasSuffix(msg, ")") {
+				msg = msg[:len(msg)-1] + extra + ")"
+			} else {
+				msg += extra
+			}
+		}
 		if cc.bound.Repair {
 			out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
-				Message: cc.bound.Message(cc.n, cc.bytes)})
+				Message: msg})
 			continue
 		}
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnLimitExceeded, Severity: gofastcore.SeverityError,
-			Message: cc.bound.Message(cc.n, cc.bytes)})
+			Message: msg})
 	}
 	return out
 }

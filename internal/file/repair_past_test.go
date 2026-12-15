@@ -22,7 +22,9 @@ func warned(f *File, part string) []gofastcore.Warning {
 
 const (
 	saidShort = "is not closed where the next object begins; they were read as far as there"
-	saidLost  = "what they have after it is left out"
+	// saidTableShort is that of objects that cross-reference data leads to.
+	saidTableShort = "is not closed where the cross-reference data puts another object; they were read as far as there"
+	saidLost       = "what they have after it is left out"
 )
 
 // A string can hold what reads as the header of an object. In a file

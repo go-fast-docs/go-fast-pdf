@@ -44,7 +44,8 @@ type Limits struct {
 	// ObjCacheBytes is the budget for parsed objects. When more than
 	// that is kept, all of it is let go and the keeping starts afresh;
 	// an object parsed for the fourth time (keepAfter) is kept from then
-	// on, beside it.
+	// on, beside it, up to pinTimes (4) times ObjCacheBytes: past that,
+	// such an object is kept as any other.
 	ObjCacheBytes int64
 	// MaxDecodedBytes bounds what belongs to no page: what the object
 	// streams decode to, each counted the first time it is decoded, and
@@ -145,7 +146,7 @@ type core struct {
 	// keepAfter-th time, and not before.
 	farCells sync.Map // object number -> *objCell
 	// pinned is the estimated size of the objects kept for the rest of
-	// the reading (keepAfter), for the tests.
+	// the reading (keepAfter): pinTimes times ObjCacheBytes at most.
 	pinned atomic.Int64
 	// kept is the estimated size of what objs holds, and letGo is set
 	// while it is being emptied. filled are the numbers of the objects
@@ -318,8 +319,14 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 		"the cross-reference data is unusable; the objects were found by scanning the file")
 	if f.rec.spent {
 		// A bound of the work, and no fault of the file: limit.exceeded.
-		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
-			"the scan of the file for its objects read more than %d times its size, and was ended there: the file is read by what was found, and objects of it may not have been found", scanWork))
+		// What is left out are objects inside object streams that were
+		// not looked for: the objects of the scan that the look for them
+		// had not reached, when it had not looked at them all.
+		msg := fmt.Sprintf("the scan of the file for its objects read more than %d times its size, and was ended there: the file is read by what was found, and objects of it may not have been found", scanWork)
+		if f.rec.unlooked > 0 {
+			msg += fmt.Sprintf(" (%d of the %d objects found were not looked at for an object stream)", f.rec.unlooked, f.rec.found)
+		}
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, msg)
 	}
 	return f, nil
 }
@@ -962,7 +969,7 @@ func (f *File) tally(v syntax.Value, num int64, found faults, err error) (syntax
 		f.CutOnce(boundObjSkipped, strconv.FormatInt(num, 10), 1, int64(found.skipped))
 	}
 	if found.short {
-		f.CutOnce(boundObjShort, strconv.FormatInt(num, 10), 1, 0)
+		f.CutOnce(found.shortBound(num))
 	}
 	if found.lost {
 		f.CutOnce(boundObjLost, strconv.FormatInt(num, 10), 1, 0)
@@ -991,6 +998,21 @@ type faults struct {
 	// past the next header (File.closes): what it has past that header is
 	// not in it (limit.exceeded).
 	lost bool
+	// at and end: for an object that cross-reference data leads to and
+	// that is short, where it begins and the place of that data where it
+	// was cut (parseByTable); 0 and 0 for one found by scanning.
+	at, end int64
+}
+
+// shortBound is how a short object is counted: of a file read by
+// scanning, by its number; of one that cross-reference data leads to,
+// by its number and the two places, which the warning names for the
+// first of them (boundTableShort).
+func (x faults) shortBound(num int64) (*Bound, string, int64, int64) {
+	if x.end > 0 {
+		return boundTableShort, fmt.Sprintf("%020d %d %d", num, x.at, x.end), 1, 0
+	}
+	return boundObjShort, strconv.FormatInt(num, 10), 1, 0
 }
 
 // any reports whether anything was found.
@@ -1006,7 +1028,7 @@ func (x faults) note(r *Record, num int64) {
 		r.cuts.AddOnce(boundObjSkipped, id, 1, int64(x.skipped))
 	}
 	if x.short {
-		r.cuts.AddOnce(boundObjShort, id, 1, 0)
+		r.cuts.AddOnce(x.shortBound(num))
 	}
 	if x.lost {
 		r.cuts.AddOnce(boundObjLost, id, 1, 0)
@@ -1026,6 +1048,21 @@ func (x faults) note(r *Record, num int64) {
 // said, with how many (input.repaired).
 var boundObjShort = &Bound{Key: "objshort", Repair: true, Message: func(n, _ int64) string {
 	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the next object begins; they were read as far as there (%d objects)", n)
+}}
+
+// boundTableShort counts the objects that cross-reference data leads
+// to and that have a string, an array or a dictionary that is not closed
+// where the next place that data gives begins (parseByTable). The file
+// states two things that do not agree: an object, and another one inside
+// it or right after where it is not closed. The object is read as far as
+// that place; the warning names the first such object and the two places
+// (input.repaired).
+var boundTableShort = &Bound{Key: "tableshort", Repair: true, Message: func(n, _ int64) string {
+	return fmt.Sprintf("some objects have a string, an array or a dictionary that is not closed where the cross-reference data puts another object; they were read as far as there (%d objects)", n)
+}, First: func(id string) string {
+	var num, at, end int64
+	fmt.Sscanf(id, "%d %d %d", &num, &at, &end)
+	return fmt.Sprintf("; the first, object %d at byte %d, was read as far as byte %d", num, at, end)
 }}
 
 // boundObjLost counts the objects found by scanning that are not closed
@@ -1129,6 +1166,8 @@ func (f *File) parseByTable(offset int64, want int64) (syntax.Value, int64, faul
 	b.parsed.Add(int64(pos) - offset)
 	if end >= len(f.data) {
 		found.short = false // the end of the file is no bound
+	} else if found.short {
+		found.at, found.end = offset, int64(end)
 	}
 	return v, num, found, err
 }
@@ -1308,6 +1347,31 @@ type objCell struct {
 // let go as soon as it was kept, and parsed again for every page.
 const keepAfter = 4
 
+// pinTimes bounds what is kept so: pinTimes times ObjCacheBytes of
+// estimated size, 16 MiB by default. With what is kept as any object
+// is (ObjCacheBytes, and the object that passes it), the parsed objects
+// of a file take five times ObjCacheBytes at most, and one object. An
+// object parsed for the keepAfter-th time that would pass it is kept as
+// any other, and parsed again when it is let go, as before keepAfter:
+// that takes a file whose objects needed again and again weigh more
+// than 16 MiB parsed.
+const pinTimes = 4
+
+// pin reserves w bytes of what may be kept for the rest of the reading,
+// and reports whether they fit.
+func (f *File) pin(w int64) bool {
+	most := pinTimes * f.limits.ObjCacheBytes
+	for {
+		was := f.pinned.Load()
+		if was+w > most || was+w < was {
+			return false
+		}
+		if f.pinned.CompareAndSwap(was, was+w) {
+			return true
+		}
+	}
+}
+
 // objSlot is an object as it was read, with what reading it takes: the
 // object stream it is in, by its key (0 for none), and note, what was
 // found wrong with it, which each view that reads it notes again (nil
@@ -1370,10 +1434,13 @@ func (f *File) object(num int64, depth int) syntax.Value {
 	// as often as what is kept is, is parsed keepAfter times at most,
 	// however many pages there are.
 	if cell.parses.Add(1) >= keepAfter {
-		if cell.slot.CompareAndSwap(nil, s) {
-			f.pinned.Add(weigh(&s.v, 0))
+		if w := weigh(&s.v, 0); f.pin(w) {
+			if !cell.slot.CompareAndSwap(nil, s) {
+				f.pinned.Add(-w) // another reader kept it first
+			}
+			return f.read(num, s)
 		}
-		return f.read(num, s)
+		// Past pinTimes: kept as any other object, below.
 	}
 	// Two goroutines may parse the same object; both get the same result
 	// and one of the copies is dropped.

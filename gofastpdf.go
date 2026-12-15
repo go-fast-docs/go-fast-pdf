@@ -66,8 +66,9 @@ type Extractor struct {
 	// default is 4 MiB. When more is kept, all of it is let go: this is
 	// what keeps a file of many pages from taking more memory with every
 	// page that is read. An object parsed for the fourth time is kept
-	// from then on, beside it: an object that the pages need again and
-	// again is parsed four times at most, however many pages there are.
+	// from then on, beside it, up to four times ObjectCacheBytes: an
+	// object that the pages need again and again is parsed four times at
+	// most, however many pages there are, while it fits (SECURITY.md).
 	ObjectCacheBytes int64
 	// NoRuledTables leaves out the tables found by the rules they are
 	// drawn with, and the following of a page's paths that finding them

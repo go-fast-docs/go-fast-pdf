@@ -85,8 +85,12 @@ func TestUnclosedObjectsByTableCostTheSizeOfTheFile(t *testing.T) {
 		if parsed := f.bounds.parsed.Load(); parsed > int64(len(data)) || f.rec.scan.work() != 0 || f.rec.scanned.Load() {
 			t.Errorf("%d objects: a file of %d bytes, %d bytes parsed by the places of the table, %d for a scan; want the size of the file at most, and no scan", n, len(data), parsed, f.rec.scan.work())
 		}
-		short, lost := warned(f, saidShort), warned(f, saidLost)
-		if len(short) != 1 || !strings.HasSuffix(short[0].Message, fmt.Sprintf("(%d objects)", n-1)) || len(lost) != 0 {
+		// The first is named, with where it begins and where the table
+		// puts the next object.
+		first := fmt.Sprintf("(%d objects; the first, object 10 at byte %d, was read as far as byte %d)", n-1,
+			bytes.Index(data, []byte("10 0 obj")), bytes.Index(data, []byte("11 0 obj")))
+		short, lost := warned(f, saidTableShort), warned(f, saidLost)
+		if len(short) != 1 || !strings.HasSuffix(short[0].Message, first) || len(lost) != 0 || len(warned(f, saidShort)) != 0 {
 			t.Errorf("%d objects: said %v and %v; want %d objects not closed where the next begins, and nothing lost", n, short, lost, n-1)
 		}
 	}
@@ -201,7 +205,7 @@ func TestObjectsByTableEndAtTheNext(t *testing.T) {
 	if v, ok := f.Object(18).Integer(); !ok || v != 1219 {
 		t.Errorf("object 18 is %v", f.Object(18))
 	}
-	if ws := warned(f, saidShort); len(ws) != 1 || !strings.HasSuffix(ws[0].Message, "(2 objects)") {
+	if ws := warned(f, saidTableShort); len(ws) != 1 || !strings.Contains(ws[0].Message, "(2 objects; the first, object ") {
 		t.Errorf("said %v; want 2 objects not closed where the next begins", ws)
 	}
 }
@@ -233,8 +237,11 @@ func TestObjectsByTableAfterAComment(t *testing.T) {
 		if ws := warned(f, "the cross-reference data is wrong about some objects"); len(ws) != 0 {
 			t.Errorf("lead %q: said %v of objects that are where the table says", lead, ws)
 		}
-		if ws := warned(f, saidShort); len(ws) != 1 || !strings.HasSuffix(ws[0].Message, "(2 objects)") {
-			t.Errorf("lead %q: said %v; want 2 objects not closed where the next begins", lead, f.Warnings())
+		data := byTableLed(bodies, lead)
+		first := fmt.Sprintf("(2 objects; the first, object 11 at byte %d, was read as far as byte %d)",
+			bytes.Index(data, []byte(bodies[0]))+len(bodies[0]), bytes.Index(data, []byte(bodies[1]))+len(bodies[1]))
+		if ws := warned(f, saidTableShort); len(ws) != 1 || !strings.HasSuffix(ws[0].Message, first) {
+			t.Errorf("lead %q: said %v; want 2 objects not closed where the next begins, the first %s", lead, f.Warnings(), first)
 		}
 	}
 }

@@ -185,6 +185,11 @@ func TestScanEndedAtItsBound(t *testing.T) {
 			!strings.Contains(ws[0].Message, "9 times its size") || !strings.Contains(ws[0].Message, "objects of it may not have been found") {
 			t.Fatalf("said %v; want one warning that the scan was ended at 9 times the size of the file", f.Warnings())
 		}
+		// With the count of the objects found that the look for object
+		// streams did not reach: here, all of them but the first.
+		if want := fmt.Sprintf("(%d of the %d objects found were not looked at for an object stream)", f.rec.unlooked, f.rec.found); f.rec.unlooked == 0 || f.rec.found < 20000 || !strings.HasSuffix(ws[0].Message, want) {
+			t.Errorf("said %q; want it to end with how many objects found were not looked at, %q", ws[0].Message, want)
+		}
 		if most := (scanWork + 1) * int64(len(data)); work > most {
 			t.Errorf("%d bytes of work for a file of %d; want at most %d times its size", work, len(data), scanWork+1)
 		}
