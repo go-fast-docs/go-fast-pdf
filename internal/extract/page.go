@@ -1029,14 +1029,22 @@ func (in *interp) run(p *file.Page) {
 	// and what it counted on that page must not be reported for this one.
 	scan.Reset(nil)
 	first := true
+	noStream, unread := 0, "" // how many are no stream, and what is said of the first
 	for i, ref := range streams {
 		stm := in.f.Resolve(ref)
-		if ref.Kind == syntax.Ref && stm.Kind != syntax.Stream {
+		if ref.Kind == syntax.Ref && stm.Kind != syntax.Stream && !stm.WrittenNull() {
 			// The page names a content stream that the file does not
 			// give: what the page shows there is not read, and that is
-			// said at the level of a stream that cannot be decoded.
-			in.warn(gofastcore.SeverityWarning, "pdf.content_stream_unreadable", fmt.Sprintf(
-				"a content stream of the page, object %d, could not be read: the object is not a stream (%s)", ref.N, stm.Kind))
+			// said at the level of a stream that cannot be decoded. An
+			// object that the file has as null is no content, which is
+			// nothing to warn of (ISO 32000-1, 7.3.10).
+			if noStream++; noStream == 1 {
+				why := fmt.Sprintf("the object is not a stream (%s)", stm.Kind)
+				if stm.IsNull() {
+					why = "the file does not have the object, or it cannot be read"
+				}
+				unread = fmt.Sprintf("a content stream of the page, object %d, could not be read: %s", ref.N, why)
+			}
 			continue
 		}
 		// Each stream gets a buffer of its own: operands read from one
@@ -1052,6 +1060,12 @@ func (in *interp) run(p *file.Page) {
 			scan.Feed(data)
 		}
 		in.exec(scan)
+	}
+	if noStream > 1 {
+		unread += fmt.Sprintf(" (the first of %d such, of the %d that the page names)", noStream, len(streams))
+	}
+	if noStream > 0 {
+		in.warn(gofastcore.SeverityWarning, "pdf.content_stream_unreadable", unread)
 	}
 	if scan.Skipped > 0 {
 		in.warn(gofastcore.SeverityInfo, "pdf.content_bytes_skipped",

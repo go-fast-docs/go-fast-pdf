@@ -239,6 +239,7 @@ func (p *Parser) keyword(v *Value) {
 	case "false":
 		v.Kind = Bool
 	case "null":
+		v.N = 1
 	default:
 		v.Kind, v.Data = Keyword, tok
 	}
