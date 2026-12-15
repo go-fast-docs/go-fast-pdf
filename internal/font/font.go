@@ -747,6 +747,9 @@ func quoteName(name string) string {
 // is read as one of a font without the stream: its text is not changed
 // by saying so. A CMap that maps nothing is a CMap, and is not said.
 func (font *Font) toUnicodeUnread(f *file.File, read int, err error, written bool) {
+	if err == nil && written {
+		return // the name is put together only when something is said
+	}
 	what := "the ToUnicode CMap of " + font.name()
 	switch {
 	case err == file.ErrTruncated:

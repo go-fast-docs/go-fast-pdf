@@ -209,8 +209,10 @@ func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, err
 	fixed, err := openFixed(data, budget)
 	// A zip archive that holds no XPS document is read as a PDF file, and
 	// is refused as what it is when it is no PDF file either.
-	var noFixed *noFixedError
-	if errors.As(err, &noFixed) {
+	// openFixed returns the error itself: asked for by its type, it does
+	// not escape, where errors.As made it an allocation of every opening.
+	noFixed, _ := err.(*noFixedError)
+	if noFixed != nil {
 		err = nil
 	}
 	if err != nil {
