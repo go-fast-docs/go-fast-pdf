@@ -1,0 +1,2 @@
+- **The pixels of a JPEG mask count towards the limit on decoded bytes before they are decoded.** Where the data was damaged nothing was counted, so a file of 5 KB with 20 pictures that share one such mask of 4000 by 4000 pixels took 156 MiB of memory under a limit of 32 MiB. A progressive JPEG counts as five bytes a pixel: its decoder holds four beside the pixel.
+  - New `TestDamagedJPEGMaskCounts` and `TestProgressiveJPEGMaskCounts`.

@@ -400,9 +400,19 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		if cfg.Width != int(w) || cfg.Height != int(h) || cfg.ColorModel != color.GrayModel {
 			return s, decoded, errors.New("a JPEG mask that is not gray, or not of its size")
 		}
-		if w*h > limit-decoded {
+		// Counted before it is decoded, for the decoder makes the pixels
+		// first, also of data that turns out to be damaged. That of a
+		// progressive JPEG holds four bytes more for each pixel until the
+		// end. Its marker is looked for anywhere: the coded pixels cannot
+		// hold it, and where a comment does too much is counted, no more.
+		take := w * h
+		if bytes.Contains(raw, []byte{0xFF, 0xC2}) {
+			take *= 5
+		}
+		if take > limit-decoded {
 			return s, decoded, file.ErrTruncated
 		}
+		decoded += take
 		img, err := jpeg.Decode(bytes.NewReader(raw))
 		if err != nil {
 			return s, decoded, err
@@ -411,7 +421,6 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		if !ok || g.Rect.Dx() != int(w) || g.Rect.Dy() != int(h) {
 			return s, decoded, errors.New("a JPEG mask that is not gray")
 		}
-		decoded += int64(len(g.Pix))
 		s.bpc, s.data = 8, g.Pix
 		if g.Stride != int(w) {
 			return s, decoded, errors.New("a JPEG mask with padded rows")
