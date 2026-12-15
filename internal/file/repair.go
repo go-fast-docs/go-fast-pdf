@@ -1160,7 +1160,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 		// reader may not use it: what is kept is the same for any.
 		key := -loc.e.off - 1
 		if o, _, err = f.loadObjStm(key, depth, objStmGet(found{num: -1, off: loc.e.off})); err == nil {
-			s.v, what, err = o.object(f, num, int(loc.e.idx))
+			s.v, what, err = o.object(f, key, num, int(loc.e.idx))
 			s.stm = key
 		}
 	}

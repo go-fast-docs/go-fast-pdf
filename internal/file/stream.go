@@ -790,15 +790,16 @@ func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, fo
 	if err != nil {
 		return syntax.Value{}, faults{}, err
 	}
-	return s.object(f, num, idx)
+	return s.object(f, stmNum, num, idx)
 }
 
-// object reads object num from the stream, expected at index idx. found
+// object reads object num from the stream, whose key is key (objStm),
+// expected at index idx. found
 // says what reading it found: cut, that it has more elements than
 // maxElems, and was cut there; moved, that the stream has another object
 // at idx, or none, and this one was found by its number in the header;
 // skipped, where bytes of it were read past.
-func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faults, _ error) {
+func (s *objStm) object(f *File, key, num int64, idx int) (_ syntax.Value, found faults, _ error) {
 	if idx < 0 || idx >= len(s.nums) || s.nums[idx] != num {
 		// The index is wrong; the header still says where the object is.
 		if idx = s.find(num); idx < 0 {
@@ -813,10 +814,8 @@ func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faul
 		return syntax.Value{}, faults{}, fmt.Errorf("object %d lies outside its object stream", num)
 	}
 	p := syntax.NewParser(s.data, int(at), f.limits.MaxNesting)
-	p.Limit(f.maxElems())
-	v, err := p.Object()
+	v, err := f.parse(&p, bigKey{stm: key, at: int(at)})
 	found.cut, found.skipped = p.Cut, p.Skipped
-	detach(&v)
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
 		found.empty = true
 		return syntax.Value{}, found, nil

@@ -314,6 +314,9 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 // out stay valid. Closing twice is not an error.
 func (f *File) Close() error {
 	f.closed.Store(true)
+	if f.f != nil {
+		f.f.LetGo()
+	}
 	return nil
 }
 

@@ -75,7 +75,8 @@ The library
     An object is parsed four times at most, however often the pages read it, while what is kept for good fits:
     what is kept of the objects read is let go when it passes `ObjectCacheBytes`, and an object parsed for the
     fourth time is kept from then on, up to four times `ObjectCacheBytes` (16 MiB by default). An object weighs
-    the bytes of its names and strings and 64 bytes for each of its values, at any depth.
+    the bytes of its names and strings and 64 bytes for each of its values, at any depth. The first 65,536
+    values of an object that has more are parsed twice, and counted once here.
 
   An object found by scanning is parsed no further than the next object, unless it is not closed there and
   closes further on as an object does (a string can hold what reads as the header of an object): it is then
@@ -101,8 +102,10 @@ The library
   **Three costs are of time only, are not bounded by the library, and are ended by the deadline of the caller. A
   service that reads untrusted files must set one**, on the context of `Extract`, `ExtractFile`, `Document` or
   `Parts`:
-  - An object that many pages name and that does not fit what is kept is parsed for each of them. 400 pages and one
-    object of 300,000 values, a file of 5 KB, take 6.2 seconds.
+  - Objects that many pages name and that do not fit what is kept are parsed again and again. Of those with
+    more than 65,536 values the last one parsed is kept too, so one of them costs little (400 pages and one
+    object of 300,000 values, a file of 7 KB: 0.13 seconds, where it took 6), and two in turn do not: 200 pages
+    that each name two objects of 1,048,576 values, a file of 12 KB, take 20 seconds with one worker.
   - Objects named in turn from object streams that are not kept together (`ObjectStreamCacheBytes`) have a
     stream decoded for each, and an object of a stream that is never closed is parsed to the end of the stream.
     400 objects in turn from two streams of 36 MiB, a file of 154 KB, take 5.9 seconds; a page that names 600
@@ -112,13 +115,21 @@ The library
     file of 918 KB, takes 1.7 seconds. The same node with destinations written `/Fit` fits, and takes 0.06
     seconds, as 20,000 entries onto a node of 20,000 names do (0.05).
 
-  With a deadline of 100 ms each of these files is given up within 120 ms, and so is every other that was made to
-  test this, within 220 ms. One object, and one stream, is read to its end before the context is looked at again.
+  With a deadline of 100 ms each of these files is given up within 160 ms, and so is every other that was made to
+  test this, within 220 ms, but for the largest objects. One object, and one stream, is read to its end before the
+  context is looked at again: with an object of 8.4 million values that is after 0.6 seconds.
   What describes a document (its outline, destinations, form fields and the like) is read once for a `File`: a
   caller that waits while another goroutine reads it is not stopped by its own deadline until that reading ends,
   so each caller of a `File` that is shared needs a deadline.
+- **parses one object of more than 65,536 values at a time**, however many pages are read side by side. Each page
+  had one of its own, so that a file of 5 KB took more than 2 GB with 8 workers, and a deadline ended it only
+  after that. What remains is the cost of one such object: one of 8.4 million values, a file of 35 KB, takes about 2
+  GB at the peak, with 1 worker or with 24. An object has at most `MaxDecodedBytes` divided by 64 bytes of
+  values, 16.8 million by default, which would take about 4 GB (not measured: twice the one above). A service
+  that reads files from strangers sets `MaxDecodedBytes` lower: at 64 MiB an object has 1 million values at most.
 - **bounds its memory** by the limits below, with one exception. Each is a number that a caller can lower. The
-  objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings: a file
+  objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings, and the one of more than
+  65,536 values parsed last is kept beside them until the next one takes its place or the file is closed: a file
   of 3.3 KB, 100 objects that lead to one string of 1 MiB, holds 1.1 MiB after it is read once, and 19 MiB
   after six readings. The exception is a name tree that is not in order, or does not have a name that is
   looked for: it is read whole, once, and the destinations in it are kept as the file gives them, outside these

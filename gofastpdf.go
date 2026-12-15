@@ -88,7 +88,9 @@ type Extractor struct {
 	// page that is read. An object parsed for the fourth time is kept
 	// from then on, beside it, up to four times ObjectCacheBytes: an
 	// object that the pages need again and again is parsed four times at
-	// most, however many pages there are, while it fits (SECURITY.md). The
+	// most, however many pages there are, while it fits (SECURITY.md). Of
+	// the objects of more than 65,536 values the last one parsed is kept
+	// beside all that until the file is closed. The
 	// long leaves of a tagged file's parent tree are kept within it as
 	// well, without the arrays in them, and the arrays of those in object
 	// streams as they are written, in half of it at most.
