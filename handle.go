@@ -858,12 +858,7 @@ func (f *File) readPageInto(out *pageOut, i int, w want, ws *workState) {
 		// A page that is given up gives up the scan of the file that it
 		// may have set off, for an object the cross-reference data gets
 		// wrong.
-		v.StopBy(func() error {
-			if stop.Load() {
-				return errGivenUp
-			}
-			return nil
-		})
+		v.StopBy((*pageStop)(stop))
 	}
 	f.e.page(out, v, p, &f.opts, w, ws)
 	out.view = v
@@ -1371,6 +1366,18 @@ func xmlNotesMessage(notes []file.XMLNotes) string {
 		}
 	}
 	return strings.Join(all, "; ")
+}
+
+// pageStop is the flag of a page that is given up (want.stop) as a
+// file.Stopper: a view is given it with no allocation, where a function
+// that looks at the flag is one for every page.
+type pageStop atomic.Bool
+
+func (s *pageStop) Err() error {
+	if (*atomic.Bool)(s).Load() {
+		return errGivenUp
+	}
+	return nil
 }
 
 // errGivenUp ends what a page that was given up had set off in the

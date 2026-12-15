@@ -264,12 +264,12 @@ func TestHeadsOfAFileByTableGivenUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, calls := f.View(), 0
-		v.StopBy(func() error {
+		v.StopBy(stopFunc(func() error {
 			if calls++; calls > after {
 				return gone
 			}
 			return nil
-		})
+		}))
 		if got := v.Object(500); !got.IsNull() || !v.GaveUp() {
 			t.Errorf("given up at call %d: the reader has %.40v, gave up: %v", after+1, got, v.GaveUp())
 		}

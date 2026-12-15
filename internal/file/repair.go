@@ -546,18 +546,30 @@ func (f *File) stopper() func() error {
 	if f.stop != nil {
 		return f.stop
 	}
-	if f.log != nil {
-		return f.log.stop
+	if f.log != nil && f.log.stop != nil {
+		return f.log.stop.Err
 	}
 	return nil
 }
+
+// A Stopper says whether a reading was given up: Err returns the error
+// of that, and nil while the reading goes on. A context.Context is one.
+// A pointer is one without an allocation, where a function that refers
+// to something is one allocation each time it is made: a view is made
+// for every page.
+type Stopper interface{ Err() error }
+
+// stopFunc is a function as a Stopper.
+type stopFunc func() error
+
+func (s stopFunc) Err() error { return s() }
 
 // StopBy gives the view a function that is asked, while the file is
 // scanned for an object that its cross-reference data gets wrong
 // (recovered), whether the reading was given up: its error ends the
 // scan, which is made again for the next reader that needs it. What a
 // view that was given up read is to be thrown away.
-func (f *File) StopBy(stop func() error) {
+func (f *File) StopBy(stop Stopper) {
 	if f.log != nil {
 		f.log.stop = stop
 	}
@@ -953,7 +965,9 @@ func (f *File) index() error {
 		}
 		f.rec.scan.looked.Add(2 * int64(len(f.data)))
 		used = f.Record(func(v *File) {
-			v.log.stop = stop
+			if stop != nil {
+				v.log.stop = stopFunc(stop)
+			}
 			index, err = v.locate(objects, noResolve)
 		})
 	}

@@ -42,7 +42,7 @@ type Log struct {
 	uncharged bool
 	// stop, when set, says whether the reading through the view was
 	// given up (StopBy).
-	stop func() error
+	stop Stopper
 	// gaveUp is set once a reading through the view was given up
 	// (File.gaveUp).
 	gaveUp bool

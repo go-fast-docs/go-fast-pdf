@@ -84,12 +84,12 @@ func TestLookingForWhereObjectsCloseIsGivenUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, calls := f.View(), 0
-		v.StopBy(func() error {
+		v.StopBy(stopFunc(func() error {
 			if calls++; calls > after {
 				return errGone
 			}
 			return nil
-		})
+		}))
 		searched := f.rec.scan.searched.Load()
 		got := v.Object(num)
 		if !v.GaveUp() || !got.IsNull() {

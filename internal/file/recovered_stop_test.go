@@ -99,12 +99,12 @@ func TestScanForAnObjectIsStoppedByItsReader(t *testing.T) {
 	gaveUp := errors.New("given up")
 	for _, after := range []int{0, 2, 40} {
 		v, calls := f.View(), 0
-		v.StopBy(func() error {
+		v.StopBy(stopFunc(func() error {
 			if calls++; calls > after {
 				return gaveUp
 			}
 			return nil
-		})
+		}))
 		if got := v.Object(900); !got.IsNull() || f.rec.built.Load() {
 			t.Errorf("given up at call %d: object 900 is %v, the index kept: %v", after+1, got, f.rec.built.Load())
 		}
@@ -165,12 +165,12 @@ func TestObjectOfAScanGivenUpIsNotKept(t *testing.T) {
 			t.Fatal("the scan was made while the file was opened; the test needs it later")
 		}
 		v, calls := f.View(), 0
-		v.StopBy(func() error {
+		v.StopBy(stopFunc(func() error {
 			if calls++; calls > after {
 				return gaveUp
 			}
 			return nil
-		})
+		}))
 		if got := v.Object(4); !got.IsNull() {
 			t.Errorf("given up at call %d: object 4 is %v", after+1, got)
 		}
