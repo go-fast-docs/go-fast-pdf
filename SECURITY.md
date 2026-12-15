@@ -45,10 +45,11 @@ The library
   the opening with no recover around it.
 - **stops.** Every loop over something a file decides is bounded, and the context is honoured: between
   pages, every 1,024 operators inside a page, before each content stream and form of a page is decoded,
-  and, in `Extract` and `ExtractFile`, every 64 objects while a file whose cross-reference data is unusable
-  is scanned for its objects (`Open`, which takes no context, is not stopped there). The same holds while a
-  file is scanned for an object that its cross-reference data gets wrong or does not name: while the file is
-  opened the error of the context is the error of the opening, and after that a page that is given up gives up
+  and, in `Extract` and `ExtractFile`, every 64 objects and before each object stream decoded while a file
+  whose cross-reference data is unusable is scanned for its objects (`Open`, which takes no context, is not
+  stopped there). The same holds while a file is scanned for an object that its cross-reference data gets
+  wrong or does not name: while the file is opened, its page tree included, the error of the context is the
+  error of the opening, and after that a page that is given up gives up
   the scan it set off, which the next page that needs it makes. The search for the next object past those
   whose place is kept, and the look at the objects that are not closed where the next begins, ask the same.
 

@@ -747,6 +747,13 @@ func (f *File) locate(objects []found, depth int) (map[int64]located, error) {
 		if !f.mentions(o.off, nextOff(objects, n), "/ObjStm") {
 			continue
 		}
+		// An object stream is decoded: the stop is asked before each,
+		// and not for one object in 64 only.
+		if stop := f.stopper(); stop != nil {
+			if err := stop(); err != nil {
+				return nil, err
+			}
+		}
 		s, _, err := f.objStmAt(o, depth)
 		if err != nil {
 			continue

@@ -250,8 +250,11 @@ func OpenKeys(data []byte, limits Limits, password string, keys []crypto.Decrypt
 
 // OpenStop is OpenKeys that can be given up: stop, when not nil, is
 // asked while a file whose cross-reference data is unusable is scanned
-// for its objects, once for every few of them, and the error it returns
-// ends the reading and is returned. A context's Err is such a function.
+// for its objects, once for every few of them and before each object
+// stream the scan decodes, and so while the file is scanned for an
+// object that its cross-reference data gets wrong, the objects of the
+// page tree included. The error it returns ends the reading and is
+// returned. A context's Err is such a function.
 func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypter, stop func() error) (*File, error) {
 	limits = limits.withDefaults()
 	// Offsets count from the %PDF- header, which need not be the first
@@ -267,6 +270,12 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 		f := newFile(data[base:], int64(base), limits, password, keys)
 		f.stop = stop
 		err := f.load()
+		if err == nil && f.rec.gaveUp == nil {
+			// The page tree is read while the stop still holds: an object
+			// of it that the cross-reference data gets wrong sets off a
+			// scan of the file, which it ends.
+			f.finish()
+		}
 		f.stop = nil
 		if f.rec.gaveUp != nil {
 			// The file was scanned for an object that its cross-reference
@@ -275,7 +284,7 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 			return nil, f.rec.gaveUp
 		}
 		if err == nil {
-			return f.finish(), nil
+			return f, nil
 		}
 		if !errors.Is(err, gofastcore.ErrMalformed) {
 			return nil, err // unsupported encryption and the like
@@ -287,6 +296,9 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 	f := newFile(data[header:], int64(header), limits, password, keys)
 	f.stop = stop
 	err := f.rebuild()
+	if err == nil && f.rec.gaveUp == nil {
+		f.finish()
+	}
 	f.stop = nil // asked while the file is opened, and not after
 	if f.rec.gaveUp != nil {
 		// A search that was given up is not always the error of what
@@ -309,7 +321,7 @@ func OpenStop(data []byte, limits Limits, password string, keys []crypto.Decrypt
 		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
 			"the scan of the file for its objects read more than %d times its size, and was ended there: the file is read by what was found, and objects of it may not have been found", scanWork))
 	}
-	return f.finish(), nil
+	return f, nil
 }
 
 func newFile(data []byte, base int64, limits Limits, password string, keys []crypto.Decrypter) *File {
@@ -427,9 +439,10 @@ func (f *File) forget() {
 	}
 }
 
-func (f *File) finish() *File {
+// finish reads the page tree. It is part of the opening, and of what the
+// function given to OpenStop ends.
+func (f *File) finish() {
 	f.pages = f.flattenPages(f.Resolve(f.trailer.Get("Root")).Get("Pages"))
-	return f
 }
 
 // A damaged file can have a problem in every object, so the problems of
