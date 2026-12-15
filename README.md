@@ -130,7 +130,10 @@ exit status 1.
 
 `--timeout` is the longest one file may take, with the files embedded in it (a duration such as `10s`;
 30s by default, `0` for no limit): one that takes longer fails with a line that names it and the limit,
-nothing of it is written, and the next is read.
+nothing of it is written, and the next is read. `--max-decoded-bytes` and `--max-text-bytes` set the
+library's limits of those names (`Limits.MaxDecodedBytes`, 1 GiB by default, and `Limits.MaxTextBytes`,
+256 MiB): a document that passes one is cut there, with `limit.exceeded` (`0` for the default, `-1` for no
+limit).
 
 ### Library
 

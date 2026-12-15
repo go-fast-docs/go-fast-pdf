@@ -105,6 +105,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// The flags for the renderers, which every go-fast command has.
 	renderFlags := gofastcore.AddRenderFlags(flags)
 	flags.Lookup("stored").Usage += "; a PDF file has macro, custom_property, custom_xml, form_field and after_end"
+	maxBytes := flags.Int64("max-decoded-bytes", 0, "decompressed bytes read from a file and the files embedded in it (0: the default, 1 GiB; -1: no limit)")
+	maxText := flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)")
 	timeout := flags.Duration("timeout", defaultTimeout, timeoutHelp)
 	quiet := flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 	showVersion := flags.Bool("version", false, "print the version and exit")
@@ -133,6 +135,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	opts := &gofastcore.Options{Workers: *workers, Password: *password, Keys: keys.Keys(), Spans: *spans}
+	opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxBytes, *maxText
 	render := &gofastcore.RenderOptions{}
 	renderFlags.Apply(render)
 	switch *format {
