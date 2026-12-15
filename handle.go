@@ -173,7 +173,10 @@ func (e *Extractor) openReaderAt(ctx context.Context, r io.ReaderAt, size int64,
 	}
 	data := make([]byte, size)
 	if _, err := io.ReadFull(io.NewSectionReader(r, 0, size), data); err != nil {
-		return nil, fmt.Errorf("reading the input: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("reading the input: %w: %w", err, gofastcore.ErrMalformed)
 	}
 	return e.openBytes(ctx, data, opts)
 }

@@ -1187,7 +1187,7 @@
 //
 // An error means that there is no document. It wraps one of the errors
 // of the shared model: ErrMalformed for input that is not a readable
-// PDF, including one without pages; ErrPasswordRequired and
+// PDF, including one without pages, or that cannot be read; ErrPasswordRequired and
 // ErrWrongPassword; ErrKeyRequired for a file encrypted for a
 // certificate that no key of Options.Keys opens (a file that encrypts
 // only its attached files is read without them, see Options above);
@@ -1195,6 +1195,8 @@
 // encryption this package does not have, for an XPS package with an
 // encrypted zip member that the document is not read without, and for
 // a zip archive that holds no XPS document and is no PDF file; ErrLimitExceeded for input larger than MaxInputBytes;
-// ErrNoPartsSelected. A file that can be read in part is not an error:
+// ErrNoPartsSelected. When the input could not be read, errors.Is finds
+// both ErrMalformed and the reader's own error; when the context is done,
+// the error is the context's. A file that can be read in part is not an error:
 // a page that cannot be read is a part with part.failed, in its place.
 package gofastpdf
