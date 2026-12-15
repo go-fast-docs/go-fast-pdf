@@ -1084,7 +1084,9 @@
 //	                                page's resources do not define
 //	pdf.content_stream_damaged      a content stream is damaged; what
 //	                                came before the damage was read
-//	pdf.content_stream_unreadable   a content stream could not be decoded
+//	pdf.content_stream_unreadable   a content stream could not be decoded,
+//	                                or the object that a page names as
+//	                                one is not a stream
 //	pdf.content_bytes_skipped       bytes of a content stream are not
 //	                                valid syntax and were skipped
 //	pdf.object_unreadable           an object could not be read

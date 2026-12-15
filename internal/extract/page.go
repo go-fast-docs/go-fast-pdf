@@ -1017,8 +1017,9 @@ func (in *interp) programUsed(f *font.Font, used bool, most int64) {
 
 func (in *interp) run(p *file.Page) {
 	// /Contents is one stream or an array of them.
-	contents := in.f.Resolve(p.Dict(in.f).Get("Contents"))
-	streams := []syntax.Value{contents}
+	named := p.Dict(in.f).Get("Contents")
+	contents := in.f.Resolve(named)
+	streams := []syntax.Value{named}
 	if contents.Kind == syntax.Array {
 		streams = contents.List
 	}
@@ -1029,9 +1030,18 @@ func (in *interp) run(p *file.Page) {
 	scan.Reset(nil)
 	first := true
 	for i, ref := range streams {
+		stm := in.f.Resolve(ref)
+		if ref.Kind == syntax.Ref && stm.Kind != syntax.Stream {
+			// The page names a content stream that the file does not
+			// give: what the page shows there is not read, and that is
+			// said at the level of a stream that cannot be decoded.
+			in.warn(gofastcore.SeverityWarning, "pdf.content_stream_unreadable", fmt.Sprintf(
+				"a content stream of the page, object %d, could not be read: it is %s and not a stream", ref.N, stm.Kind))
+			continue
+		}
 		// Each stream gets a buffer of its own: operands read from one
 		// stream may still be in use when the next is decoded.
-		data := in.decodeContent(&in.pageBufs, i, in.f.Resolve(ref))
+		data := in.decodeContent(&in.pageBufs, i, stm)
 		if data == nil {
 			continue
 		}
