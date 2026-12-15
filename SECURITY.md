@@ -155,7 +155,8 @@ whole: `MaxDecodedBytes`, 1 GiB and 8 times its bytes, and `MaxTextBytes`, 256 M
 hostile file gains by it too: one of 100 MB may have 1.87 GB (1.75 GiB) decoded, where it was 1.07 GB (1 GiB). The
 dearest content tried, pages of text in tables with ruled lines, all drawn from one stream of 39 KB, takes
 1.37, 2.74 and 5.14 seconds of processor time for 32, 64 and 128 MiB decoded, so about 70 seconds for 1.87 GB if it goes
-on so (about 40 for 1 GiB), shared by the cores. A service that reads files from strangers sets both limits
+on so (about 40 for 1 GiB), shared by the cores. The dearest pictures tried, CCITT fax 8 pixels wide that
+changes colour at every pixel, take 33 seconds for 1 GiB, with `ImagesData` alone, and the cores do not share it. A service that reads files from strangers sets both limits
 itself, beside the deadline.
 
 Limits of `gofastcore.Limits`, set through `Options.Limits`:
@@ -195,7 +196,7 @@ Bounds that are fixed:
 | Tiling patterns whose cell is read for its images, on one page | 256 |
 | Rules of tables recorded on one page | 65,536; 16,384 for one path. Past 131,072 path operators, or 32,768 segments along an axis, a page's paths are not followed further |
 | Work of finding the grids of rules on one page | 262,144 comparisons; 16,384 cells for one grid |
-| Pixels of an image whose data is handed on | 268,435,456; its pixels, at one byte each for gray or a table of colours and four with a mask or in colour, count against `MaxDecodedBytes` |
+| Pixels of an image whose data is handed on | 268,435,456. Against `MaxDecodedBytes` count its samples, each row rounded up to a byte, and the pixels made of them: none for samples handed on as they are (a stencil, gray of up to 4 bits, a table of colours of up to 8: a black-and-white page of 300 dpi takes about 1 MB), one byte each for other gray and for one ink, four with a mask, in colour, or for a table of colours or an ink of 16 bits. The pictures of a page take theirs before the pages after it are read, so a document that meets the limit may end sooner with its pictures than without |
 | Width of a row of CCITT fax data | 1,048,576 pixels |
 | Functions of the colour spaces of images (Separation, DeviceN) | Each function object is read once for a reading of a document, and no deeper than 8 functions within functions; 1,024 functions stitched by one, 32 in an array; 4,194,304 values read from their dictionaries over the document. A sampled function has at most 4,194,304 samples and 12 inputs; a calculator program 1 MiB and 65,536 operators, a stack of 100. Samples and programs count against `MaxDecodedBytes`, and 64 MiB of them are kept for the functions referred to again |
 | Work of those functions | 268,435,456 operations over one image, 1,073,741,824 over a reading of a document; the colour of each sample, or of each set of samples among the last 4,096, is made once. An image past it is not delivered, with `limit.exceeded` |

@@ -172,12 +172,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 		alpha, d = imageAlpha(f, xobj, &s, limit-decoded)
 		decoded += d
 	}
-	// The pixels: a byte each for one component and no mask, else four.
-	per := int64(4)
-	if alpha == nil && cs.n == 1 {
-		per = 1
-	}
-	if need := per * int64(s.width) * int64(s.height); need > limit-decoded {
+	if need := pixelBytes(&s, &cs, stencil, alpha != nil) * int64(s.width) * int64(s.height); need > limit-decoded {
 		return nil, decoded, file.ErrTruncated
 	}
 	img, px, err := raster(f, xobj, &s, &cs, stencil, alpha, work)

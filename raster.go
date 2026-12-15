@@ -473,14 +473,34 @@ func decodeArray(f *file.File, xobj syntax.Value, n int, def func(c int) (float6
 	return out
 }
 
-// raster makes an image of samples: of the colour space cs, or a
-// stencil mask, with alpha (nil for none) of one byte a pixel. It
-// returns the image and the bytes of its pixels. The work of a colour
-// space's function is taken from work.
 // pixelByPixel is a switch for tests: raster takes the samples one at a
 // time, as before it took rows, so that the two can be compared.
 var pixelByPixel bool
 
+// pixelBytes is what raster takes for each pixel of an image, beside its
+// samples, with a mask (alpha) or none. It is 0 where the samples are the
+// image: one a pixel of up to 8 bits, the indices of a table of colours
+// that PNG takes row by row (sampleImage). A colour space made by a
+// function has its table made as the samples are read, a byte a pixel.
+func pixelBytes(s *samples, cs *colourSpace, stencil, alpha bool) int64 {
+	switch {
+	case alpha || s.n != 1:
+		return 4
+	case pixelByPixel || s.bpc > 8:
+	case stencil || cs.fam == famIndexed || cs.fam == famGray && s.bpc <= 4:
+		return 0
+	}
+	if stencil || cs.fam == famGray || s.bpc <= 8 && (cs.fam == famIndexed || cs.fam == famFunc) {
+		return 1
+	}
+	return 4
+}
+
+// raster makes an image of samples: of the colour space cs, or a
+// stencil mask, with alpha (nil for none) of one byte a pixel. It
+// returns the image and the bytes it took for its pixels, beside the
+// samples (pixelBytes). The work of a colour space's function is taken
+// from work.
 func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stencil bool, alpha []byte, work *int) (image.Image, int64, error) {
 	w, h := s.width, s.height
 	rect := image.Rect(0, 0, w, h)
@@ -532,9 +552,8 @@ func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stenci
 		}
 		if tint == nil && !pixelByPixel {
 			// The samples are the indices: PNG takes their rows as they
-			// are (writeSamplePNG). What they would take as pixels is
-			// counted as before.
-			return &sampleImage{s: s, pal: pal}, int64(w) * int64(h), nil
+			// are (writeSamplePNG), and no pixels are made.
+			return &sampleImage{s: s, pal: pal}, 0, nil
 		}
 		img := image.NewPaletted(rect, pal)
 		for y := 0; y < h; y++ {
