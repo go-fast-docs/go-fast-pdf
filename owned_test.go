@@ -32,9 +32,13 @@ func TestOwnedBytes(t *testing.T) {
 			ReadAt([]byte, int64) (int, error)
 		})
 		var a, b runtime.MemStats
-		runtime.ReadMemStats(&a)
-		doc, err := gofastpdf.Extract(context.Background(), in, int64(len(data)), opts)
-		runtime.ReadMemStats(&b)
+		var doc *gofastcore.Document
+		var err error
+		measured(func() {
+			runtime.ReadMemStats(&a)
+			doc, err = gofastpdf.Extract(context.Background(), in, int64(len(data)), opts)
+			runtime.ReadMemStats(&b)
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

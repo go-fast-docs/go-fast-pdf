@@ -538,16 +538,18 @@ func TestNothingCarriesOverToAPageWithoutContent(t *testing.T) {
 	// decode.
 	b.Set(6, pdftest.Stream("/Filter /FlateDecode", "not deflate data"))
 	f := open(t, b.Bytes(), file.Limits{})
-	for range 50 { // the pool hands the same interpreter out again
-		first := Page(f, &f.Pages()[0], Options{})
-		second := Page(f, &f.Pages()[1], Options{})
-		if !hasWarning(first.Warnings, "pdf.content_bytes_skipped") {
-			t.Fatalf("first page: warnings %+v", first.Warnings)
+	collectorOff(func() {
+		for range 50 { // the pool hands the same interpreter out again
+			first := Page(f, &f.Pages()[0], Options{})
+			second := Page(f, &f.Pages()[1], Options{})
+			if !hasWarning(first.Warnings, "pdf.content_bytes_skipped") {
+				t.Fatalf("first page: warnings %+v", first.Warnings)
+			}
+			if hasWarning(second.Warnings, "pdf.content_bytes_skipped") || second.Text != "" {
+				t.Fatalf("second page: text %q, warnings %+v", second.Text, second.Warnings)
+			}
 		}
-		if hasWarning(second.Warnings, "pdf.content_bytes_skipped") || second.Text != "" {
-			t.Fatalf("second page: text %q, warnings %+v", second.Text, second.Warnings)
-		}
-	}
+	})
 }
 
 func hasWarning(ws []gofastcore.Warning, code string) bool {

@@ -451,11 +451,15 @@ func TestCancellation(t *testing.T) {
 			return err
 		},
 	} {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-		start := time.Now()
-		err := read(ctx)
-		took := time.Since(start)
-		cancel()
+		var err error
+		var took time.Duration
+		measured(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			err = read(ctx)
+			took = time.Since(start)
+		})
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: %v after %v; the page was to take far longer than its deadline", name, err, took)
 		}
