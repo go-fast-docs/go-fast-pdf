@@ -77,25 +77,35 @@ The library
     the fourth time is kept from then on, up to four times `ObjectCacheBytes` (16 MiB by default). While
     that has room, an object is parsed four times at most by one reader; each page that is read at the same
     time can parse it once more.
-  - Past that, reading objects again, and reading the same bytes as many objects: at most 1 GiB and 1,024
+  - Past that, reading objects again, and reading the same bytes as many objects: at most 1 GiB and 4,096
     times the size of the file for one reading of the document, with the files attached to it, and as much
     for its opening and for what belongs to no page; at most 128 MiB and 256 times the size of the file for
-    one page, and no more than `MaxDecodedBytes` (where that is less than 16 MiB, 16 MiB). An object counts
-    as the bytes read for it, those before it and a header that is none included, and 64 bytes for each of
-    its values, at any depth, and 512 where something was wrong with it. Every page is charged for the
-    objects it uses, whether or not they were kept, so the count does not depend on the number of workers.
-    What is read once for the file (a font, a form) is charged to each page that uses it for the bound of
-    the page, and once for that of the document; with more than 1,024 fonts, a font is charged for every
-    page. An object that counts more than 64 KiB is held by the page that reads it until the page is read,
-    and from the second page that uses it by the reading of the document, up to four times
-    `ObjectCacheBytes` of them: later pages neither parse it nor are charged for it. At the bound the
-    document ends before the page that would pass it, or the page is cut where it passes its own, with
-    `limit.exceeded`. Of 1,631 real files, the page that counts the most takes 17 percent of its bound, and
-    the document that does 4 percent.
-    An object heavier than what is held, named by every page, was parsed for every page: 400 pages and one
-    object of 300,000 values, 5 KB with both in an object stream, took 7.9 seconds, and end after 54 pages
-    and 0.9 seconds. 400 pages that each name 100 objects of 4,000 values (1.1 MB) took 2.6 seconds, and
-    end after 222 pages and 75 ms; with 70 such objects all 400 are read, in 45 ms.
+    one page, and no more than 1 GiB. An object counts as the bytes read for it, those before it and a
+    header that is none included, and 64 bytes for each of its values, at any depth, and 512 where
+    something was wrong with it; an object stream counts as what it decodes to. Each reader (a page, the
+    document as it is read page after page, the file as it is opened and described) holds what it read
+    last, and is charged for what it would read if it ran alone and kept nothing else: 64 bytes for an
+    object that it holds, and all of it for any other. An object that counts up to 16 KiB is held only once
+    the reader was charged 1 MiB (a page) or 64 MiB (the document, the file), and is charged for each time
+    until then. So the count does not depend on what was kept, nor on the number of workers. What is read
+    once for the file (a font, a form) is charged to each page that uses it for the bound of the page, and
+    once for that of the document; with more than 1,024 fonts, a font is charged for every page. A page
+    that reaches its own bound is read as far as that goes and says so, and the pages after it are read.
+    The document ends with the page that reaches the bound of the document, and says so; what it says about
+    itself ends where the bound is reached, with a warning that names what is missing. All of these are
+    `limit.exceeded`. Of 2,614 real files none reaches a bound: the page that counts the most takes 20
+    percent of its bound, that of the next file 3.5, and the document that does 1.4 percent. Two files made
+    for it do reach that of the document: one of 4.7 MB, 5,000 pages with 10 links each into a tree of
+    100,000 names, 1,000 to a node, ends after 3,765 pages, for such nodes are parsed again for almost
+    every link, and one of 1.2 MB, 1,000 pages that each name the same 100,000 objects, after 292. Without
+    the bound they took 10 and 55 seconds. What is counted takes up to 2.8 seconds for each GiB, on one
+    core of a desktop computer. 400 pages that each name one object of 300,000 values, a file of 5 KB, took
+    8.3 seconds, and take 0.08 seconds, for the object is held. With three such objects (8 KB) they took
+    23.8 seconds, and end after 19 pages and 1.1 seconds. 400 pages that each name 100 objects of 4,000
+    values (1.1 MB) took 2.3 seconds, and end after 379 pages and 1.4 seconds; with 70 such objects all 400
+    are read, in 0.1 seconds. 1,600 objects named in turn from two object streams of 36 MiB, a file of 97
+    KB, took 28 seconds, for each stream was decoded again for every object, and end at the bound of the
+    page, after 0.14 seconds.
 
   An object found by scanning is parsed no further than the next object, unless it is not closed there and
   closes further on as an object does (a string can hold what reads as the header of an object): it is then
@@ -116,27 +126,32 @@ The library
   with no such text in them, does not need them.
 
   Where the header of an object should be, what is there is read no further than it takes to tell that it
-  is none: an object number, a generation and `obj`, with numbers of 64 characters at most. White space and
-  comments before and between them can be of any length; they are read, and counted as above. (Any token
-  was read to its end, a number, a word or a string as well as white space: 4,000 entries of the
-  cross-reference data that lead into 800 KB of digits took 6.7 seconds whatever the deadline, and take 5
-  ms; 800 KB of white space took 1.5 seconds, and ends at the deadline or the bound.) The objects inside an
-  object stream have no headers: one that opens a string, an array or a dictionary and never closes it is
-  parsed to the end of the decoded stream, and any number of them can begin at the same bytes. Each is
-  counted for what is read of it.
+  is none: an object number, a generation and `obj`, with numbers of 64 characters at most (one of 65 is
+  none). White space and comments before and between them can be of any length; they are read, and counted
+  as above. (Any token was read to its end, a number, a word or a string as well as white space: 4,000
+  entries of the cross-reference data that lead into 800 KB of digits took 6.7 seconds whatever the
+  deadline, and take 5 ms; 800 KB of white space took 1.5 seconds, and takes 0.8, or ends at the deadline.)
+  The objects inside an object stream have no headers: one that opens a string, an array or a dictionary
+  and never closes it is parsed to the end of the decoded stream, and any number of them can begin at the
+  same bytes. Each is counted for what is read of it.
 
-  One cost is not bounded by the size of the file: that of object streams that together decode to more than
-  `ObjectStreamCacheBytes`. One that was let go is decoded again when an object of it is needed, so objects
-  named in turn from two large streams cost their number times what a stream decodes to, which
-  `MaxStreamBytes` and `MaxDecodedBytes` bound for one stream and nothing bounds for their number: 80
-  objects in two streams of 40 MiB, a file of 166 KB, take 1.4 seconds. The context is asked between them.
-  A caller that reads untrusted files should pass a context with a deadline, and bound the time of a call
-  from outside as well.
+  These bounds grow with the size of the file: at 2.8 seconds for each GiB, a file made for it can take 3
+  seconds and 11 more for each MB of its size, and as much again before its pages are read. A caller that
+  reads untrusted files should pass a context with a deadline, and bound the time of a call from outside as
+  well. A deadline of 100 ms ended such files within 165 ms.
 - **bounds its memory** by the limits below. Each limit of the first two tables is a number that a caller
-  can lower. What is held of parsed objects is at most, as counted above: `ObjectCacheBytes` and one object
-  for each page read at the same time, four times `ObjectCacheBytes` for those kept for good, and as much
-  for those that a reading of the document holds (nine times, 36 MiB by default), and for each page that is
-  being read the bound on a page. The count is not less than what an object holds: the bytes of a string
+  can lower. What is kept of parsed objects for all readers is at most, as counted above, five times
+  `ObjectCacheBytes` and one object for each page read at the same time. Each page that is being read holds
+  the objects it used last, up to eight times `ObjectCacheBytes` (32 MiB by default) and two objects more,
+  and the object streams it used last, up to `ObjectStreamCacheBytes` and two streams more: together never
+  more than the bound on a page, for all it holds was charged to it. So `Options.Workers` pages are read in
+  that many times as much at most. Each reading of the document holds as much as a page can, without that
+  bound, and so does the file, with twice `ObjectCacheBytes` of objects, until it is opened and while it is
+  described. What they hold is for the most part what is kept for all: the 40 largest of 1,104 real files
+  and five made with long outlines, tags and forms take as much memory together as before it, within 2
+  percent, with 1, 4 or 8 workers; the one that takes the most more takes 107 MB, from 68. The count is
+  what an object holds, but for what the allocator rounds up: up to 9 percent of a long string, and a third
+  of an object that is a single number or short string, 96 bytes that count as 73. The bytes of a string
   that had to be copied, because it was written with an escape in it or in hexadecimal, are among the bytes
   read for it, and one that is not a copy is in the file or in a decoded object stream, which the object
   then keeps: each stream once, so together no more than `MaxDecodedBytes`, for an object of a stream that
@@ -191,8 +206,8 @@ Bounds that are fixed:
 | Objects in a file | 8,388,607, the most the format allows. The table of where they are is no longer than 65,536 entries or eight times the entries the file gives, whichever is more, at 32 bytes each (16 for where the object is, 16 for what is kept of it once it is read), and up to 48 where the table was made longer as it was read (44 measured for 300,000 objects): 403 MB at most for the most objects. An object numbered beyond it is kept by itself |
 | Where the `endstream` keywords are, kept for a file with a stream whose `/Length` is wrong or missing | 4 bytes for each 256 bytes of the file (8 in a file of 4 GiB or more): 1/64 of its size, whatever it holds. Nothing in a file whose lengths are right |
 | The places of the cross-reference data, put in order when an object needs them | 16 to 20 bytes for each object of the table, and 16 more while they are made |
-| Objects read for one page | 128 MiB and 256 times the size of the file, and no more than `MaxDecodedBytes` (16 MiB where that is less), counted as said above; the page is cut there, with `limit.exceeded` |
-| Objects read for one reading of a document, and for its opening and what belongs to no page | 1 GiB and 1,024 times the size of the file for each of the two; attached PDF files that this library reads as its `Child` take what they read from what their document has left. The document ends there, with `limit.exceeded`; where no page can be read for it, `ErrLimitExceeded` |
+| Objects read for one page | 128 MiB and 256 times the size of the file, and no more than 1 GiB, counted as said above; the page is cut there, with `limit.exceeded`, and the pages after it are read |
+| Objects read for one reading of a document, and for its opening and what belongs to no page | 1 GiB and 4,096 times the size of the file for each of the two; attached PDF files that this library reads as its `Child` take what they read from what their document has left. The document ends there, with `limit.exceeded`; where no page can be read for it, `ErrLimitExceeded` |
 | Where the objects begin, kept for a file that was scanned | 4 bytes for each object header (8 in a file of 4 GiB or more), for the first 65,536 headers of the file or one for each 32 bytes of it, whichever is more: 1/8 of its size at most, or 256 KiB. Past them, where the next object begins is found by searching the file from the object. While the file is scanned, 24 bytes for each header it has, in a list made at that length, are held and then released: three times the size of a file of nothing but the shortest headers |
 | Values of the arrays and dictionaries of one object, keys included | `MaxDecodedBytes` divided by 64 bytes, and 65,536 at least; past it the object is cut, with `limit.exceeded` |
 | Objects of one object stream | What its header holds: an object stream whose /N says more is read for the numbers it has, and decoded no further than `MaxDecodedBytes` allows |
