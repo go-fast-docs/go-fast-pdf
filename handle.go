@@ -177,19 +177,15 @@ func (e *Extractor) openReaderAt(ctx context.Context, r io.ReaderAt, size int64,
 	return e.openBytes(ctx, data, opts)
 }
 
-// pageReads is file.Limits.PageReadBytes, unless the limit on decoded
-// bytes is lower, and minPageReads what it is at least: a low limit
-// leaves the structure of a page readable.
-const (
-	pageReads    = 128 << 20
-	minPageReads = 16 << 20
-)
-
 // readsLeft is the key of a context for what the document that another
 // is embedded in has left of what may be read of its objects
 // (file.Limits.ReadsLeft): those embedded share it, as they share the
 // limit on decoded bytes.
 type readsLeft struct{}
+
+// pageReadBytes is file.Limits.PageReadBytes: 0 for its default, and
+// less in the tests.
+var pageReadBytes int64
 
 // checkSize refuses an input that is larger than the limit before any
 // of it is read.
@@ -253,7 +249,7 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 		stmCache = min(budget, objStmCacheBytes)
 	}
 	limits := file.Limits{MaxStreamBytes: min(budget, stream), ObjStmCacheBytes: stmCache, ObjCacheBytes: e.ObjectCacheBytes,
-		MaxDecodedBytes: budget, PageReadBytes: max(minPageReads, min(budget, pageReads))}
+		MaxDecodedBytes: budget, PageReadBytes: pageReadBytes}
 	limits.ReadsLeft, _ = ctx.Value(readsLeft{}).(*atomic.Int64)
 	if opts.Limits.MaxDecodedBytes < 0 && e.MaxStreamBytes <= 0 {
 		limits.MaxStreamBytes = 1 << 40
@@ -302,6 +298,11 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 			return nil, fmt.Errorf("%w: %w", gofastcore.ErrMalformed, file.ErrNoPages)
 		}
 		n = len(pages)
+		if inner.Spent() {
+			inner.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
+				inner.ReadLimitMessage(fmt.Sprintf("the page tree is read to page %d; the pages after it are not read", n)))
+		}
+		inner.Release()
 	}
 
 	// The pages asked for.
@@ -631,19 +632,24 @@ func (f *File) pagesCut() bool { return f.f != nil && f.f.PagesCut() }
 // streams it is the first to use, against what the file has left of the
 // limit for what belongs to no page (file.File.Left). A page that is
 // kept has what reading it did to the file done to it
-// (file.File.Apply); one that is not adds nothing to the document. What
-// reading its objects takes is counted beside that (file.File.Fits), and
-// ends the document in the same way.
+// (file.File.Apply); one that is not adds nothing to the document.
+//
+// What reading the objects of the pages takes is counted beside that
+// (file.File.Take), and has a bound for each page and one for the
+// document. A page that reaches its own is read as far as that goes, says
+// so, and the pages after it are read. The page that takes the document
+// to its bound is the last.
 func (st *state) admit(out *pageOut, w want) (keep, cut bool) {
 	// What the fonts of the page were checked with is not kept with it
 	// (it may hold faces read for this page alone).
 	defer func() { out.asks, out.answers = nil, nil }()
-	cost := out.decoded + st.newFonts(out)
-	fits := cost <= st.budget && st.streamsFit(out)
-	if fits && st.pdf != nil && !st.pdf.Fits(out.view) {
-		fits, st.readsCut = false, true
+	if st.pdf != nil && st.pdf.Spent() && (st.admitted || st.embedded) {
+		st.readsCut = true
+		out.textTicket.Done()
+		return false, true
 	}
-	if fits {
+	cost := out.decoded + st.newFonts(out)
+	if cost <= st.budget && st.streamsFit(out) {
 		st.budget -= cost
 		st.admitted = true
 		out.view.Charge()
@@ -670,7 +676,7 @@ func (st *state) admit(out *pageOut, w want) (keep, cut bool) {
 	st.budget = -1
 	st.admitted = true
 	out.part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-		st.pastLimit("the page is read as far as the limit goes, and what follows it is not read"))
+		gofastcore.DecodeLimitMessage("the page is read as far as the limit goes, and what follows it is not read"))
 	return true, true
 }
 
@@ -818,6 +824,10 @@ func (st *state) finish(out *pageOut) {
 	// is the first to use, are charged with the page's.
 	out.view.Charge()
 	if st.pdf != nil {
+		if out.view.Spent() {
+			part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
+				st.pdf.PageReadMessage("the page is read as far as that goes"))
+		}
 		st.pdf.Take(out.view)
 		out.view.Release()
 	}
@@ -1259,10 +1269,6 @@ func (p *Page) read(w want) (pageOut, error) {
 	st := f.newState()
 	w.file = st.pdf
 	out := f.readPage(p.n-1, w, nil)
-	if st.pdf != nil && !st.pdf.Fits(out.view) {
-		out.part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-			st.pdf.ReadLimitMessage("the page is read as far as that goes"))
-	}
 	// Its fonts, as for the first page of a document.
 	var fonts xps.Ledger
 	f.settleFonts(&fonts, &out, w)

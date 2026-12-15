@@ -51,8 +51,8 @@ type Limits struct {
 	// PageReadBytes and FileReadBytes bound what reading objects takes,
 	// counted as ObjCacheBytes is: of one page, or of what is read once
 	// for the file, 256 times the size of the file besides, and no more
-	// than MaxDecodedBytes where that is more than PageReadBytes; of one
-	// reading of the document, and of the opening of the file, 1,024
+	// than 1 GiB where that is more than PageReadBytes; of one
+	// reading of the document, and of the opening of the file, 4,096
 	// times the size of the file besides (reads).
 	PageReadBytes, FileReadBytes int64
 	// ReadsLeft is, for a document embedded in another, what that has
@@ -381,6 +381,7 @@ func newFile(data []byte, base int64, limits Limits, password string, keys []cry
 	}{c: core{data: data, base: base, limits: limits, encObj: -1, password: password, keys: keys}}
 	f := &both.f
 	f.core, f.reads = &both.c, &both.r
+	f.reads.shared = true
 	f.reads.limit, f.reads.outer = f.readMost(limits.FileReadBytes, fileTimes), limits.ReadsLeft
 	f.root = f
 	f.left.Store(math.MaxInt64)
@@ -1308,7 +1309,7 @@ func (f *File) header(offset, want int64, end int) (header, error) {
 // at pos, and returns where it ends.
 func headerNumber(data []byte, pos int) (n int64, end int, ok bool) {
 	at := syntax.SkipSpace(data, pos)
-	near := data[:min(len(data), at+longNumber)]
+	near := data[:min(len(data), at+longNumber+1)]
 	v, end := syntax.ParseNumber(near, at)
 	return v.N, end, v.Kind == syntax.Int && end > at && (end < len(near) || len(near) == len(data))
 }
@@ -1429,18 +1430,15 @@ type objCell struct {
 // let go as soon as it was kept, and parsed again for every page.
 const keepAfter = 4
 
-// pinTimes bounds what is kept so: pinTimes times ObjCacheBytes of
-// estimated size, 16 MiB by default. With what is kept as any object
-// is (ObjCacheBytes, and the object that passes it), the parsed objects
-// of a file that are kept for all its readers weigh five times
-// ObjCacheBytes at most, and one object (objSlot.cost); what each reader
-// holds besides is bounded by its account (reads). An object parsed for
-// the keepAfter-th time that would
-// pass it is kept as any other, and parsed again when it is let go, as
-// before keepAfter, until the account of the reader ends that: that
-// takes a file whose objects needed again and again weigh more than 16
-// MiB parsed. A reading of the document holds as much again for its
-// pages (File.Take).
+// pinTimes bounds what is kept so: pinTimes times ObjCacheBytes, 16 MiB
+// by default. With what is kept as any object is (ObjCacheBytes, and the
+// object that passes it), the parsed objects of a file that are kept for
+// all its readers weigh five times ObjCacheBytes at most, and one object
+// (objSlot.cost). An object parsed for the keepAfter-th time that would
+// pass it is kept as any other. What each reader holds besides (holding)
+// is of the same size, and twice that at most; objects that weigh more
+// together, needed in turn, are parsed again each time, until the account
+// of the reader ends that (reads).
 const pinTimes = 4
 
 // pinMost is what pinTimes allows.
@@ -1480,14 +1478,15 @@ func (f *File) object(num int64, depth int) syntax.Value {
 	if num <= 0 || depth > 8 {
 		return syntax.Value{}
 	}
-	if held := f.find(num); held != nil {
+	held, known := f.hit(num)
+	if held != nil {
 		return f.read(num, held)
 	}
 	if f.Spent() {
 		return syntax.Value{}
 	}
 	s := f.slotOf(num, depth)
-	if s == nil || !f.take(num, s) {
+	if s == nil || !f.take(num, s, known) {
 		return syntax.Value{}
 	}
 	return f.read(num, s)
@@ -1517,11 +1516,8 @@ func (f *File) slotOf(num int64, depth int) *objSlot {
 			return cached
 		}
 	}
-	from := f.reads.from
-	if from != nil {
-		if held := from.shared(num); held != nil {
-			return held
-		}
+	if s := f.heldObj(num); s != nil {
+		return s
 	}
 	if err := f.ask(); err != nil {
 		f.gaveUp(err)
@@ -1545,9 +1541,7 @@ func (f *File) slotOf(num int64, depth int) *objSlot {
 	if f.objs == nil || f.GaveUp() {
 		return s
 	}
-	if from != nil && s.cost > heavyObject {
-		from.fill(num, s)
-	}
+	f.gotObj(num, s)
 	if cell == nil {
 		if s.v.IsNull() && s.note == nil {
 			return s // no such object: a file can name any number of them

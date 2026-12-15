@@ -216,6 +216,7 @@ func TestRecoveredObjectsKeptAreBounded(t *testing.T) {
 			}
 		}
 	}
+	f.Release() // what is left is kept by the file
 	if got, most := live()-before, int64((1+pinTimes)*cache+vals*64); got > most {
 		t.Errorf("%d objects of %d bytes hold %d bytes; want %d at most", n, vals*64, got, most)
 	}

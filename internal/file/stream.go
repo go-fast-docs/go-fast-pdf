@@ -649,6 +649,14 @@ func (c *objStmCache) rec(key int64) *stmRec {
 	return c.recs[key]
 }
 
+// get returns the stream with the given key, nil if it is not kept, and
+// its record.
+func (c *objStmCache) get(key int64) (*objStm, *stmRec) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stms[key], c.recs[key]
+}
+
 // size is what a decoded object stream takes in the cache.
 func (s *objStm) size() int64 { return int64(len(s.data)) + 12*int64(cap(s.nums)) }
 
@@ -672,9 +680,10 @@ func (f *File) objStm(key int64, depth int, get func(*File) syntax.Value) (*objS
 // nil only when the stream was not decoded: it is no stream.
 func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*objStm, *stmRec, error) {
 	c := &f.stms
-	c.mu.Lock()
-	s, rec := c.stms[key], c.recs[key]
-	c.mu.Unlock()
+	s, rec := c.get(key)
+	if s == nil && rec != nil {
+		s = f.heldStm(key)
+	}
 	if s != nil {
 		return s, rec, nil
 	}
@@ -753,6 +762,7 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 		s.offs = append(s.offs, int32(min(b.N, math.MaxInt32)))
 	}
 
+	f.gotStm(key, s)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stms == nil {

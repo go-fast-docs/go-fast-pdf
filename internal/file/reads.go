@@ -12,42 +12,59 @@ import (
 
 // What reading the objects of a file takes is counted, and bounded.
 //
-// A file of a few kilobytes can have an object of a million values that
+// A file of a few kilobytes can have objects of a million values that
 // every page names, thousands of entries that lead into one long run of
-// white space, or an object stream whose objects all begin near its
-// start and are never closed. What is kept of the objects read is
+// white space, an object stream whose objects all begin near its start
+// and are never closed, or two large object streams whose objects are
+// needed in turn. What is kept of the objects and the streams read is
 // bounded, so each of them was read again each time it was needed, and
 // a page that names many of them held them all.
 //
-// An object costs the bytes read for it and valueSize for each of its
-// values (objSlot.cost). That is at least what it holds, since a string
-// that had to be copied is not longer than what it was read from. A
-// reader is charged for each object it reads, whether or not it was
-// found kept for another reader: so what it is charged depends on the
-// file and on what it reads, and not on the number of workers.
+// Each reader has an account (reads), and holds what it read last
+// (holding). It is charged for what it would read if it were the only
+// reader and kept nothing but that: an object that it holds costs
+// hitCost, any other the bytes read for it and valueSize for each of its
+// values (objSlot.cost), and the object stream it is in, unless that is
+// held, what it decodes to. Whether another reader kept the object makes
+// no difference, so what a reader is charged depends on the file and on
+// what it reads, in its own order, and not on the number of workers. What
+// is charged as held is there: it is not read again.
 //
-// There is an account (reads) for each page, and for each thing that is
-// read once for the file (View, Record); one for each reading of the
-// document (Reading), to which those of its pages are moved in page
-// order (Take); and one for the file itself, as it is opened and
-// described.
+// An object costs what it holds at least, since a string that had to be
+// copied is not longer than what it was read from.
+//
+// There is an account for each page, and for each thing that is read
+// once for the file (View, Record); one for each reading of the document
+// (Reading), which is charged, in page order, for what its pages were,
+// as if it had read that itself (Take); and one for the file itself, as
+// it is opened and described.
 const (
 	// valueSize is what a value is weighed as.
 	valueSize = 64
 	// noteCost is what the note of an object is weighed as: the records
 	// and the text of what was found wrong with it.
 	noteCost = 512
-	// heavyObject is the cost past which an object is held by the page
-	// that reads it until the page is read, and is then not read again
-	// for it.
-	heavyObject = 64 << 10
+	// hitCost is what a reader is charged for an object that it holds.
+	hitCost = 64
+	// lightUse is the cost up to which what a page read is not told
+	// apart when a reading is charged for the page: the sum is.
+	lightUse = 16 << 10
 	// lightRecord is the cost up to which what is read once for the file
 	// is not charged to the pages that use it (Record).
 	lightRecord = 4 << 10
+	// pageHoldsAfter and fileHoldsAfter are what a page, and a reading of
+	// the document or the file itself, is charged before it holds objects
+	// of no more than lightUse: each is charged for each time until then.
+	// Few files come to it, and holding every object of a long outline
+	// would take as long as a tenth of reading it.
+	pageHoldsAfter, fileHoldsAfter = 1 << 20, 64 << 20
 	// pageTimes and fileTimes are how many times the size of the file
 	// may be read for one page, and for one reading of the document,
 	// besides Limits.PageReadBytes and FileReadBytes.
-	pageTimes, fileTimes = 256, 1024
+	pageTimes, fileTimes = 256, 4096
+	// maxPageReads is the most that may be read for one page, whatever
+	// the size of the file.
+	maxPageReads = 1 << 30
 	// MaxFonts is the number of fonts of a file that are kept at a time
 	// (internal/font). A document that uses more is charged for a font
 	// by every page that uses it, for it can be read again for each.
@@ -64,28 +81,157 @@ func (f *File) readMost(base, times int64) int64 {
 }
 
 // pageMost is what may be read for one page: PageReadBytes and pageTimes
-// the size of the file, and no more than Limits.MaxDecodedBytes where
-// that is more than PageReadBytes. A page holds the objects it reads, so
-// this bounds what they take whatever the size of the file.
+// the size of the file, and no more than maxPageReads. A page can hold
+// the objects it reads, so this bounds what they take whatever the size
+// of the file.
 func (f *File) pageMost() int64 {
-	most := f.readMost(f.limits.PageReadBytes, pageTimes)
-	if limit := f.limits.MaxDecodedBytes; limit > 0 {
-		most = min(most, max(limit, f.limits.PageReadBytes))
-	}
-	return most
+	return min(f.readMost(f.limits.PageReadBytes, pageTimes), max(f.limits.PageReadBytes, maxPageReads))
 }
 
-// ReadLimitMessage is the message of limit.exceeded where a bound on
-// what reading the objects of the file takes was reached; what says what
-// is left out.
+// PageReadMessage and ReadLimitMessage are the messages of
+// limit.exceeded where the bound on what reading the objects of the file
+// takes was reached, for a page and for the document; what says what is
+// left out.
+func (f *File) PageReadMessage(what string) string {
+	return fmt.Sprintf("the bound on what reading the objects of one page takes was reached (%d bytes, with %d counted for each value); %s",
+		f.pageMost(), valueSize, what)
+}
+
 func (f *File) ReadLimitMessage(what string) string {
-	return fmt.Sprintf("the bound on what reading the objects of the file takes was reached (%d bytes for a page; %d for the document, with the files attached to it; %d are counted for each value); %s",
-		f.pageMost(), f.readMost(f.limits.FileReadBytes, fileTimes), valueSize, what)
+	return fmt.Sprintf("the bound on what reading the objects of the file takes was reached (%d bytes, with %d counted for each value, for the document and the files attached to it); %s",
+		f.readMost(f.limits.FileReadBytes, fileTimes), valueSize, what)
+}
+
+// held is what a holding has of an object or of an object stream, by its
+// key: v is nil while it is charged for and not there, which the next
+// reading of it puts right (fill).
+type held[T any] struct {
+	key, cost int64
+	v         *T
+}
+
+// holding is what a reader read last: the things it used since they came
+// to more than gen, and those it used before that, as far back as the
+// same amount again. So it has all that was used last up to gen, and
+// twice that, and one thing more for each half, at most.
+type holding[T any] struct {
+	few        [4]held[T] // young, while it is no more
+	n          int
+	young, old map[int64]held[T]
+	weight     int64 // of young
+	// any is set while there is something, for those that look without
+	// the lock of the account.
+	any atomic.Bool
+}
+
+// get returns what is held by the key, which is then what was used last.
+func (h *holding[T]) get(key, gen int64) (held[T], bool) {
+	for i := range h.n {
+		if h.few[i].key == key {
+			return h.few[i], true
+		}
+	}
+	if e, ok := h.young[key]; ok {
+		return e, true
+	}
+	e, ok := h.old[key]
+	if ok {
+		delete(h.old, key)
+		h.put(e, gen)
+	}
+	return e, ok
+}
+
+// put holds e, which is not held.
+func (h *holding[T]) put(e held[T], gen int64) {
+	h.any.Store(true)
+	h.weight += e.cost + valueSize
+	if h.young == nil && h.n < len(h.few) {
+		h.few[h.n] = e
+		h.n++
+	} else {
+		h.spread()
+		h.young[e.key] = e
+	}
+	if h.weight > gen {
+		h.spread()
+		h.old, h.young, h.weight = h.young, nil, 0
+	}
+}
+
+func (h *holding[T]) spread() {
+	if h.young == nil {
+		h.young = map[int64]held[T]{}
+	}
+	for i := range h.n {
+		h.young[h.few[i].key] = h.few[i]
+		h.few[i] = held[T]{}
+	}
+	h.n = 0
+}
+
+// peek returns what is held by the key, and leaves the order as it is.
+func (h *holding[T]) peek(key int64) *T {
+	for i := range h.n {
+		if h.few[i].key == key {
+			return h.few[i].v
+		}
+	}
+	if e, ok := h.young[key]; ok {
+		return e.v
+	}
+	return h.old[key].v
+}
+
+// fill puts v where the holding has the key and nothing for it.
+func (h *holding[T]) fill(key int64, v *T) {
+	for i := range h.n {
+		if h.few[i].key == key && h.few[i].v == nil {
+			h.few[i].v = v
+			return
+		}
+	}
+	for _, m := range [...]map[int64]held[T]{h.young, h.old} {
+		if e, ok := m[key]; ok && e.v == nil {
+			e.v = v
+			m[key] = e
+			return
+		}
+	}
+}
+
+func (h *holding[T]) clear() {
+	h.few, h.n, h.young, h.old, h.weight = [4]held[T]{}, 0, nil, nil, 0
+	h.any.Store(false)
+}
+
+// use is an object, or an object stream, that a page or a record was
+// charged more than lightUse for.
+type use struct {
+	key, cost int64
+	stm       bool
+}
+
+// tally is what a reading was charged for, for the readers that are
+// charged as if they had read it: each of uses, in the order they were
+// read, and all the rest as one sum.
+type tally struct {
+	light int64
+	uses  []use
+}
+
+func (t *tally) cost() int64 {
+	sum := t.light
+	for i := range t.uses {
+		sum += t.uses[i].cost
+	}
+	return sum
 }
 
 // reads is the account of one reader. A view is read through by one
-// goroutine; what is marked as under mu is what others use too: the
-// account of the file itself, or of a reading of the document.
+// goroutine, and so is what is read through a reading of the document or
+// the file itself; but their pages look at what those hold, so that is
+// under mu (shared).
 type reads struct {
 	// limit is the most that spent may be. over is set once it was more:
 	// from then on nothing is read.
@@ -95,40 +241,47 @@ type reads struct {
 	// what they read is taken from it too, and over is set once it is
 	// spent.
 	outer *atomic.Int64
-	// from is the account of the reading that a page belongs to: what
-	// that holds the page does not parse.
+	// from is the account that the reader reads for, the reading of a
+	// page, or the page of a record: what that holds is not read again.
 	from *reads
+	// quiet is set where the caller says what the bound left out: for a
+	// page (View), and for the description of the document (Quiet).
+	quiet bool
 
-	mu sync.Mutex
-	// spent is what was read: in a view each object of more than
-	// heavyObject once, and every record used.
+	shared bool
+	mu     sync.Mutex
+	// spent is what was charged.
 	spent int64
 	// decoded is what the object streams decoded for a view decode to,
 	// each time, and asked what that and spent were when the stop of the
-	// reading was last asked (File.ask). decoded is not charged.
+	// reading was last asked (File.ask).
 	decoded, asked int64
-	// slots are the objects of more than heavyObject that are held. One
-	// with no slot is, in a view, one that was read and let go
-	// (Release), and in a reading, one that the next page to parse it
-	// hands over (fill).
-	slots map[int64]*objSlot
+	objs           holding[objSlot]
+	stms           holding[objStm]
+	lastStm        int64 // the key of the last stream used, which most uses repeat
 
-	// Of a view: the objects of slots in the order they were read, what
-	// of spent are records, and what of it are neither.
-	heavy          []heavyRead
-	records, plain int64
+	// Of a view: what its reading of objects was charged for, without
+	// the records it used.
+	tally
+	few [4]use
 
-	// Of a reading: how many slots there are, and their cost; the
-	// objects of more than heavyObject that a page used, the records
-	// charged, and how many of those are fonts.
-	kept  atomic.Int32
-	held  int64
-	seen  map[int64]bool
+	// Of a reading and of the file itself: the records charged, and how
+	// many of those are fonts.
 	used  set[recordKey]
 	fonts int
 }
 
-type heavyRead struct{ num, cost int64 }
+func (r *reads) lock() {
+	if r.shared {
+		r.mu.Lock()
+	}
+}
+
+func (r *reads) unlock() {
+	if r.shared {
+		r.mu.Unlock()
+	}
+}
 
 // A Reading is the file with an account of its own, for one reading of
 // the document. The zero value is made ready by Of.
@@ -142,8 +295,12 @@ type Reading struct {
 // file itself. A file that stays open can be read any number of times.
 func (r *Reading) Of(f *File) *File {
 	r.f.core, r.f.reads = f.core, &r.r
+	r.r.shared = true
 	r.r.outer = f.limits.ReadsLeft
 	r.r.limit = f.readMost(f.limits.FileReadBytes, fileTimes)
+	if r.r.left() <= 0 {
+		r.r.over.Store(true)
+	}
 	return &r.f
 }
 
@@ -152,19 +309,19 @@ func (r *Reading) Of(f *File) *File {
 // SpendReads takes what that one read.
 func (f *File) ReadsLeft() int64 {
 	r := f.reads
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.lock()
+	defer r.unlock()
 	return r.left()
 }
 
 func (f *File) SpendReads(cost int64) {
 	r := f.reads
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.lock()
+	defer r.unlock()
 	r.add(cost)
 }
 
-// left is what may still be read. Under mu.
+// left is what may still be read.
 func (r *reads) left() int64 {
 	left := r.limit - r.spent
 	if r.outer != nil {
@@ -177,69 +334,8 @@ func (r *reads) left() int64 {
 // read: nothing more is read through f.
 func (f *File) Spent() bool { return f.reads.over.Load() }
 
-// shared returns the object num if the account holds it.
-func (r *reads) shared(num int64) *objSlot {
-	if r.kept.Load() == 0 {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.slots[num]
-}
-
-// fill hands the object num to the account if that holds it and has not
-// got it yet.
-func (r *reads) fill(num int64, s *objSlot) {
-	if r.kept.Load() == 0 {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if have, ok := r.slots[num]; ok && have == nil {
-		r.slots[num] = s
-	}
-}
-
-// find returns the object num if the view holds it.
-func (f *File) find(num int64) *objSlot {
-	if f.log == nil {
-		return nil
-	}
-	return f.reads.slots[num]
-}
-
-// take charges the reader for the object num, as it was read. It reports
-// false, and says so, when that is past what may be read: the object is
-// then not read.
-func (f *File) take(num int64, s *objSlot) bool {
-	r := f.reads
-	if f.log == nil {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-	}
-	if r.add(s.cost) {
-		f.sayOver()
-		return false
-	}
-	if f.log == nil {
-		return true
-	}
-	if _, again := r.slots[num]; again || s.cost <= heavyObject {
-		r.plain += s.cost
-		if !again {
-			return true
-		}
-	} else {
-		if r.slots == nil {
-			r.slots = map[int64]*objSlot{}
-		}
-		r.heavy = append(r.heavy, heavyRead{num, s.cost})
-	}
-	r.slots[num] = s
-	return true
-}
-
-// add adds to what was read, and reports whether that is past the limit.
+// add adds to what was charged, and reports whether that is past the
+// limit.
 func (r *reads) add(cost int64) (over bool) {
 	if r.spent += cost; r.spent > r.limit {
 		r.over.Store(true)
@@ -250,18 +346,192 @@ func (r *reads) add(cost int64) (over bool) {
 	return r.over.Load()
 }
 
-func (f *File) sayOver() {
-	f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, f.ReadLimitMessage("the objects past it are not read"))
+// addLight adds cost, of what is not told apart.
+func (r *reads) addLight(cost int64) {
+	r.light += cost
+	r.add(cost)
 }
 
-// Release lets go of the objects that the view holds: the page was read,
-// and what is kept of it waits for its turn in the document.
-func (f *File) Release() {
-	if f.log != nil {
-		for num := range f.reads.slots {
-			f.reads.slots[num] = nil
+// addUse adds the cost of what was read and not held.
+func (r *reads) addUse(key, cost int64, stm bool) {
+	if cost <= lightUse {
+		r.addLight(cost)
+		return
+	}
+	r.add(cost)
+	if !r.shared {
+		if r.uses == nil {
+			r.uses = r.few[:0]
+		}
+		r.uses = append(r.uses, use{key, cost, stm})
+	}
+}
+
+// hit charges the reader for the object num if it holds it (known), and
+// returns it if it is there too.
+func (f *File) hit(num int64) (s *objSlot, known bool) {
+	r := f.reads
+	if !r.objs.any.Load() {
+		return nil, false
+	}
+	r.lock()
+	defer r.unlock()
+	e, known := r.objs.get(num, f.objsHeld())
+	if known {
+		r.addLight(hitCost)
+	}
+	return e.v, known
+}
+
+// take charges the reader for the object num, as it was read, unless hit
+// did (known), and holds it. It reports false, and says so, when that is
+// past what may be read: the object is then not read.
+func (f *File) take(num int64, s *objSlot, known bool) bool {
+	var stm int64
+	var stream *objStm
+	if s.stm != 0 && s.stm != f.reads.lastStm {
+		if c, rec := f.stms.get(s.stm); rec != nil {
+			stm, stream = rec.size, c
 		}
 	}
+	r := f.reads
+	r.lock()
+	defer r.unlock()
+	if known {
+		r.objs.fill(num, s)
+	} else {
+		if s.stm != 0 && s.stm != r.lastStm {
+			if _, ok := r.stms.get(s.stm, f.stmsHeld()); !ok {
+				r.stms.put(held[objStm]{s.stm, stm, stream}, f.stmsHeld())
+				r.addUse(s.stm, stm, true)
+			}
+			r.lastStm = s.stm
+		}
+		if s.cost > lightUse || r.spent > r.holdsAfter() {
+			r.objs.put(held[objSlot]{num, s.cost, s}, f.objsHeld())
+		}
+		r.addUse(num, s.cost, false)
+	}
+	if r.over.Load() {
+		f.sayOver()
+		return false
+	}
+	return true
+}
+
+func (r *reads) holdsAfter() int64 {
+	if r.shared {
+		return fileHoldsAfter
+	}
+	return pageHoldsAfter
+}
+
+// objsHeld is how much of the objects used last a reader holds, and
+// twice that at most: what a file keeps for good (pinMost), and
+// ObjCacheBytes for the file itself, which holds each from the first
+// time it is read.
+func (f *File) objsHeld() int64 {
+	if f == f.root {
+		return f.limits.ObjCacheBytes
+	}
+	return f.pinMost()
+}
+
+// stmsHeld is how much of the object streams used last a reader holds,
+// and twice that at most.
+func (f *File) stmsHeld() int64 { return max(f.limits.ObjStmCacheBytes/2, 1) }
+
+// pay charges the account for what another reading was charged for, as if
+// its reader had read that.
+func (f *File) pay(r *reads, t *tally) {
+	r.add(t.light)
+	for _, u := range t.uses {
+		if u.stm {
+			if _, ok := r.stms.get(u.key, f.stmsHeld()); !ok {
+				r.stms.put(held[objStm]{key: u.key, cost: u.cost}, f.stmsHeld())
+				r.add(u.cost)
+			}
+		} else if _, ok := r.objs.get(u.key, f.objsHeld()); !ok {
+			r.objs.put(held[objSlot]{key: u.key, cost: u.cost}, f.objsHeld())
+			r.add(u.cost)
+		}
+	}
+	r.lastStm = 0
+}
+
+// heldObj returns the object num, and heldStm the object stream of the
+// key, if one that f reads for holds it; gotObj and gotStm hand it to
+// those that were charged for it and have not got it.
+func (f *File) heldObj(num int64) *objSlot {
+	for r := f.reads.from; r != nil; r = r.from {
+		if r.objs.any.Load() {
+			r.lock()
+			s := r.objs.peek(num)
+			r.unlock()
+			if s != nil {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+func (f *File) gotObj(num int64, s *objSlot) {
+	if s.cost <= lightUse {
+		return
+	}
+	for r := f.reads.from; r != nil; r = r.from {
+		if r.objs.any.Load() {
+			r.lock()
+			r.objs.fill(num, s)
+			r.unlock()
+		}
+	}
+}
+
+func (f *File) heldStm(key int64) *objStm {
+	for r := f.reads; r != nil; r = r.from {
+		if r.stms.any.Load() {
+			r.lock()
+			s := r.stms.peek(key)
+			r.unlock()
+			if s != nil {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+func (f *File) gotStm(key int64, s *objStm) {
+	for r := f.reads; r != nil; r = r.from {
+		if r.stms.any.Load() {
+			r.lock()
+			r.stms.fill(key, s)
+			r.unlock()
+		}
+	}
+}
+
+func (f *File) sayOver() {
+	if !f.reads.quiet {
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, f.ReadLimitMessage("the objects past it are not read"))
+	}
+}
+
+// Quiet leaves it to the caller to say what is not read once f is spent.
+func (f *File) Quiet() { f.reads.quiet = true }
+
+// Release lets go of what the reader holds: the page was read, and what
+// is kept of it waits for its turn in the document; or the file was
+// opened, or described.
+func (f *File) Release() {
+	r := f.reads
+	r.lock()
+	defer r.unlock()
+	r.objs.clear()
+	r.stms.clear()
+	r.lastStm = 0
 }
 
 // recordKey tells the records charged to a reading apart: a font by the
@@ -292,11 +562,8 @@ func (f *File) noteRecord(r *Record) bool {
 	if !f.log.recs.add(r) {
 		return false
 	}
-	if r.cost > 0 {
-		f.reads.records += r.cost
-		if f.reads.add(r.cost) {
-			f.sayOver()
-		}
+	if f.pay(f.reads, &r.tally); f.Spent() {
+		f.sayOver()
 	}
 	return true
 }
@@ -305,115 +572,47 @@ func (f *File) noteRecord(r *Record) bool {
 // the record r and those it used, once.
 func (f *File) payRecord(r *Record) {
 	a := f.reads
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	over := a.pay(r)
+	a.lock()
+	defer a.unlock()
+	f.payOnce(a, r)
 	for _, sub := range r.recs {
-		over = a.pay(sub) || over
+		f.payOnce(a, sub)
 	}
-	if over {
+	if a.over.Load() {
 		f.sayOver()
 	}
 }
 
-func (r *reads) pay(rec *Record) (over bool) {
-	if rec == nil || !r.use(rec) {
-		return false
+// payOnce charges a for the record r, unless it was: for a font again
+// once there are more than are kept.
+func (f *File) payOnce(a *reads, r *Record) {
+	if r == nil || r.light == 0 && len(r.uses) == 0 {
+		return
 	}
-	return r.add(rec.cost)
-}
-
-// use notes that the account is charged for the record rec, and reports
-// whether it was not before.
-func (r *reads) use(rec *Record) bool {
-	if rec.cost == 0 || !r.used.add(rec.key()) {
-		return false
-	}
-	if rec.font != 0 {
-		r.fonts++
-	}
-	return true
-}
-
-// due is what a reading, with the account r, is charged for a page, with
-// the account v and the log l: the objects it read, but for those that
-// the reading holds, and what was read once, by it or by another page,
-// where no page before it used it. Under mu.
-func (r *reads) due(v *reads, l *Log) int64 {
-	cost, again, fonts := v.plain, int64(0), r.fonts
-	for _, h := range v.heavy {
-		if _, ok := r.slots[h.num]; !ok {
-			cost += h.cost
+	if a.used.add(r.key()) {
+		if r.font != 0 {
+			a.fonts++
 		}
+	} else if r.font == 0 || a.fonts <= MaxFonts {
+		return
 	}
-	for rec := range l.recs.all() {
-		switch {
-		case rec.cost == 0:
-		case !r.used.has(rec.key()):
-			cost += rec.cost
-			if rec.font != 0 {
-				fonts++
-			}
-		case rec.font != 0:
-			again += rec.cost
-		}
-	}
-	if fonts > MaxFonts {
-		cost += again
-	}
-	return cost
+	f.pay(a, &r.tally)
 }
 
-// Fits reports whether the page read through the view v is within the
-// bound on a page, and within what is left of the reading f.
-func (f *File) Fits(v *File) bool {
-	if v == nil {
-		return true
-	}
-	if v.Spent() {
-		return false
-	}
-	r := f.reads
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.due(v.reads, v.log) <= r.left()
-}
-
-// Take charges the reading f for the page read through the view v, which
-// is kept. It is called in page order, once for each page.
-//
-// An object of more than heavyObject that a second page uses is held
-// from then on, pinMost of them all together: it is parsed for no page
-// after that, and no page is charged for it. The resources that all the
-// pages of a large file share are one.
+// Take charges the reading f for the page read through the view v, as if
+// it had read itself what the page was charged for. It is called in page
+// order, once for each page that is put in the document; once the
+// reading is spent no other is.
 func (f *File) Take(v *File) {
 	if v == nil {
 		return
 	}
 	r := f.reads
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.add(r.due(v.reads, v.log))
+	r.lock()
+	defer r.unlock()
+	f.pay(r, &v.reads.tally)
 	for rec := range v.log.recs.all() {
-		r.use(rec)
-	}
-	for _, h := range v.reads.heavy {
-		if _, ok := r.slots[h.num]; ok {
-			continue
-		}
-		if !r.seen[h.num] {
-			if r.seen == nil {
-				r.seen = map[int64]bool{}
-			}
-			r.seen[h.num] = true
-		} else if r.held+h.cost <= f.pinMost() {
-			if r.slots == nil {
-				r.slots = map[int64]*objSlot{}
-			}
-			r.slots[h.num] = nil
-			r.held += h.cost
-			r.kept.Add(1)
-		}
+		f.payOnce(r, rec)
 	}
 }
 

@@ -79,6 +79,27 @@ type described struct {
 	afterEnd int64
 }
 
+// describedParts are the parts of the description of a document, in the
+// order they are read, as the warning names those not read at all.
+var describedParts = []string{"the document information", "the page labels", "the structure tree", "the outline",
+	"the actions and scripts of the document", "the form fields", "the attached files", "the data that the file stores and shows on no page"}
+
+// leftOut says what is not read of the description of a document that
+// ended, at the bound on reading, in one of describedParts.
+func (d *described) leftOut(ended int) string {
+	what := describedParts[ended] + ": not read whole"
+	switch ended {
+	case 3:
+		what = fmt.Sprintf("the outline ends after %d entries", len(d.outline))
+	case 6:
+		what = fmt.Sprintf("the attached files after the first %d are not read", len(d.attachments))
+	}
+	if rest := describedParts[ended+1:]; len(rest) > 0 {
+		what += "; not read: " + strings.Join(rest, ", ")
+	}
+	return what
+}
+
 // describe reads what the document says about itself: its information,
 // the labels of its pages, its outline, the files attached to it, and
 // whether it holds things that are meant to run or that point outside
@@ -101,6 +122,16 @@ func (f *File) describe() *described {
 		}()
 		if panicHook != nil {
 			panicHook("describe")
+		}
+		// What the bound on reading leaves out is said once, by the part
+		// where it was reached and those after it (describedParts).
+		in.Quiet()
+		defer in.Release()
+		ended := len(describedParts)
+		done := func(part int) {
+			if in.Spent() {
+				ended = min(ended, part)
+			}
 		}
 		catalog := in.Catalog()
 
@@ -135,14 +166,18 @@ func (f *File) describe() *described {
 		// leaves out (xmp.go).
 		pk := readPacket(in, catalog)
 		fromPacket(in, md, pk, &f.controls)
+		done(0)
 
 		// --- page labels and outline ---
 		d.label = pageLabels(in, catalog.Get("PageLabels"), &f.controls)
+		done(1)
 		d.dests = newDestinations(in, catalog, f.pages, &f.controls)
 		d.structure = newStructure(in, catalog)
+		done(2)
 		if outlines := in.Resolve(catalog.Get("Outlines")); outlines.IsDict() {
 			d.outline, d.outlineCut = outline(in, d.dests, outlines, f.textLimit, &f.controls)
 		}
+		done(3)
 
 		// --- things that run, and things outside the file ---
 		var facts pageOut
@@ -165,6 +200,7 @@ func (f *File) describe() *described {
 			n++
 			return true
 		})
+		done(4)
 		scanFields(in, in.Resolve(catalog.Get("AcroForm")).Get("Fields"), &facts)
 		if dynamicXFA(in, catalog) {
 			facts.unread.add(place{host: hostXFA}, unreadXFA)
@@ -173,6 +209,7 @@ func (f *File) describe() *described {
 			facts.unread.add(place{host: hostXFAScript, at: i}, unreadXFAScript)
 		}
 		d.active, d.external, d.unread = facts.active, facts.external, facts.unread
+		done(5)
 
 		// --- attached files ---
 		walkTree(in, names.Get("EmbeddedFiles"), "Names", func(key, val syntax.Value) bool {
@@ -189,14 +226,19 @@ func (f *File) describe() *described {
 		var assoc pageOut
 		associated(in, catalog.Get("AF"), &assoc)
 		d.attachments = append(d.attachments, assoc.attachments...)
+		done(6)
 
 		// --- what the file holds and shows nowhere ---
 		var notWhole []notRead
 		d.stored, d.storedCut = stored(in, catalog, md, facts.scripts, pk, &f.storedControls, &notWhole)
 		notReadWhole(&d.active, &d.unread, notWhole)
+		done(7)
 		_, tail, _ := afterEnd(in.AfterEnd())
 		d.afterEnd = int64(tail)
 
+		if ended < len(describedParts) {
+			in.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, in.ReadLimitMessage(d.leftOut(ended)))
+		}
 	})
 	return &f.desc
 }

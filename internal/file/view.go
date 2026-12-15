@@ -66,9 +66,11 @@ type Record struct {
 	cuts    Cuts
 	xml     []xmlEntry
 	applied atomic.Bool
-	// cost is what the objects read cost, without those of recs, and
-	// font the object number of the font that was read, or 0 (reads).
-	cost, font int64
+	// tally is what was charged for the objects read, without those of
+	// recs, and font the object number of the font that was read, or 0
+	// (reads).
+	tally
+	font int64
 }
 
 // limitOf is the limit of a view of the file: Limits.MaxDecodedBytes,
@@ -87,17 +89,15 @@ func limitOf(c *core) int64 {
 // is over the limit (Over).
 func (f *File) View() *File {
 	v := f.view()
-	if f.log == nil {
-		v.reads.from = f.reads
-	}
+	v.Quiet()
 	return v
 }
 
-// view is View, for the page of no reading.
+// view is View, for a page or for a Record.
 func (f *File) view() *File {
 	v := &view{f: File{core: f.core}, l: Log{limit: limitOf(f.core)}}
 	v.f.log, v.f.reads = &v.l, &v.r
-	v.r.limit = f.pageMost()
+	v.r.limit, v.r.from = f.pageMost(), f.reads
 	return &v.f
 }
 
@@ -135,17 +135,18 @@ func (f *File) Record(fn func(*File)) *Record {
 	v := f.view()
 	fn(v)
 	v.Release()
+	v.reads.from = nil // a font keeps its view
 	return v.record()
 }
 
 // record is what reading through the view used and found, as a Record:
 // nil for nothing.
 func (f *File) record() *Record {
-	l, cost := f.log, f.reads.spent-f.reads.records
-	if l.stms.len() == 0 && l.recs.len() == 0 && len(l.warns) == 0 && len(l.cuts.by) == 0 && len(l.xml) == 0 && cost <= lightRecord {
+	l, t := f.log, &f.reads.tally
+	if l.stms.len() == 0 && l.recs.len() == 0 && len(l.warns) == 0 && len(l.cuts.by) == 0 && len(l.xml) == 0 && len(t.uses) == 0 && t.light <= lightRecord {
 		return nil
 	}
-	r := &Record{warns: l.warns, cuts: l.cuts, xml: l.xml, cost: cost}
+	r := &Record{warns: l.warns, cuts: l.cuts, xml: l.xml, tally: tally{t.light, slices.Clone(t.uses)}}
 	if n := l.stms.len(); n > 0 {
 		r.stms = make([]int64, 0, n)
 		for key := range l.stms.all() {
@@ -439,8 +440,6 @@ func (f *File) Apply() {
 	root.chargeMu.Lock()
 	defer root.chargeMu.Unlock()
 	root.chargeSet(&l.stms)
-	// Records in no fixed order: what they do to the file does not
-	// depend on it.
 	for r := range l.recs.all() {
 		root.applyRecord(r, false)
 	}
@@ -463,6 +462,7 @@ type set[T comparable] struct {
 	few  [4]T
 	n    int
 	more map[T]bool
+	list []T // the members of more, as they were added
 }
 
 func (s *set[T]) has(v T) bool {
@@ -488,12 +488,13 @@ func (s *set[T]) add(v T) bool {
 		s.more = map[T]bool{}
 	}
 	s.more[v] = true
+	s.list = append(s.list, v)
 	return true
 }
 
 func (s *set[T]) len() int { return s.n + len(s.more) }
 
-// all gives the members, in no fixed order.
+// all gives the members, in the order they were added.
 func (s *set[T]) all() iter.Seq[T] {
 	return func(yield func(T) bool) {
 		for i := range s.n {
@@ -501,7 +502,7 @@ func (s *set[T]) all() iter.Seq[T] {
 				return
 			}
 		}
-		for v := range s.more {
+		for _, v := range s.list {
 			if !yield(v) {
 				return
 			}

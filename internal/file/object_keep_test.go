@@ -69,6 +69,7 @@ func TestSharedObjectIsParsedABoundedNumberOfTimes(t *testing.T) {
 				t.Fatalf("%d pages: the resources of page %v are %.40v", pages, p, v)
 			}
 			f.Object(4).Get("Font") // read again, as a page does
+			f.Release()             // what one reader holds is not there for the next
 		}
 		if got := f.objs[4].parses.Load(); got > keepAfter {
 			t.Errorf("%d pages: the shared resources were parsed %d times; want %d at most", pages, got, keepAfter)
