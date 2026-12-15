@@ -917,7 +917,9 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 		marked := *opts
 		marked.Keys = make([]crypto.Decrypter, len(opts.Keys))
 		for i, k := range opts.Keys {
-			marked.Keys[i] = childKey{k}
+			if k != nil { // nil stays nil: an extractor may look for it
+				marked.Keys[i] = childKey{k}
+			}
 		}
 		opts = &marked
 	}

@@ -45,3 +45,28 @@ func TestPanicOfACallersKeyInAnAttachedFile(t *testing.T) {
 		t.Errorf("returned %v, %v; want the panic of the caller's key", doc, err)
 	}()
 }
+
+// A nil among the keys of the caller is nil to the extractor of an
+// attached file too, which may pass over it: it was given a key that
+// is not nil and panics when it is asked.
+func TestNilKeyStaysNilForAnAttachedFile(t *testing.T) {
+	data := synthDoc{
+		Objects: []string{
+			pdftest.Stream("/Type /EmbeddedFile", "data"),
+			"<< /Type /Filespec /F (a.bin) /EF << /F 1 0 R >> >>",
+		},
+		Catalog: "/Names << /EmbeddedFiles << /Names [(a.bin) 2 0 R] >> >>",
+		Pages:   []synthPage{{Content: visibleLines}},
+	}.bytes()
+	asked := 0
+	child := func(ctx context.Context, name, mime string, r io.ReaderAt, size int64, opts *gofastcore.Options) (*gofastcore.Document, error) {
+		if asked++; len(opts.Keys) != 2 || opts.Keys[0] != nil || opts.Keys[1] == nil {
+			t.Errorf("the attached file is given the keys %v; want nil and a key", opts.Keys)
+		}
+		return gofastcore.New("x"), nil
+	}
+	_, err := gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Child: child, Keys: []crypto.Decrypter{nil, tokenGone{}}})
+	if err != nil || asked != 1 {
+		t.Errorf("%d attached files extracted, error %v", asked, err)
+	}
+}
