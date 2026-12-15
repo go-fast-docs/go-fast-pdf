@@ -494,7 +494,7 @@ func TestLimitFlags(t *testing.T) {
 	whole, _, _ := command(t, file)
 	for flag, field := range map[string]string{"--max-text-bytes": "Limits.MaxTextBytes", "--max-decoded-bytes": "Limits.MaxDecodedBytes"} {
 		stdout, stderr, status := command(t, flag, "100", file)
-		if status != 0 || !strings.Contains(stderr, "limit.exceeded") || len(stdout) >= len(whole) {
+		if status != 0 || !strings.Contains(stderr, "limit.exceeded (2); part of the file was cut or left out at a limit: raise "+flag[1:]+" to read more of it") || len(stdout) >= len(whole) {
 			t.Errorf("%s 100: status %d, %q, %d bytes of %d", flag, status, stderr, len(stdout), len(whole))
 		} else {
 			said := false

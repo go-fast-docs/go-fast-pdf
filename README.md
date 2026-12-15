@@ -124,7 +124,8 @@ The flags for Markdown and text are those of every go-fast command: `--furniture
 document of its own after its PDF, with its `source.origin`, and JSON one line per document). The command
 reads no attached file: each is listed only, and the umbrella command `gofast` of [go-fast](https://github.com/go-fast-docs/go-fast) reads documents with files of other formats in them (a Factur-X invoice's XML, for one). JSON always has everything, with what the file
 declares about each block. A file that was read with warnings of severity error gets a line on standard
-error naming them (`file.pdf: warnings: limit.exceeded (2)`, go-fast-core's `Document.Remarks`, as in every
+error naming them (`file.pdf: warnings: limit.exceeded; part of the file was cut or left out at a limit:
+raise -max-text-bytes to read more of it`, go-fast-core's `Document.Remarks`, as in every
 go-fast command; `--quiet` leaves that out); a file that cannot be read is reported there and makes the
 exit status 1.
 

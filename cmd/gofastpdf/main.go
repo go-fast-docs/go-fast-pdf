@@ -238,7 +238,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			failed(path, err)
 			continue
 		}
-		if note := doc.Remarks(); note != "" && !*quiet {
+		if note := doc.Remarks("-max-decoded-bytes", "-max-text-bytes"); note != "" && !*quiet {
 			fmt.Fprintf(stderr, "%s: %s\n", path, note)
 		}
 		// With -children=separate, each attached file is a document of
