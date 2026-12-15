@@ -169,8 +169,11 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 	var alpha []byte
 	if !stencil {
 		var d int64
-		alpha, d = imageAlpha(f, xobj, &s, limit-decoded)
-		decoded += d
+		var cut bool
+		alpha, d, cut = imageAlpha(f, xobj, &s, limit-decoded)
+		if decoded += d; cut {
+			return nil, decoded, file.ErrTruncated
+		}
 	}
 	if need := pixelBytes(&s, &cs, stencil, alpha != nil) * int64(s.width) * int64(s.height); need > limit-decoded {
 		return nil, decoded, file.ErrTruncated

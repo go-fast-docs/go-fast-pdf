@@ -785,15 +785,18 @@ func (t *tints) at(s *samples, x, y int) (col color.NRGBA, ok bool) {
 
 // imageAlpha reads the mask of an image of samples s: how opaque each
 // of its pixels is, nil for an image without a mask or with one that
-// cannot be read. decoded says how many bytes were decoded for it.
-func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha []byte, decoded int64) {
+// cannot be read. decoded says how many bytes were decoded for it. cut
+// says that there is a mask and the limit left no room for it: the image
+// is then not to be delivered, for without its mask it would show what
+// the file leaves out.
+func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha []byte, decoded int64, cut bool) {
 	w, h := s.width, s.height
 	switch m := f.Resolve(xobj.Get("SMask")); {
 	case m.Kind == syntax.Stream:
 		ms, d, err := readSamples(f, imageSrc{v: m}, 1, true, limit)
 		decoded += d
 		if err != nil || int64(w*h) > limit-decoded {
-			return nil, decoded
+			return nil, decoded, err == nil || err == file.ErrTruncated
 		}
 		dec := decodeArray(f, m, 1, func(int) (float64, float64) { return 0, 1 })
 		maxv := ms.maxValue()
@@ -809,7 +812,7 @@ func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha
 				alpha[y*w+x] = lut[ms.at(scaled(x, ms.width, w), my, 0)]
 			}
 		}
-		return alpha, decoded
+		return alpha, decoded, false
 	}
 	switch m := f.Resolve(xobj.Get("Mask")); m.Kind {
 	case syntax.Stream:
@@ -818,7 +821,7 @@ func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha
 		ms, d, err := readSamples(f, imageSrc{v: m}, 1, false, limit)
 		decoded += d
 		if err != nil || ms.bpc != 1 || int64(w*h) > limit-decoded {
-			return nil, decoded
+			return nil, decoded, err == nil && ms.bpc == 1 || err == file.ErrTruncated
 		}
 		dec := decodeArray(f, m, 1, func(int) (float64, float64) { return 0, 1 })
 		out := [2]uint8{255 * btou8(dec[0][0] < 0.5), 255 * btou8(dec[0][1] < 0.5)}
@@ -830,13 +833,13 @@ func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha
 				alpha[y*w+x] = out[ms.at(scaled(x, ms.width, w), my, 0)]
 			}
 		}
-		return alpha, decoded
+		return alpha, decoded, false
 	case syntax.Array:
 		// Ranges of colour: a pixel whose every sample, as written, is
 		// in its range is left out.
 		list := m.List
 		if len(list) < 2*s.n || int64(w*h) > limit {
-			return nil, 0
+			return nil, 0, len(list) >= 2*s.n
 		}
 		ranges := make([][2]int, s.n)
 		for c := range ranges {
@@ -860,9 +863,9 @@ func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha
 				alpha[y*w+x] = 255 * btou8(!out)
 			}
 		}
-		return alpha, int64(len(alpha))
+		return alpha, int64(len(alpha)), false
 	}
-	return nil, 0
+	return nil, 0, false
 }
 
 func btou8(v bool) uint8 {
