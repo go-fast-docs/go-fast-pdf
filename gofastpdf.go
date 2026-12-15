@@ -71,7 +71,8 @@ type Extractor struct {
 	// object that the pages need again and again is parsed four times at
 	// most, however many pages there are, while it fits (SECURITY.md). The
 	// long leaves of a tagged file's parent tree are kept within it as
-	// well, without the arrays in them.
+	// well, without the arrays in them, and the arrays of those in object
+	// streams as they are written, in half of it at most.
 	ObjectCacheBytes int64
 	// NoRuledTables leaves out the tables found by the rules they are
 	// drawn with, and the following of a page's paths that finding them

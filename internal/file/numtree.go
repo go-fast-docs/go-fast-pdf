@@ -1,6 +1,8 @@
 package file
 
 import (
+	"bytes"
+	"slices"
 	"sync"
 
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
@@ -20,18 +22,35 @@ import (
 type NumberTree struct {
 	Root syntax.Value
 	// long are the long nodes read so far, without their arrays
-	// (File.short), and plain the others, by their object numbers. mu is
+	// (NumberTree.short), and plain the others, by their object numbers. mu is
 	// held while a node is read for the first time, so that a long one is
-	// parsed once, whoever asks.
+	// parsed once, whoever asks, and while texts changes.
 	mu    sync.Mutex
-	long  map[int64]*syntax.Value
+	long  map[int64]*shortNode
 	plain set[int64]
+	// texts are the nodes whose arrays are kept as they are written, the
+	// first kept first, and size is what those take (keep).
+	texts []*shortNode
+	size  int64
+}
+
+// shortNode is a long node without the arrays in its /Nums, each of which
+// says where it begins (syntax.Value.N).
+type shortNode struct {
+	v syntax.Value
+	// Of a node in an object stream, the first array begins at at in the
+	// stream and the last one at last, text is the bytes from at to the end
+	// of the last while they are kept, and whole is what the node weighs
+	// with the arrays, parsed.
+	at, last int64
+	text     []byte
+	whole    int64
 }
 
 // Find returns the value of a key, read through f, or null.
 func (t *NumberTree) Find(f *File, key int64) syntax.Value {
 	ref := t.Root
-	node, short := t.node(f, ref)
+	node, long := t.node(f, ref)
 	for depth := 0; depth < 32 && node.IsDict(); depth++ {
 		if list := f.Resolve(node.Get("Nums")).Elems(); len(list) > 1 {
 			lo, hi := 0, len(list)/2
@@ -43,8 +62,8 @@ func (t *NumberTree) Find(f *File, key int64) syntax.Value {
 					return syntax.Value{}
 				case k == key:
 					v := list[2*mid+1]
-					if short && v.Kind == syntax.Array {
-						v = f.arrayOf(ref.N, v.N)
+					if long != nil && v.Kind == syntax.Array {
+						v = t.array(f, ref.N, v.N, long)
 					}
 					return v
 				case k < key:
@@ -70,85 +89,157 @@ func (t *NumberTree) Find(f *File, key int64) syntax.Value {
 			}
 		}
 		ref = next
-		node, short = t.node(f, ref)
+		node, long = t.node(f, ref)
 	}
 	return syntax.Value{}
 }
 
 // node returns what ref refers to, read through f as Resolve reads it, or
-// without its arrays, and then short is set.
-func (t *NumberTree) node(f *File, ref syntax.Value) (_ syntax.Value, short bool) {
+// without its arrays, and then long is how it is kept.
+func (t *NumberTree) node(f *File, ref syntax.Value) (_ syntax.Value, long *shortNode) {
 	num := RefNumber(ref)
 	if num == 0 {
-		return f.Resolve(ref), false
+		return f.Resolve(ref), nil
 	}
 	t.mu.Lock()
-	kept := t.long[num]
-	if kept == nil && !t.plain.has(num) {
+	long = t.long[num]
+	if long == nil && !t.plain.has(num) {
 		defer t.mu.Unlock()
 		s := f.slot(num, 0)
-		// Nothing is kept of a reading that was given up, nor of an object
-		// that f could not read for the limit of its object streams.
-		if s != nil && !f.GaveUp() {
-			if v := f.short(num, s); v == nil {
+		v := f.read(num, s)
+		// Nothing is kept of a reading that was given up, nor of a node that
+		// f could not read for the limit of its object streams.
+		if s != nil && v.Kind == s.v.Kind && !f.GaveUp() {
+			switch n := t.short(f, num, s, v); {
+			case n == nil && f.GaveUp():
+			case n == nil:
 				t.plain.add(num)
-			} else if t.long == nil {
-				t.long = map[int64]*syntax.Value{num: v}
-			} else {
-				t.long[num] = v
+			case t.long == nil:
+				t.long = map[int64]*shortNode{num: n}
+			default:
+				t.long[num] = n
 			}
 		}
-		if v := f.read(num, s); v.Kind != syntax.Ref {
-			return v, false
+		if v.Kind != syntax.Ref {
+			return v, nil
 		}
-		return f.Resolve(ref), false
+		return f.Resolve(ref), nil
 	}
 	t.mu.Unlock()
-	if kept != nil {
+	if long != nil {
+		// Whole for as long as the file has it so.
+		if num < int64(len(f.objs)) {
+			if s := f.objs[num].slot.Load(); s != nil {
+				return f.read(num, s), nil
+			}
+		}
 		// It takes its object stream, as the whole object does (read).
 		if e, _ := f.entryOf(num); e.kind != entryCompressed || f.usesStm(e.off) {
-			return *kept, true
+			return long.v, long
 		}
 	}
-	return f.Resolve(ref), false
+	return f.Resolve(ref), nil
 }
 
 // A node is kept without its arrays when its /Nums has longNode values or
 // more, the arrays' counted, which is a sixteenth of what a file keeps of
-// objects by default, and shortNode times as many as are left without them
+// objects by default, and perValue times as many as are left without them
 // at least.
 const (
-	longNode  = 4096
-	shortNode = 16
+	longNode = 4096
+	perValue = 16
 )
 
-// short returns the node of a number tree in slot s, object num, without
-// the arrays in its /Nums; each says where it begins (syntax.Value.N). It
-// is nil for a node that is read whole each time: one that is not long,
-// one with something wrong, which is not as the bytes have it, and one for
-// which there is no room in what is kept for the rest of the reading (pin).
-func (f *File) short(num int64, s *objSlot) *syntax.Value {
-	list := s.v.Get("Nums").Elems()
+// short returns how a node of a number tree is kept without its arrays,
+// object num in slot s, read as v. It is nil for a node that is read whole
+// each time: one that is not long, one with something wrong, which is not
+// as the bytes have it, and one for which there is no room in what is kept
+// for the rest of the reading (pin).
+//
+// The object stream that a node is in can be let go, and would be decoded
+// again for every page: so the arrays of such a node are kept as they are
+// written, once one of them is read by itself (text). That is mostly a fifth
+// of what they take parsed or less. Where it is more than a quarter, the
+// node is read whole, if the file can keep it so. Under mu.
+func (t *NumberTree) short(f *File, num int64, s *objSlot, v syntax.Value) *shortNode {
+	list := v.Get("Nums").Elems()
 	values := len(list)
 	for i := range list {
 		values += len(list[i].List)
 	}
-	if values < longNode || values < shortNode*len(list) || len(list) < 2 || s.note != nil {
+	if values < longNode || values < perValue*len(list) || len(list) < 2 || s.note != nil {
 		return nil
 	}
-	if e, _ := f.entryOf(num); e.kind != entryOffset && e.kind != entryCompressed {
+	e, _ := f.entryOf(num)
+	if e.kind != entryOffset && e.kind != entryCompressed {
 		return nil // found by a scan
 	}
-	nums, ok1 := withoutArrays(s.v.Get("Nums"))
-	limits, ok2 := withoutArrays(s.v.Get("Limits"))
-	v := syntax.Value{Kind: syntax.Dict, List: []syntax.Value{
-		{Kind: syntax.Name, Data: []byte("Nums")}, nums,
-		{Kind: syntax.Name, Data: []byte("Limits")}, limits,
-	}}
-	if !ok1 || !ok2 || !f.pin((&objSlot{v: v}).weigh()) {
+	nums, ok1 := withoutArrays(v.Get("Nums"))
+	limits, ok2 := withoutArrays(v.Get("Limits"))
+	if !ok1 || !ok2 {
 		return nil
 	}
-	return &v
+	n := &shortNode{v: syntax.Value{Kind: syntax.Dict, List: []syntax.Value{
+		{Kind: syntax.Name, Data: []byte("Nums")}, nums,
+		{Kind: syntax.Name, Data: []byte("Limits")}, limits,
+	}}}
+	if e.kind == entryCompressed {
+		n.whole = s.weigh()
+		for i := range nums.List {
+			if nums.List[i].Kind == syntax.Array {
+				if n.last = nums.List[i].N; n.at == 0 {
+					n.at = n.last
+				}
+			}
+		}
+		if n.whole <= pinTimes*f.limits.ObjCacheBytes && n.last-n.at > n.whole/4 {
+			return nil
+		}
+	}
+	if !t.pin(f, (&objSlot{v: n.v}).weigh()) {
+		return nil
+	}
+	return n
+}
+
+// keep keeps text, the arrays of n as they are written, in half of what may
+// be kept for the rest of the reading at most: the first kept are let go for
+// them, and are kept again when they are next read. Where there is no room,
+// n.text stays nil, and they are read from the stream. Under mu.
+func (t *NumberTree) keep(f *File, text []byte, n *shortNode) {
+	size, most := int64(len(text)), pinTimes*f.limits.ObjCacheBytes/2
+	if size > most {
+		return
+	}
+	for len(t.texts) > 0 && t.size+size > most {
+		t.drop(f, t.texts[0])
+	}
+	if t.pin(f, size) {
+		n.text = bytes.Clone(text)
+		t.texts, t.size = append(t.texts, n), t.size+size
+	}
+}
+
+// pin is File.pin, for which arrays that are kept are let go, the first
+// kept first. Under mu.
+func (t *NumberTree) pin(f *File, w int64) bool {
+	for !f.pin(w) {
+		if len(t.texts) == 0 {
+			return false
+		}
+		t.drop(f, t.texts[0])
+	}
+	return true
+}
+
+// drop lets go of the arrays kept of n. Under mu.
+func (t *NumberTree) drop(f *File, n *shortNode) {
+	if i := slices.Index(t.texts, n); i >= 0 {
+		t.texts = slices.Delete(t.texts, i, i+1)
+		t.size -= int64(len(n.text))
+		f.pinned.Add(-int64(len(n.text)))
+		n.text = nil
+	}
 }
 
 // withoutArrays returns a copy of an array with the arrays in it empty, and
@@ -171,18 +262,17 @@ func withoutArrays(v syntax.Value) (syntax.Value, bool) {
 	return v, true
 }
 
-// arrayOf reads the array that begins at a place of object num by itself,
-// as reading the object reads it. The object was read before with nothing
-// wrong found in it (short), and f may use its object stream (node).
-func (f *File) arrayOf(num, at int64) syntax.Value {
+// array reads the array that begins at a place of object num by itself, as
+// reading the object reads it: the object is kept as n, and f may use its
+// object stream (node).
+func (t *NumberTree) array(f *File, num, at int64, n *shortNode) syntax.Value {
 	e, _ := f.entryOf(num)
 	data := f.data
 	if e.kind == entryCompressed {
-		s, _, err := f.objStm(e.off, 0, func(v *File) syntax.Value { return v.object(e.off, 1) })
-		if err != nil {
-			return syntax.Value{}
+		if data = t.text(f, num, e.off, n); data == nil {
+			return syntax.Value{} // given up
 		}
-		data = s.data
+		at -= n.at
 	}
 	p := syntax.NewParser(data, int(at), f.limits.MaxNesting)
 	v, err := p.Object()
@@ -195,4 +285,31 @@ func (f *File) arrayOf(num, at int64) syntax.Value {
 		v, _ = f.decrypt(v, num, e.gen, e.off)
 	}
 	return v
+}
+
+// text returns the arrays of n, object num in object stream stm, as they are
+// written: those kept, or those of the stream, which are kept then. If there
+// is no room for them, and the file keeps the whole node until the objects
+// are let go (slot), it is read whole from then on.
+func (t *NumberTree) text(f *File, num, stm int64, n *shortNode) []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n.text != nil {
+		return n.text
+	}
+	s, _, err := f.objStm(stm, 0, func(v *File) syntax.Value { return v.object(stm, 1) })
+	if err != nil {
+		return nil
+	}
+	p := syntax.NewParser(s.data, int(n.last), f.limits.MaxNesting)
+	p.Object()
+	text := s.data[n.at:p.Pos()]
+	if t.long[num] == n {
+		if t.keep(f, text, n); n.text == nil && n.whole <= f.limits.ObjCacheBytes {
+			delete(t.long, num)
+			t.plain.add(num)
+			f.pinned.Add(-(&objSlot{v: n.v}).weigh())
+		}
+	}
+	return text
 }

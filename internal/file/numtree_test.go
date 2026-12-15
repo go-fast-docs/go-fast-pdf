@@ -150,6 +150,43 @@ func addNumberTree(b *pdftest.Builder, nodes map[int]string) {
 	}
 }
 
+// noPlaces is a value without where its arrays begin, which is another place
+// in the arrays kept of an object stream than in the stream.
+func noPlaces(v syntax.Value) syntax.Value {
+	if v.Kind == syntax.Array {
+		v.N = 0
+	}
+	v.List = slices.Clone(v.List)
+	for i := range v.List {
+		v.List[i] = noPlaces(v.List[i])
+	}
+	return v
+}
+
+// letGo lets go of the long nodes that the file has whole, as reading more of
+// it does: they are read without their arrays from then on.
+func letGo(f *File, t *NumberTree) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for num := range t.long {
+		f.objs[num].slot.Store(nil)
+	}
+}
+
+// checkKept checks what a tree keeps of arrays as they are written: half of
+// what may be kept for the rest of the reading at most, and counted in it.
+func checkKept(t *testing.T, f *File, tree *NumberTree) {
+	t.Helper()
+	var size int64
+	for _, n := range tree.texts {
+		size += int64(len(n.text))
+	}
+	most := pinTimes * f.limits.ObjCacheBytes
+	if size != tree.size || size > most/2 || size > f.pinned.Load() || f.pinned.Load() > most {
+		t.Errorf("%d bytes of arrays are kept, counted as %d, and %d in all; want %d and %d at most", size, tree.size, f.pinned.Load(), most/2, most)
+	}
+}
+
 // sameAsWhole looks every key up, and some that are not there, in an order
 // that begins in the middle, with Find in one opening of a file and with
 // findWhole in another: each through a view of its own, as pages are read.
@@ -162,7 +199,7 @@ func sameAsWhole(t *testing.T, opened func() *File, root syntax.Value, kept []in
 		key := int64((i*7+15)%40 - 2)
 		v, w := f.View(), g.View()
 		got, want := v.Resolve(tree.Find(v, key)), w.Resolve(findWhole(w, root, key))
-		if !reflect.DeepEqual(got, want) {
+		if !reflect.DeepEqual(noPlaces(got), noPlaces(want)) {
 			t.Fatalf("key %d: %s; want %s", key, brief(got), brief(want))
 		}
 		if v.Over() != w.Over() || v.StreamCost() != w.StreamCost() {
@@ -170,6 +207,8 @@ func sameAsWhole(t *testing.T, opened func() *File, root syntax.Value, kept []in
 		}
 		v.Apply()
 		w.Apply()
+		letGo(f, &tree)
+		checkKept(t, f, &tree)
 	}
 	if got, want := f.Warnings(), g.Warnings(); !reflect.DeepEqual(got, want) {
 		t.Errorf("warnings %v; want %v", got, want)
@@ -242,6 +281,7 @@ func TestNumberTreeEncrypted(t *testing.T) {
 		sameAsWhole(t, opened, root, kept)
 		f, tree := opened(), NumberTree{Root: root}
 		for range 2 {
+			letGo(f, &tree)
 			if v := tree.Find(f, 11); !broken && (len(v.List) != 2 || string(v.List[0].Data) != "said in the leaf") {
 				t.Errorf("the array is %v", v)
 			}
@@ -261,6 +301,7 @@ func TestNumberTreeOverTheLimit(t *testing.T) {
 	if v := f.View(); len(tree.Find(v, 12).List) != 600 {
 		t.Fatal("the array of key 12 is not found")
 	}
+	letGo(f, &tree)
 	v := f.View()
 	v.Within(1000)
 	if got := tree.Find(v, 12); !got.IsNull() || !v.Over() {
@@ -348,7 +389,11 @@ func TestNumberTreeGivenUp(t *testing.T) {
 			if n := len(tree.long) + tree.plain.len(); after == 0 && n != 0 {
 				t.Errorf("object %d: %d nodes are kept of a reading that was given up at once", root, n)
 			}
+			if w := f.pinned.Load(); len(tree.long) == 0 && w != 0 {
+				t.Errorf("object %d, given up after %d: %d bytes are counted for nothing", root, after, w)
+			}
 			for range 2 {
+				letGo(f, &tree)
 				if got := tree.Find(f.View(), 3); len(got.List) != 600 {
 					t.Errorf("object %d, given up after %d: the array is %s for the next reader", root, after, brief(got))
 				}
@@ -368,8 +413,12 @@ func TestNumberTreeArrayKeepsNoStream(t *testing.T) {
 	f := open(t, b.Bytes())
 	tree := NumberTree{Root: syntax.Value{Kind: syntax.Ref, N: 10}}
 	tree.Find(f, 0)
+	letGo(f, &tree)
 	v := tree.Find(f, 1) // the leaf is kept without its arrays
 	want := fmt.Sprint(v)
+	for _, n := range tree.long {
+		clear(n.text)
+	}
 	if len(tree.long) != 1 || len(v.List) != 3 {
 		t.Fatalf("%d long nodes, and the array is %s", len(tree.long), brief(v))
 	}
@@ -378,5 +427,158 @@ func TestNumberTreeArrayKeepsNoStream(t *testing.T) {
 	}
 	if got := fmt.Sprint(v); got != want {
 		t.Errorf("the array is %s once the stream is cleared; want %s", got, want)
+	}
+}
+
+// A leaf in an object stream does not need the stream again for every page:
+// one that the file could keep whole, parsed, did not, and kept without its
+// arrays it did, where the stream had been let go for others. The streams
+// are counted as they are decoded, beside a reading that reads every node
+// whole. The sizes are in what the file keeps of objects, ObjCacheBytes.
+func TestPackedLeafAndItsStream(t *testing.T) {
+	const keys, kept = 10, 512 << 10
+	weight := kept / int(unsafe.Sizeof(syntax.Value{})) // in values
+	for _, c := range []struct {
+		name    string
+		values  int  // of the leaf
+		spaces  int  // after each array
+		decodes int  // at most, where the stream is let go
+		whole   bool // the leaf is read whole
+	}{
+		{"less than the objects kept", 3 * weight / 5, 0, 1, false},
+		{"less than four times that", 2 * weight, 0, 1, false},
+		{"more than that", 6 * weight, 0, 1, false},
+		{"more than the half of it as written", 26 * weight, 0, keys, false},
+		{"mostly white space", 3 * weight / 5, 16000, keepAfter, true},
+	} {
+		for _, fits := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, the streams fit %v", c.name, fits), func(t *testing.T) {
+				var nums strings.Builder
+				for k := range keys {
+					fmt.Fprintf(&nums, "%d %s%s", k, longArray(1, c.values/keys), strings.Repeat(" ", c.spaces))
+				}
+				if c.values < longNode {
+					t.Fatalf("a leaf of %d values is not a long one", c.values)
+				}
+				b := doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT ET")
+				b.Set(10, "<< /Kids [11 0 R] >>")
+				b.Update() // the leaf has an object stream of its own
+				b.Set(11, leafOf(fmt.Sprintf("[0 %d]", keys-1), nums.String()))
+				// Two more streams, with an object for each page in each.
+				pad := strings.Repeat(" ", 100<<10)
+				for _, first := range []int{100, 200} {
+					b.Update()
+					for k := range keys {
+						b.Set(first+k, "<< /Subtype /Link >>")
+					}
+					b.Set(first+keys, "null"+pad)
+				}
+				limits := Limits{ObjCacheBytes: kept, ObjStmCacheBytes: 64 << 20}
+				if !fits {
+					limits.ObjStmCacheBytes = 150 << 10
+				}
+				read := func(find func(f *File, key int64) syntax.Value) int {
+					f, err := Open(b.Bytes(), limits)
+					if err != nil {
+						t.Fatal(err)
+					}
+					e, _ := f.entryOf(11)
+					decodes := 0
+					for key := range int64(keys) {
+						f.Object(100 + key)
+						f.Object(200 + key)
+						had := f.stms.stms[e.off]
+						if got := find(f, key); len(got.List) != c.values/keys || RefNumber(got.List[len(got.List)-1]) != 1 {
+							t.Fatalf("key %d: %s", key, brief(got))
+						}
+						if now := f.stms.stms[e.off]; now != nil && now != had {
+							decodes++
+						}
+					}
+					return decodes
+				}
+				root := syntax.Value{Kind: syntax.Ref, N: 10}
+				tree := NumberTree{Root: root}
+				got := read(func(f *File, key int64) syntax.Value { defer checkKept(t, f, &tree); return tree.Find(f, key) })
+				want := read(func(f *File, key int64) syntax.Value { return findWhole(f, root, key) })
+				most := c.decodes
+				if fits {
+					most = 1
+				}
+				if got > want || got > most {
+					t.Errorf("the stream of the leaf was decoded %d times, and %d with the leaf read whole; want %d at most", got, want, most)
+				}
+				if whole := tree.plain.has(11); whole != c.whole {
+					t.Errorf("the leaf is read whole: %v", whole)
+				}
+			})
+		}
+	}
+}
+
+// Leaves whose arrays, as they are written, are more than may be kept of
+// them, read by several at once: the first kept are let go, and read again.
+func TestPackedLeavesShareTheRoom(t *testing.T) {
+	b := doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT ET")
+	addNumberTree(b, nil) // three leaves of 30 KB
+	f, err := Open(b.Bytes(), Limits{ObjCacheBytes: 32 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := NumberTree{Root: syntax.Value{Kind: syntax.Ref, N: 10}}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for k := range int64(60) {
+				key := (k*11 + int64(i)) % 30
+				v := f.View()
+				if got := tree.Find(v, key); len(got.List) != 600 || got.List[599].N != 100+key {
+					t.Errorf("key %d: %s", key, brief(got))
+				}
+				v.Apply()
+			}
+		})
+	}
+	wg.Wait()
+	checkKept(t, f, &tree)
+	if len(tree.long) != 3 || len(tree.texts) != 2 {
+		t.Errorf("%d long leaves, and the arrays of %d are kept; want 3 and 2", len(tree.long), len(tree.texts))
+	}
+	for n := 11; n <= 13; n++ {
+		if got := f.objs[n].parses.Load(); got != 1 {
+			t.Errorf("leaf %d was parsed %d times; want once", n, got)
+		}
+	}
+}
+
+// The arrays of a leaf in an object stream are not kept as they are written
+// while the file has the leaf whole, which a file of one page never lets go.
+// Where there is no room for them then, the leaf is read whole, as before.
+func TestPackedLeafWithoutRoom(t *testing.T) {
+	b := doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT ET")
+	addNumberTree(b, nil)
+	f, err := Open(b.Bytes(), Limits{ObjCacheBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := NumberTree{Root: syntax.Value{Kind: syntax.Ref, N: 10}}
+	before := f.pinned.Load()
+	want := fmt.Sprint(noPlaces(tree.Find(f, 1)))
+	tree.Find(f, 1)
+	if len(tree.long) != 1 || len(tree.texts) != 0 {
+		t.Errorf("%d long leaves, and the arrays of %d are kept; want 1 and 0", len(tree.long), len(tree.texts))
+	}
+	letGo(f, &tree)
+	rest := pinTimes*f.limits.ObjCacheBytes - f.pinned.Load()
+	if !f.pin(rest) {
+		t.Fatal("there is no room to fill")
+	}
+	for range 2 {
+		if got := fmt.Sprint(noPlaces(tree.Find(f, 1))); got != want {
+			t.Error("the array is another one where there is no room")
+		}
+	}
+	if len(tree.long) != 0 || !tree.plain.has(11) || f.pinned.Load() != before+rest {
+		t.Errorf("%d long leaves are kept, and %d bytes are counted for them; want none", len(tree.long), f.pinned.Load()-rest-before)
 	}
 }

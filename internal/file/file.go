@@ -1392,7 +1392,7 @@ const keepAfter = 4
 // pass it is kept as any other, and parsed again when it is let go, as
 // before keepAfter: that takes a file whose objects needed again and
 // again weigh more than 16 MiB parsed. The nodes of a number tree that
-// are kept without their arrays are within it (File.short).
+// are kept without their arrays are within it (NumberTree.short).
 const pinTimes = 4
 
 // pin reserves w bytes of what may be kept for the rest of the reading,
