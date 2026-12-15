@@ -485,6 +485,17 @@ func (f *File) fixedWarnings(outside xps.Externals, doctypes doctypeCounts) []go
 		damage(
 			"the part that lists the documents of the sequence cannot be read to its end; the documents it names after the damage are not read")
 	}
+	if f.x.SequenceUnused {
+		why := "leads to no fixed document that the package holds"
+		if f.x.SequenceOther {
+			why = "is not a FixedDocumentSequence"
+		}
+		if n := len(f.x.Docs); n == 1 {
+			ws = repaired(ws, "the part that lists the documents of the sequence "+why+"; the 1 fixed document found in the archive is read in its place")
+		} else {
+			ws = repaired(ws, fmt.Sprintf("the part that lists the documents of the sequence %s; the %d fixed documents found in the archive are read in its place, in the order it stores them", why, n))
+		}
+	}
 	if f.x.SequenceMissing {
 		if n := len(f.x.Docs); n == 1 {
 			damage(
@@ -501,7 +512,7 @@ func (f *File) fixedWarnings(outside xps.Externals, doctypes doctypeCounts) []go
 		damage(
 			fmt.Sprintf("the lists of pages of %d fixed documents cannot be read to their end; the pages they name after the damage are not read", n))
 	}
-	if n := f.x.DocsCut; n > 0 && f.x.SequenceMissing {
+	if n := f.x.DocsCut; n > 0 && (f.x.SequenceMissing || f.x.SequenceUnused) {
 		add(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("the archive holds %d fixed documents more than the %d that are read; their pages are not read", n, len(f.x.Docs)))
 	} else if n > 0 {

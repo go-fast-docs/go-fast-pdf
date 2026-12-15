@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -350,6 +351,12 @@ type Document struct {
 	// the documents and the pages listed before the damage are read.
 	SequenceDamaged bool
 	DocsDamaged     int
+	// SequenceUnused is set when the part that lists the documents leads
+	// to no fixed document that the package holds, and the FixedDocument
+	// parts the archive stores were read in its place, as for
+	// SequenceMissing; SequenceOther when that part is of another kind
+	// (its root element is no FixedDocumentSequence of XPS or OpenXPS).
+	SequenceUnused, SequenceOther bool
 	// SequenceMissing is set when the package does not have the part
 	// that lists the documents of the sequence: the FixedDocument parts
 	// of the archive are then the documents, in the order the archive
@@ -563,7 +570,19 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 		if err != nil {
 			return nil, err
 		}
-		d.SequenceDamaged = damage != nil
+		d.SequenceDamaged = damage != nil && !d.SequenceOther
+		// A list read to its end that leads to no fixed document that
+		// the package holds (it is empty, lists none, or names only
+		// parts that are not there), or a part of another kind in its
+		// place, leaves the package with the FixedDocument parts it
+		// stores, as one without the list has: they are read, and that
+		// is said (SequenceUnused). A list that breaks off before its
+		// first document is the damage of the document, with its place.
+		if (damage == nil || d.SequenceOther) && !slices.ContainsFunc(docs, d.pkg.Has) {
+			if stored := d.stored(); len(stored) > 0 {
+				docs, d.SequenceUnused = stored, true
+			}
+		}
 	} else {
 		d.SequenceMissing = true
 		docs = d.stored()
@@ -640,20 +659,21 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 			// there is no document.
 			return nil, nothing(true)
 		}
-		if d.SequenceMissing && d.StartBy == StartNone {
-			found := "the fixed document found in the archive lists no page before its end or its damage"
-			if len(docs) > 1 {
-				found = fmt.Sprintf("the %d fixed documents found in the archive list no page before their end or their damage", len(docs))
-			}
-			return nil, fmt.Errorf("%w: the package has no part that lists its documents, and %s", gofastcore.ErrMalformed, found)
-		}
 		if d.SequenceMissing {
 			found := "the fixed document found in the archive lists no page before its end or its damage"
 			if len(docs) > 1 {
 				found = fmt.Sprintf("the %d fixed documents found in the archive list no page before their end or their damage", len(docs))
 			}
-			return nil, fmt.Errorf("%w: the package names %q as the list of its documents and has no such part, and %s",
-				gofastcore.ErrMalformed, pkg.Label(start), found)
+			what := "the package has no part that lists its documents"
+			if d.StartBy != StartNone {
+				what = fmt.Sprintf("the package names %q as the list of its documents and has no such part", pkg.Label(start))
+			}
+			if damage != nil {
+				// The damage, with its class, its part and its place,
+				// is the error; what was looked for is said after it.
+				return nil, fmt.Errorf("%w (%s, and %s)", damage, what, found)
+			}
+			return nil, fmt.Errorf("%w: %s, and %s", gofastcore.ErrMalformed, what, found)
 		}
 		if damage != nil {
 			return nil, damage
@@ -713,7 +733,12 @@ func (d *Document) sources(s *xmlscan.Scanner, name, root, item string, room int
 			continue
 		}
 		if s.Depth() == 1 && !s.Is(spFixed, root) {
-			return nil, nil, fmt.Errorf("%w: %s is not a %s", gofastcore.ErrMalformed, d.pkg.Label(name), root)
+			// A part of another kind where the list is expected is
+			// damage of the list, as one in the place of a list of
+			// pages is (document): it says nothing of XPS, and the
+			// error class is decided where the package is (Open).
+			d.SequenceOther = true
+			return nil, fmt.Errorf("%w: %s is not a %s", gofastcore.ErrMalformed, d.pkg.Label(name), root), nil
 		}
 		if s.Depth() == 1 {
 			d.rooted = true

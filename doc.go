@@ -110,10 +110,14 @@
 // or one that lacks it) has for its documents the FixedDocument parts of
 // the archive, those its table of content types declares so and those
 // named .fdoc, read in the order the archive stores them, and the
-// document says so (input.stream_damaged). A package whose lists name no
-// page before their damage, or without the list of its documents and
-// with no FixedDocument part that lists a page, is refused with
-// ErrMalformed; one whose lists the limit on decompressed bytes cuts,
+// document says so (input.stream_damaged). A package whose list of
+// documents is read to its end and leads to no fixed document that it
+// holds (it is empty, names none, or names only parts that are not
+// there), or is of another kind, has them for its documents in the same
+// way, and the document says so (input.repaired). A package whose lists
+// name no page before their damage, or without the list of its
+// documents and with no FixedDocument part that lists a page, is
+// refused with ErrMalformed; one whose lists the limit on decompressed bytes cuts,
 // with ErrLimitExceeded. A package whose relationships (_rels/.rels) do
 // not lead to the part that lists its documents (an archive cut before
 // them, as writers often store them last, a package without them, or

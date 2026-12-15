@@ -411,6 +411,9 @@ command take one as they take a PDF file. What a file is, is told by its content
   its documents, which writers often store last, or one without it, has for its documents the
   FixedDocument parts it holds (by their content type, or named `.fdoc`), read in the order it stores
   them, and says so (`input.stream_damaged`); one with none that lists a page is refused. A package whose
+  list of documents is read to its end and leads to no fixed document that it holds (empty, naming none,
+  or naming only parts that are not there), or is of another kind, has the FixedDocument parts it holds
+  for its documents in the same way, and says so (`input.repaired`). A package whose
   relationships (`_rels/.rels`) do not lead to the part that lists its documents (an archive cut before
   them, which writers often store last too, a package without them, or relationships that break off or name
   no fixed representation) is read by that part all the same, found by its content type, else by its name
