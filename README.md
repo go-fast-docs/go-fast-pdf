@@ -277,7 +277,20 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   (`hidden`, `no_ink`) and is never dropped: see below. The text of a scan, drawn with no ink, has its
   headings, tables, lists and running headers and footers found as other text has
 - **Encryption** - RC4, AES-128 and AES-256, with user and owner passwords, and files encrypted for a
-  certificate, with the private key (`Options.Keys`)
+  certificate, with the private key (`Options.Keys`); the crypt filters of versions 4 and 5 for streams
+  (`/StmF`), strings (`/StrF`) and attached files (`/EFF`, `/StmF` when there is none), and the filter a
+  stream names itself (`/Crypt`). A file that the password or the keys do not open is an error
+  (`ErrPasswordRequired`, `ErrWrongPassword`, `ErrKeyRequired`), with one exception: a file that encrypts
+  only its attached files (`/StmF` and `/StrF` are `Identity`) is read, since everything else in it is in the
+  clear, and each attached file is listed by its name with `child.encrypted` (error), with or without a child
+  extractor; nothing of it is handed on. The document says so itself too, for a consumer that looks at no
+  attached file: `input.unread_content` (warning), "the file is encrypted and was not opened", with why, what
+  was read and how many attached files were not opened. An attached file is the stream that a file
+  specification names in its `/EF`, whatever the stream's `/Type` says. `Metadata.Encrypted` is set for every file that has an encryption
+  dictionary, this one included; `input.decrypted` is there when a password or a key opened the file, and
+  names the ciphers, that of the attached files where it is another. A crypt filter of the public-key
+  handler whose attached files are for other recipients than the rest of the file is not read: those files
+  are `child.failed`
 - **Damaged files** - broken cross-reference data is rebuilt; a page that cannot be read is reported in
   its place and the rest is returned
 - **Images** - a block for every image, where it stands among the text, with its position and size (an image
@@ -546,9 +559,10 @@ blocks of the document (256 MiB), pages, objects, nesting, the text and the shap
 are counted for a document and the files attached to it together. Fonts, object streams and the pages of the page
 tree count against the limit on decoded bytes, and the pages read side by side decode no more than what is left of
 it together, and hold no more text than the limit on text, so the memory of a reading follows its limits whatever
-the file stands for and however many workers read it. For an XPS document the same limits bound what its package
+the file stands for and however many workers read it, but for what [SECURITY.md](SECURITY.md) says is not bounded. For an XPS document the same limits bound what its package
 decompresses to, counted page by page. A limit that cuts a document is reported as a warning or
-an error, never passed over. Reading stops when the context ends, also inside a long page. One opened
+an error, never passed over. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
+file whose cross-reference data is unusable, or wrong about an object, is scanned for its objects. One opened
 file can be read from many goroutines, and the result is the same for any number of workers.
 [SECURITY.md](SECURITY.md) has the threat model, every default, and how to report a problem.
 

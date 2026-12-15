@@ -1264,10 +1264,10 @@ func parseNumber(b []byte) (float64, bool) {
 				// The digits are an integer that a float64 holds, and the
 				// scale a power of ten that it holds: the quotient is the
 				// number nearest to what is written.
-				return (whole*scale + frac) / scale, true
+				return min((whole*scale+frac)/scale, maxCoord), true
 			}
 		} else if i == n {
-			return whole, true
+			return min(whole, maxCoord), true
 		}
 	}
 	b = bytes.TrimSpace(b)

@@ -38,9 +38,12 @@
 // Metadata, Outline and Warnings; the last is final only when every part
 // has been produced, since a page can add to it.
 //
-// Reading stops when the context ends, between pages and inside a page
-// whose content is long. Nothing is printed: what goes wrong is an
-// error or a warning in the result.
+// Reading stops when the context ends, between pages, inside a page
+// whose content is long or is in many streams, and, in Extract and
+// ExtractFile, while a file whose cross-reference data is unusable is
+// scanned for its objects (Open has no context, and is not stopped).
+// Nothing is printed: what goes wrong is an error or a warning in the
+// result.
 //
 // Settings that only PDF has are the fields of Extractor, whose methods
 // are the functions of this package: the size one stream may decode
@@ -685,7 +688,22 @@
 //     the envelope's own content in AES or triple DES. An envelope in
 //     RC2, which old versions of Acrobat wrote, is ErrUnsupported. A
 //     file that no key opens is gofastcore.ErrKeyRequired; a password
-//     does not open it.
+//     does not open it. Child is given these keys wrapped: each is a
+//     crypto.Decrypter that asks the key given here, and not a value of
+//     its type (an *rsa.PrivateKey is not found by a type assertion,
+//     nor is crypto.Signer); a nil key is given as nil.
+//
+//     A file that encrypts only its attached files (its /StmF and /StrF
+//     are Identity, and /EFF names the crypt filter of its embedded
+//     file streams) is read when no password and no key opens it: all
+//     of it but those files is in the clear. Each of them is then
+//     listed by its name with child.encrypted (error), with or without
+//     Child, and nothing of it is handed on; the document has
+//     input.unread_content (warning), which says that the file is
+//     encrypted and was not opened, why, what of it was read, and how
+//     many attached files were not opened. An attached file is the
+//     stream that a file specification names in its /EF, whatever the
+//     /Type of the stream says.
 //
 //   - Parts: a range of pages, for Extract, File.Parts and
 //     File.Document. A range that holds no page of the file is
@@ -947,7 +965,30 @@
 //
 //	input.repaired            the cross-reference data was unusable, or
 //	                          wrong about some object, and the objects
-//	                          were found by scanning the file. Also, at
+//	                          were found by scanning the file; or it
+//	                          gives an object an index in its object
+//	                          stream where the stream has another, and
+//	                          the object was found by its number. A
+//	                          stream whose /Length is wrong or missing
+//	                          was ended at its endstream keyword, or one
+//	                          with no such keyword was read as long as
+//	                          its /Length says. Objects have bytes
+//	                          inside an array or a dictionary that are
+//	                          no part of a value, which were read past;
+//	                          the message counts the objects and the
+//	                          places. Objects have a string, an
+//	                          array or a dictionary that is not closed
+//	                          where the next object begins (found by
+//	                          scanning: nor, as an object ends, anywhere
+//	                          after; led to by the cross-reference data:
+//	                          where the next place it gives begins,
+//	                          the file stating two things that do not
+//	                          agree), and were read as far as there;
+//	                          the message counts them, and names the
+//	                          first of those that the cross-reference
+//	                          data leads to with its two places. All
+//	                          of these at
+//	                          severity info. Also, at
 //	                          severity warning, what the metadata packet
 //	                          (XMP) and the packets of an XFA form break
 //	                          of the rules of XML, and the document type
@@ -1059,12 +1100,22 @@
 //	                          Metadata.Encrypted is set. The message
 //	                          names the security handler, its revision
 //	                          or sub-filter, the cipher (RC4 with the
-//	                          length of its key, AES-128, AES-256), and
+//	                          length of its key, AES-128, AES-256; that
+//	                          of the attached files too, where /EFF
+//	                          gives them another or none), and
 //	                          what opened it: the user or the owner
 //	                          password given, the empty user password,
 //	                          or which of the private keys given. A file
 //	                          that opens with the empty user password is
-//	                          encrypted all the same
+//	                          encrypted all the same. Metadata.Encrypted
+//	                          states what the file is, and is set for
+//	                          every file with an encryption dictionary:
+//	                          also for the one that encrypts only its
+//	                          attached files and that nothing opened,
+//	                          which has no input.decrypted, as nothing
+//	                          of it was decrypted, child.encrypted on
+//	                          each of those files, and
+//	                          input.unread_content on the document
 //	text.control_characters_removed
 //	                          control characters were removed from the
 //	                          strings outside the pages' content; see
@@ -1077,6 +1128,13 @@
 // limit.exceeded, an error, reports what a limit cut of the output: of
 // the Limits, and of the fixed bounds of this package that SECURITY.md
 // lists, such as the annotations read on a page or the length of a name.
+// Two bound the work of objects found by scanning: those not closed
+// where the next object begins are read past it for twice the size of
+// the file and 4,096 objects, and what is past that is left out of the
+// others; the scan of a file whose cross-reference data is unusable ends
+// at 16 times its size, and objects of the file may not have been found
+// (the message counts the objects found that were not looked at for an
+// object stream).
 // It is given once for each limit, on the part or the document that was
 // cut, with a count ("names longer than 1024 bytes were cut there (2
 // names, 600 bytes left out)"). A bound on what is used only inside the
@@ -1098,7 +1156,11 @@
 //	                                page's resources do not define
 //	pdf.content_stream_damaged      a content stream is damaged; what
 //	                                came before the damage was read
-//	pdf.content_stream_unreadable   a content stream could not be decoded
+//	pdf.content_stream_unreadable   a content stream could not be decoded,
+//	                                or the object that a page names as
+//	                                one is not a stream, or is not in the
+//	                                file (one that the file has as null is
+//	                                no content, and nothing is said)
 //	pdf.content_bytes_skipped       bytes of a content stream are not
 //	                                valid syntax and were skipped
 //	pdf.object_unreadable           an object could not be read
@@ -1115,7 +1177,9 @@
 // of the shared model: ErrMalformed for input that is not a readable
 // PDF, including one without pages; ErrPasswordRequired and
 // ErrWrongPassword; ErrKeyRequired for a file encrypted for a
-// certificate that no key of Options.Keys opens; ErrUnsupported for an
+// certificate that no key of Options.Keys opens (a file that encrypts
+// only its attached files is read without them, see Options above);
+// ErrUnsupported for an
 // encryption this package does not have, for an XPS package with an
 // encrypted zip member that the document is not read without, and for
 // a zip archive that holds no XPS document and is no PDF file; ErrLimitExceeded for input larger than MaxInputBytes;

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,16 @@ import (
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
+
+// collectorOff runs fn with the collector held off. What a test counts
+// or times there does not depend on when a collection runs: one empties
+// the pools, and what is then allocated again, and the time it takes,
+// depend on when it ran.
+func collectorOff(fn func()) {
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	fn()
+}
 
 func open(t *testing.T, data []byte) *File {
 	t.Helper()
@@ -286,12 +298,17 @@ func TestPageTree(t *testing.T) {
 	})
 	t.Run("10,000 pages in a flat tree", func(t *testing.T) {
 		contents := make([]string, 10000)
-		start := time.Now()
-		f := open(t, doc(nil, contents...).Bytes())
+		var f *File
+		var d time.Duration
+		collectorOff(func() {
+			start := time.Now()
+			f = open(t, doc(nil, contents...).Bytes())
+			d = time.Since(start)
+		})
 		if len(f.Pages()) != 10000 || f.Pages()[9999].Number != 10000 {
 			t.Errorf("%d pages", len(f.Pages()))
 		}
-		if d := time.Since(start); d > 5*time.Second {
+		if d > 5*time.Second {
 			t.Errorf("building and opening took %v", d)
 		}
 	})
@@ -367,7 +384,8 @@ func TestStreamLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 		stm := f.Resolve(f.Pages()[0].rootDict().Get("Contents"))
-		n := pdftest.AllocBytes(func() { f.Decode(stm, nil, 0) })
+		var n uint64
+		collectorOff(func() { n = pdftest.AllocBytes(func() { f.Decode(stm, nil, 0) }) })
 		if n > 4<<20 {
 			t.Errorf("allocated %d KB to refuse a stream with a 1 MB limit", n>>10)
 		}
@@ -488,6 +506,12 @@ func FuzzOpen(f *testing.F) {
 	f.Add(doc(nil, "BT (x) Tj ET").Bytes())
 	f.Add(doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT (x) Tj ET").Bytes())
 	f.Add(pdftest.Doc(pdftest.DocOptions{Compress: true, Configure: func(b *pdftest.Builder) { b.XRefStream = true }}, pdftest.PageSpec{Content: "q Q"}).Bytes())
+	// An object stream, in a file read by scanning, that says it is as
+	// long as the greatest integer.
+	f.Add(noXRef("14 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length 9223372036854775807 >>\nstream\n15 0 (in the stream)\nendstream\nendobj\n"))
+	// A cross-reference stream whose /Length is a reference to an object
+	// that a table read before it names.
+	f.Add(xrefStmWithRefs())
 	f.Fuzz(func(t *testing.T, data []byte) {
 		file, err := Open(data, Limits{MaxStreamBytes: 1 << 20})
 		if err != nil {
@@ -530,7 +554,8 @@ func TestFarXRefEntry(t *testing.T) {
 	data := b.Bytes()
 
 	var f *File
-	n := pdftest.AllocBytes(func() { f = open(t, data) })
+	var n uint64
+	collectorOff(func() { n = pdftest.AllocBytes(func() { f = open(t, data) }) })
 	if n > 4<<20 {
 		t.Errorf("%d bytes allocated to open a file of %d bytes", n, len(data))
 	}

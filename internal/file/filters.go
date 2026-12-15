@@ -2,6 +2,7 @@ package file
 
 import (
 	"fmt"
+	"math"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
@@ -11,8 +12,12 @@ import (
 // stops with ErrTruncated once it has produced limit bytes, and returns
 // what it decoded before any damage together with the error.
 
-func truncated(dst []byte, base int, limit int64) bool {
-	return int64(len(dst)-base) >= limit
+// over reports whether more than limit bytes were appended to dst after
+// base. It was asked as "limit+1 bytes or more", and a limit of the
+// greatest integer, which is what no limit resolves to, has no
+// successor: the sum is a negative number.
+func over(dst []byte, base int, limit int64) bool {
+	return int64(len(dst)-base) > limit
 }
 
 // asciiHexDecode decodes pairs of hexadecimal digits up to '>'. Anything
@@ -42,6 +47,16 @@ func asciiHexDecode(dst, src []byte, limit int64) ([]byte, error) {
 // the "~>" marker. White space is ignored; 'z' stands for four zero
 // bytes; a final group of two to four characters gives one to three
 // bytes.
+//
+// A group stands for a number of 32 bits. Five characters can say more
+// (s8W-! is the greatest, 2^32-1), and a group that does is an error of
+// the data, as a byte that is no part of it is: the bytes decoded
+// before it are returned with the error. It was taken modulo 2^32, with
+// nothing said. A short final group is filled up with 'u', the highest
+// digit, and is held to the same: the groups that an encoder writes
+// for one to three bytes stay within 32 bits when filled up so (the
+// most that is added is 85^3-1, to a number that ends in three zero
+// bytes).
 func ascii85Decode(dst, src []byte, limit int64) ([]byte, error) {
 	base := len(dst)
 	if len(src) >= 2 && src[0] == '<' && src[1] == '~' {
@@ -49,25 +64,37 @@ func ascii85Decode(dst, src []byte, limit int64) ([]byte, error) {
 	}
 	var group [5]byte
 	n := 0
-	flush := func(count int) {
+	flush := func(count int) bool {
 		// Missing characters count as 'u', the highest digit.
 		for i := count; i < 5; i++ {
 			group[i] = 'u'
 		}
-		var v uint32
+		// At most 85^5-1, which 64 bits hold.
+		var v uint64
 		for _, c := range group {
-			v = v*85 + uint32(c-'!')
+			v = v*85 + uint64(c-'!')
+		}
+		if v > math.MaxUint32 {
+			return false
 		}
 		out := [4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}
 		dst = append(dst, out[:count-1]...)
+		return true
+	}
+	past := func() ([]byte, error) {
+		err := fmt.Errorf("%w: a group of ASCII85 data says more than 32 bits hold", gofastcore.ErrMalformed)
+		if over(dst, base, limit) {
+			return dst[:base+int(limit)], ErrTruncated
+		}
+		return dst, err
 	}
 	for _, c := range src {
 		switch {
 		case c == '~':
-			if n >= 2 {
-				flush(n)
+			if n >= 2 && !flush(n) {
+				return past()
 			}
-			if truncated(dst, base, limit+1) {
+			if over(dst, base, limit) {
 				return dst[:base+int(limit)], ErrTruncated
 			}
 			return dst, nil
@@ -77,20 +104,22 @@ func ascii85Decode(dst, src []byte, limit int64) ([]byte, error) {
 		case c >= '!' && c <= 'u':
 			group[n] = c
 			if n++; n == 5 {
-				flush(5)
+				if !flush(5) {
+					return past()
+				}
 				n = 0
 			}
 		default:
 			return dst, fmt.Errorf("%w: byte %#x in ASCII85 data", gofastcore.ErrMalformed, c)
 		}
-		if truncated(dst, base, limit+1) {
+		if over(dst, base, limit) {
 			return dst[:base+int(limit)], ErrTruncated
 		}
 	}
-	if n >= 2 {
-		flush(n)
+	if n >= 2 && !flush(n) {
+		return past()
 	}
-	if truncated(dst, base, limit+1) {
+	if over(dst, base, limit) {
 		return dst[:base+int(limit)], ErrTruncated
 	}
 	return dst, nil
@@ -120,7 +149,7 @@ func runLengthDecode(dst, src []byte, limit int64) ([]byte, error) {
 			}
 			i++
 		}
-		if truncated(dst, base, limit+1) {
+		if over(dst, base, limit) {
 			return dst[:base+int(limit)], ErrTruncated
 		}
 	}
@@ -168,6 +197,12 @@ func lzwDecode(dst, src []byte, limit int64, earlyChange bool) ([]byte, error) {
 				}
 				dst = append(dst, byte(code))
 				prev = code
+				// The limit holds here as after any other code: data
+				// that is a clear code before every byte never comes to
+				// the check below.
+				if over(dst, base, limit) {
+					return dst[:base+int(limit)], ErrTruncated
+				}
 				continue
 			}
 			// Expand the code into scratch, back to front.
@@ -200,7 +235,7 @@ func lzwDecode(dst, src []byte, limit int64, earlyChange bool) ([]byte, error) {
 				}
 			}
 			prev = code
-			if truncated(dst, base, limit+1) {
+			if over(dst, base, limit) {
 				return dst[:base+int(limit)], ErrTruncated
 			}
 		}

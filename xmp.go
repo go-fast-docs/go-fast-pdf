@@ -63,7 +63,7 @@ func readPacket(f *file.File, catalog syntax.Value) (pk packet) {
 	if v.Kind != syntax.Stream {
 		return pk
 	}
-	r := &reader{f: f, room: maxStoredBytes}
+	r := &reader{f: f, room: maxStoredBytes, metadata: true}
 	src, ok := r.packet(v)
 	pk = packet{read: true, whole: ok, size: len(src)}
 	if !ok {

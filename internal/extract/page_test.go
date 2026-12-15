@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"regexp"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -215,7 +218,8 @@ func TestImages(t *testing.T) {
 			return fmt.Sprintf("/XObject << /Bad %d 0 R /Big %d 0 R >>", bad, big)
 		})
 		var res Result
-		n := pdftest.AllocBytes(func() { res = Page(f, &f.Pages()[0], Options{Images: true}) })
+		var n uint64
+		collectorOff(func() { n = pdftest.AllocBytes(func() { res = Page(f, &f.Pages()[0], Options{Images: true}) }) })
 		if len(res.Images) != 2 || res.Images[1].Width != 8192 || len(res.Warnings) != 0 {
 			t.Errorf("images %+v, warnings %s", res.Images, codes(res.Warnings))
 		}
@@ -287,9 +291,14 @@ func TestFormRecursionIsBounded(t *testing.T) {
 			}
 			return fmt.Sprintf("/XObject << /L0 %d 0 R >>", next)
 		})
-		start := time.Now()
-		res := extractAll(t, f, Options{Images: true})[0]
-		if d := time.Since(start); d > 5*time.Second {
+		var res Result
+		var d time.Duration
+		collectorOff(func() {
+			start := time.Now()
+			res = extractAll(t, f, Options{Images: true})[0]
+			d = time.Since(start)
+		})
+		if d > 5*time.Second {
 			t.Errorf("took %v", d)
 		}
 		if !strings.Contains(codes(res.Warnings), gofastcore.WarnLimitExceeded) {
@@ -400,6 +409,16 @@ func benchDoc(n int) []byte {
 	return pdftest.Doc(pdftest.DocOptions{Compress: true}, pages...).Bytes()
 }
 
+// collectorOff runs fn with the collector held off. What a test counts
+// or times there does not depend on when a collection runs: one empties
+// the pools, and what is then allocated again, and the time it takes,
+// depend on when it ran.
+func collectorOff(fn func()) {
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	fn()
+}
+
 // Defect P1: a page of ordinary text costs a handful of allocations.
 func TestAllocationsPerPage(t *testing.T) {
 	if pdftest.RaceEnabled {
@@ -413,7 +432,9 @@ func TestAllocationsPerPage(t *testing.T) {
 		}
 	}
 	run() // fonts are parsed and buffers grown on the first pass
-	if perPage := testing.AllocsPerRun(5, run) / float64(len(pages)); perPage > 6 {
+	var perPage float64
+	collectorOff(func() { perPage = testing.AllocsPerRun(5, run) / float64(len(pages)) })
+	if perPage > 6 {
 		t.Errorf("%.1f allocations per page, budget 6", perPage)
 	}
 }
@@ -440,6 +461,8 @@ func FuzzExtract(f *testing.F) {
 	})
 	rich.Set(3, "<< /Type /Catalog /Pages 4 0 R /OCProperties << /D << /OFF [2 0 R] >> >> >>")
 	f.Add(rich.Bytes())
+	// A content stream that says it is as long as the greatest integer.
+	f.Add(regexp.MustCompile(`/Length \d+`).ReplaceAll(pdftest.OnePage(pdftest.TextPage("Hello, world")), []byte("/Length 9223372036854775807")))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		file, err := file.Open(data, file.Limits{MaxStreamBytes: 1 << 20, MaxPages: 64})
 		if err != nil {

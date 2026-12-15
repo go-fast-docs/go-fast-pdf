@@ -5,6 +5,8 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -246,6 +248,9 @@ func TestStreamData(t *testing.T) {
 // Names and strings without escapes must point into the input.
 func TestNoCopyForPlainTokens(t *testing.T) {
 	src := []byte("/Name (string) keyword 12 0 R 1.5 true")
+	// With the collector off, which then cannot add to the count.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	allocs := testing.AllocsPerRun(100, func() {
 		p := NewParser(src, 0, 0)
 		for {
@@ -432,6 +437,35 @@ func TestRealsAsBefore(t *testing.T) {
 		}
 		if v.Kind != Real || math.Float64bits(v.Number()) != math.Float64bits(want) {
 			t.Errorf("%q: %v %v, want Real %v", s, v.Kind, v.Number(), want)
+		}
+	}
+}
+
+// A string, an array or a dictionary that the data ends in is kept with
+// what it had, and the parser says that it was not closed.
+func TestUnclosed(t *testing.T) {
+	for src, want := range map[string]bool{
+		"(closed)":           false,
+		"(not (closed)":      true,
+		"(not closed":        true,
+		"<0102>":             false,
+		"<0102":              true,
+		"[1 2]":              false,
+		"[1 2":               true,
+		"[1 [2] ":            true,
+		"<< /A 1 >>":         false,
+		"<< /A 1 ":           true,
+		"<< /A [1 (two)] >>": false,
+		"<< /A [1 (two":      true,
+		"12":                 false,
+		"/Name":              false,
+	} {
+		p := NewParser([]byte(src), 0, 0)
+		if _, err := p.Object(); err != nil {
+			t.Errorf("%q: %v", src, err)
+		}
+		if p.Unclosed != want {
+			t.Errorf("%q: Unclosed is %v, want %v", src, p.Unclosed, want)
 		}
 	}
 }

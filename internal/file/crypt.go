@@ -22,7 +22,11 @@ import (
 //
 // A password is always checked before anything is decrypted, so a wrong
 // key can never turn into text: the file either authenticates or Open
-// returns ErrPasswordRequired or ErrWrongPassword.
+// returns ErrPasswordRequired or ErrWrongPassword. The one file that is
+// opened though nothing opens it is the file that encrypts only its
+// attached files (/StmF and /StrF are Identity): all of it but those
+// is in the clear and is read, and each stream that is encrypted is
+// refused with the error that Open would have returned (locked).
 
 // cipherKind is how a string or a stream is encrypted.
 type cipherKind uint8
@@ -42,9 +46,21 @@ type decrypter struct {
 	key []byte
 	// stm and str are the ciphers for streams and strings by default.
 	stm, str cipherKind
+	// eff is the cipher of the embedded file streams that name no crypt
+	// filter of their own (/EFF, ISO 32000-1, 7.6.1, Table 20): stm
+	// unless the encryption dictionary says otherwise. effErr, when set,
+	// is why such a stream cannot be decrypted: /EFF names a crypt
+	// filter that is not usable.
+	eff    cipherKind
+	effErr error
 	// named holds the crypt filters of /CF by name, for a stream that
 	// selects one through a /Crypt filter of its own.
 	named map[string]cipherKind
+	// locked, when set, says that no password or key opened the file:
+	// there is no key, and a stream that is encrypted gives this error.
+	// It is only ever set for a file whose streams and strings are not
+	// encrypted by default (stm and str are cipherNone).
+	locked error
 	// encryptMetadata is false when the document's metadata stream is
 	// left in the clear.
 	encryptMetadata bool
@@ -113,9 +129,10 @@ func (f *File) setupEncryption() error {
 	d := &decrypter{encryptMetadata: e.encryptMetadata}
 	switch {
 	case (e.v == 1 || e.v == 2) && (e.r == 2 || e.r == 3):
-		d.stm, d.str = cipherRC4, cipherRC4
+		d.stm, d.str, d.eff = cipherRC4, cipherRC4, cipherRC4
 	case e.v == 4 && e.r == 4, e.v == 5 && (e.r == 5 || e.r == 6):
-		// The crypt filters named by /StmF and /StrF say which cipher.
+		// The crypt filters named by /StmF, /StrF and /EFF say which
+		// cipher.
 		if err := f.cryptFilters(dict, e.v, d); err != nil {
 			return err
 		}
@@ -154,7 +171,14 @@ func (f *File) setupEncryption() error {
 			// Up to AES-128 the key depends on the file identifier,
 			// which was in the trailer. No password can open the file
 			// now; asking for one would mislead.
-			return fmt.Errorf("%w: the file is encrypted and the trailer that held its identifier is lost", gofastcore.ErrMalformed)
+			err = fmt.Errorf("%w: the file is encrypted and the trailer that held its identifier is lost", gofastcore.ErrMalformed)
+		}
+		if d.bodyClear() {
+			// Only the attached files are encrypted: the document is
+			// read, and each of them says that it was not opened.
+			d.locked = err
+			f.enc = d
+			return nil
 		}
 		return err
 	}
@@ -167,6 +191,11 @@ func (f *File) setupEncryption() error {
 	f.decrypted = fmt.Sprintf("the standard security handler, revision %d, %s; opened with %s", e.r, d.ciphers(keyLen), opener)
 	return nil
 }
+
+// bodyClear reports whether the streams and the strings of the file are
+// not encrypted by default: at most its attached files are, and the
+// streams that name a crypt filter of their own.
+func (d *decrypter) bodyClear() bool { return d.stm == cipherNone && d.str == cipherNone }
 
 // ciphers names the ciphers of d, whose keys for RC4 are keyLen bytes
 // long.
@@ -182,19 +211,48 @@ func (d *decrypter) ciphers(keyLen int) string {
 		}
 		return "no cipher"
 	}
-	if d.stm == d.str {
-		return name(d.stm)
+	all := name(d.stm)
+	if d.stm != d.str {
+		all = name(d.stm) + " for streams and " + name(d.str) + " for strings"
 	}
-	return name(d.stm) + " for streams and " + name(d.str) + " for strings"
+	switch {
+	case d.effErr != nil:
+		return all + "; its attached files are encrypted in a way that is not read"
+	case d.eff == d.stm:
+		return all
+	case d.eff == cipherNone:
+		return all + "; its attached files are not encrypted"
+	case d.bodyClear():
+		return name(d.eff) + " for its attached files only; its other streams and its strings are not encrypted"
+	}
+	return all + ", and " + name(d.eff) + " for its attached files"
 }
 
 // Decrypted says how the file was decrypted: the security handler, its
 // ciphers, and the password or key that opened it. "" when the file is
-// not encrypted.
+// not encrypted, and when nothing opened it (Locked).
 func (f *File) Decrypted() string { return f.decrypted }
 
+// HasEncryption reports whether the file has an encryption dictionary
+// that was read: it is encrypted, in whole or in part, whether or not
+// anything opened it (Locked).
+func (f *File) HasEncryption() bool { return f.enc != nil }
+
+// Locked returns the error of a file that encrypts only its attached
+// files and that no password or key opened: ErrPasswordRequired,
+// ErrWrongPassword or ErrKeyRequired, or what else kept it from being
+// opened. The file is read, as all of it but those files is in the
+// clear; a stream of it that is encrypted is not decoded, and gives
+// this error. nil for any other file.
+func (f *File) Locked() error {
+	if f.enc == nil {
+		return nil
+	}
+	return f.enc.locked
+}
+
 // cryptFilters reads the crypt filters of /CF for encryption version v
-// into d, and the ciphers that /StmF and /StrF choose.
+// into d, and the ciphers that /StmF, /StrF and /EFF choose.
 func (f *File) cryptFilters(dict syntax.Value, v int64, d *decrypter) error {
 	cf := f.Resolve(dict.Get("CF"))
 	d.named = map[string]cipherKind{}
@@ -230,8 +288,20 @@ func (f *File) cryptFilters(dict syntax.Value, v int64, d *decrypter) error {
 	if d.stm, err = pick("StmF"); err != nil {
 		return err
 	}
-	d.str, err = pick("StrF")
-	return err
+	if d.str, err = pick("StrF"); err != nil {
+		return err
+	}
+	// /EFF is for the embedded file streams with no crypt filter of
+	// their own; without it they are encrypted as other streams are. One
+	// that names a filter that is not usable costs those files, not the
+	// document.
+	d.eff = d.stm
+	if !f.Resolve(dict.Get("EFF")).IsNull() {
+		if d.eff, err = pick("EFF"); err != nil {
+			d.eff, d.effErr = cipherNone, err
+		}
+	}
+	return nil
 }
 
 // authenticate finds the file key. It tries the password as the user
@@ -543,11 +613,63 @@ func (d *decrypter) decrypt(kind cipherKind, data []byte, obj uint32, gen uint16
 }
 
 // streamCipher says how a stream is encrypted: by the default for
-// streams, unless the stream names a crypt filter of its own or is the
-// metadata stream of a file that leaves metadata in the clear.
-func (f *File) streamCipher(stm syntax.Value, depth int) (cipherKind, error) {
+// streams, or, for the stream of an attached file, by that for embedded
+// file streams (/EFF), unless the stream names a crypt filter of its own
+// or is the metadata stream of a file that leaves metadata in the clear.
+// A stream that is encrypted, in a file that nothing opened, gives the
+// error of that (locked).
+func (f *File) streamCipher(stm syntax.Value, depth int, how reached) (cipherKind, error) {
+	kind, err := f.cipherOf(stm, depth, how)
+	if err == nil && kind != cipherNone && f.enc.locked != nil {
+		return 0, fmt.Errorf("the stream is encrypted and the file was not opened: %w", f.enc.locked)
+	}
+	return kind, err
+}
+
+// UnopenedAttached returns, for the stream of an attached file
+// (DecodeAttached) that is encrypted in a file that nothing opened
+// (Locked), the error of that; nil for any other, and for one whose
+// crypt filter is not usable, which has an error of its own when it is
+// decoded.
+func (f *File) UnopenedAttached(stm syntax.Value) error {
+	if f.enc == nil || f.enc.locked == nil {
+		return nil
+	}
+	if kind, err := f.cipherOf(stm, 0, asAttached); err != nil || kind == cipherNone {
+		return nil
+	}
+	return f.enc.locked
+}
+
+// cipherOf is streamCipher, whether or not the file was opened.
+//
+// attached says that the stream was reached through the /EF of a file
+// specification, which is what makes a stream an embedded file stream
+// (ISO 32000-1, 7.11.4): such a stream is encrypted as /EFF says, and
+// any other as /StmF says. The /Type of the stream does not decide it.
+// It is optional (Table 45), so an attached file may not have it; and
+// it is the stream's word about itself, which a file could put on a
+// content stream to have it read without decryption where /EFF is
+// Identity, or leave off an attached file to have its ciphertext
+// handed on as the file. A stream that says /Type /EmbeddedFile and is
+// reached in another way is read as any stream.
+//
+// The same holds for the metadata that /EncryptMetadata false leaves in
+// the clear. The entry is about "the document-level metadata stream"
+// (ISO 32000-1, 7.6.1, Table 20, and 7.6.3.2, Algorithm 2, step f):
+// the stream that the /Metadata of the catalog names (14.3.2), and it
+// is that stream, reached there (asMetadata), which is read as written.
+// A page, a font or any other object can have a /Metadata of its own
+// (14.3.2); the entry does not speak of those, they are encrypted as
+// any stream, and this package reads none of them. The stream's own
+// /Type /Metadata decided it: an attached file that says so, in a file
+// that encrypts its attached files, was handed on as its ciphertext,
+// with or without the password, and a content stream that says so in a
+// file that encrypts its streams was read without decryption.
+func (f *File) cipherOf(stm syntax.Value, depth int, how reached) (cipherKind, error) {
 	d := f.enc
-	if !d.encryptMetadata && stm.Get("Type").IsName("Metadata") {
+	attached := how == asAttached
+	if how == asMetadata && !d.encryptMetadata {
 		return cipherNone, nil
 	}
 	filters := f.resolve(stm.Get("Filter"), depth+1)
@@ -576,6 +698,9 @@ func (f *File) streamCipher(stm syntax.Value, depth int) (cipherKind, error) {
 			return 0, fmt.Errorf("%w: crypt filter /%s on a stream", gofastcore.ErrUnsupported, filter.NameString())
 		}
 		return kind, nil
+	}
+	if attached {
+		return d.eff, d.effErr
 	}
 	return d.stm, nil
 }

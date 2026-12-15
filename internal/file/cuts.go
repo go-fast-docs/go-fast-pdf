@@ -3,6 +3,7 @@ package file
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 )
@@ -12,6 +13,9 @@ import (
 // error, made when the counting is over, with what was counted: so the
 // warning does not depend on the order in which pages or objects were
 // read. The zero Cuts is empty.
+//
+// What is read through a repair and is to be said with a count is
+// counted the same way (Bound.Repair), and gives one input.repaired.
 type Cuts struct {
 	by map[string]*cutCount
 }
@@ -22,12 +26,22 @@ type Bound struct {
 	// Key names the bound; bounds are given in the order of their keys.
 	Key     string
 	Message func(n, bytes int64) string
+	// First, when set, names the first of what was counted by an id
+	// (AddOnce), in the order of the ids: its text is put at the end of
+	// the message. Ids for it sort in the order they are to be named in.
+	First func(id string) string
+	// Repair is set for what is counted in the same way and is no bound:
+	// something of the file that is not as the format has it, read all
+	// the same, nothing left out. Its warning is input.repaired, info.
+	Repair bool
 }
 
 type cutCount struct {
 	bound    *Bound
 	n, bytes int64
-	seen     map[string]bool // the ids counted by AddOnce
+	// seen is what AddOnce counted, by id: n and bytes of each, so that
+	// two counts of the same things add up to them once (AddAll).
+	seen map[string][2]int64
 }
 
 // Add counts n things, and bytes, that the bound left out.
@@ -57,13 +71,13 @@ func (c *Cuts) AddOnce(b *Bound, id string, n, bytes int64) {
 		cc = &cutCount{bound: b}
 		c.by[b.Key] = cc
 	}
-	if cc.seen[id] {
+	if _, ok := cc.seen[id]; ok {
 		return
 	}
 	if cc.seen == nil {
-		cc.seen = map[string]bool{}
+		cc.seen = map[string][2]int64{}
 	}
-	cc.seen[id] = true
+	cc.seen[id] = [2]int64{n, bytes}
 	cc.n += n
 	cc.bytes += bytes
 }
@@ -78,29 +92,45 @@ func (c *Cuts) Warnings() []gofastcore.Warning {
 	out := make([]gofastcore.Warning, 0, len(keys))
 	for _, k := range keys {
 		cc := c.by[k]
+		msg := cc.bound.Message(cc.n, cc.bytes)
+		if cc.bound.First != nil && len(cc.seen) > 0 {
+			first := ""
+			for id := range cc.seen {
+				if first == "" || id < first {
+					first = id
+				}
+			}
+			// Inside the closing parenthesis of the count, if it has one.
+			if extra := cc.bound.First(first); strings.HasSuffix(msg, ")") {
+				msg = msg[:len(msg)-1] + extra + ")"
+			} else {
+				msg += extra
+			}
+		}
+		if cc.bound.Repair {
+			out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
+				Message: msg})
+			continue
+		}
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnLimitExceeded, Severity: gofastcore.SeverityError,
-			Message: cc.bound.Message(cc.n, cc.bytes)})
+			Message: msg})
 	}
 	return out
 }
 
-// AddAll counts what o counted, o's ids included.
+// AddAll counts what o counted. What o counted by an id (AddOnce) and c
+// has counted by the same id is counted once: an object that two pages
+// read is one object, however the pages were read.
 func (c *Cuts) AddAll(o *Cuts) {
 	for _, oc := range o.by {
-		if len(oc.seen) == 0 {
-			c.Add(oc.bound, oc.n, oc.bytes)
-			continue
+		n, bytes := oc.n, oc.bytes
+		for id, was := range oc.seen {
+			n -= was[0]
+			bytes -= was[1]
+			c.AddOnce(oc.bound, id, was[0], was[1])
 		}
-		c.Add(oc.bound, 0, 0)
-		cc := c.by[oc.bound.Key]
-		if cc.seen == nil {
-			cc.seen = map[string]bool{}
-		}
-		for id := range oc.seen {
-			cc.seen[id] = true
-		}
-		cc.n += oc.n
-		cc.bytes += oc.bytes
+		// What o counted by no id.
+		c.Add(oc.bound, n, bytes)
 	}
 }
 

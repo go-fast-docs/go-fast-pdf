@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,9 +105,13 @@ func (f *File) describe() *described {
 
 		// --- document information ---
 		md := &d.meta
-		// Encrypted states that the file was decrypted (input.decrypted):
-		// an encryption dictionary of null is none.
-		md.Encrypted = in.Decrypted() != ""
+		// Encrypted states what the file is: one with an encryption
+		// dictionary, of which an encryption dictionary of null is none.
+		// It was decrypted (input.decrypted), but for the file that
+		// encrypts only its attached files and that nothing opened: it
+		// is read all the same, and each of those files says that it
+		// was not opened (child.encrypted).
+		md.Encrypted = in.HasEncryption()
 		if info := in.Info(); info.IsDict() {
 			md.Title = text(in, info.Get("Title"), &f.controls)
 			if a := text(in, info.Get("Author"), &f.controls); a != "" {
@@ -819,11 +826,44 @@ type attachment struct {
 	at, n int64
 }
 
+// childKey is a private key of the caller's (Options.Keys) as a child
+// extractor is given it: a panic of its methods is raised again as a
+// childKeyPanic, which child knows for the caller's.
+type childKey struct{ k crypto.Decrypter }
+
+// childKeyPanic is the value of a panic of a childKey: value is what the
+// key raised.
+type childKeyPanic struct{ value any }
+
+func (c childKey) Public() crypto.PublicKey {
+	defer markKeyPanic()
+	return c.k.Public()
+}
+
+func (c childKey) Decrypt(r io.Reader, msg []byte, opts crypto.DecrypterOpts) ([]byte, error) {
+	defer markKeyPanic()
+	return c.k.Decrypt(r, msg, opts)
+}
+
+// markKeyPanic, deferred in a method of a childKey, marks a panic of it.
+func markKeyPanic() {
+	if r := recover(); r != nil {
+		panic(childKeyPanic{r})
+	}
+}
+
 // child makes the child document of one attached file. The file's data
 // is decoded only when there is a child extractor to give it to.
 func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Document) {
 	defer func() {
 		if r := recover(); r != nil {
+			if k, ok := r.(childKeyPanic); ok {
+				// A private key of the caller's panicked while the child
+				// was opened with it (Options.Keys): no defect of either
+				// document, and handed on as the key raised it, as for
+				// the document itself (openBytes).
+				panic(k.value)
+			}
 			// A panic in reading the file or in extracting it: the child
 			// is listed as one that failed (internalError).
 			doc = gofastcore.New("")
@@ -869,6 +909,36 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	}
 
 	opts := &st.f.opts
+	if len(opts.Keys) > 0 {
+		// The child extractor is given the caller's keys marked, so that
+		// a panic of one of them that comes back out of the child
+		// extractor is known here for the caller's. (A child extractor
+		// that recovers panics itself keeps what it made of one.)
+		marked := *opts
+		marked.Keys = make([]crypto.Decrypter, len(opts.Keys))
+		for i, k := range opts.Keys {
+			if k != nil { // nil stays nil: an extractor may look for it
+				marked.Keys[i] = childKey{k}
+			}
+		}
+		opts = &marked
+	}
+	if why := f.UnopenedAttached(stream); why != nil {
+		// The file encrypts its attached files, and no password or key
+		// opened it. The file is listed, as an embedded document that
+		// its own extractor could not open is (Options.ExtractChild),
+		// with or without an extractor for it: nothing of it is handed
+		// on, and nothing could be.
+		d := gofastcore.New("")
+		d.Source.Name, d.Source.MIME, d.Source.Size = name, mime, size
+		code, msg := gofastcore.WarnChildEncrypted, "the attached file is encrypted by the file that holds it, which was not opened: "
+		if !isLocked(why) {
+			code, msg = gofastcore.WarnChildFailed, "the attached file is encrypted by the file that holds it, which cannot be opened: "
+		}
+		d.Warn(gofastcore.SeverityError, code, cleanString(msg+why.Error()))
+		st.attachmentsLocked++
+		return d
+	}
 	if opts.Child == nil || int64(opts.Depth) >= gofastcore.ResolveLimit(int64(opts.Limits.MaxDepth), gofastcore.DefaultMaxDepth) {
 		// Listed, not extracted: nothing is decoded.
 		return opts.ExtractChild(ctx, name, mime, bytes.NewReader(nil), size)
@@ -890,7 +960,7 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 		return opts.ExtractChild(ctx, name, mime, nil, size)
 	}
 	perStream := f.Limits().MaxStreamBytes < st.budget
-	data, err := f.Decode(stream, []byte{}, min(st.budget, f.Limits().MaxStreamBytes))
+	data, err := f.DecodeAttached(stream, []byte{}, min(st.budget, f.Limits().MaxStreamBytes))
 	st.budget -= int64(len(data))
 	if err != nil {
 		switch {
@@ -910,6 +980,12 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	child := opts.ExtractChild(ctx, name, mime, gofastcore.OwnedBytes(data), int64(len(data)))
 	st.budget = min(st.budget, st.dec.Left())
 	return child
+}
+
+// isLocked reports whether err is one of the errors of an input that
+// was not opened for want of its password or its key.
+func isLocked(err error) bool {
+	return errors.Is(err, gofastcore.ErrPasswordRequired) || errors.Is(err, gofastcore.ErrWrongPassword) || errors.Is(err, gofastcore.ErrKeyRequired)
 }
 
 // annotActions looks at annotation a of a page for two things: a file

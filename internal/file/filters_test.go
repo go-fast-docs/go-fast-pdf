@@ -176,6 +176,16 @@ func TestFilterDamage(t *testing.T) {
 		{"85: no end marker", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURDZ"), 99) }, "Hello", false},
 		{"85: invalid byte", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cUR\x7fDZ~>"), 99) }, "Hell", true},
 		{"85: single trailing character", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cUR8~>"), 99) }, "Hell", false},
+		// A group stands for 32 bits: one that says more is a fault of
+		// the data, and was taken modulo 2^32 with nothing said.
+		{"85: the greatest group", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-!DZ~>"), 99) }, "Hell\xff\xff\xff\xffo", false},
+		{"85: a group past 32 bits", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-\"DZ~>"), 99) }, "Hell", true},
+		{"85: the highest digits", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURuuuuuDZ~>"), 99) }, "Hell", true},
+		{"85: a group past 32 bits, and the limit before it", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-\"DZ~>"), 4) }, "Hell", true},
+		{"85: a short last group for three bytes of 255", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W*~>"), 99) }, "Hell\xff\xff\xff", false},
+		{"85: a short last group filled up past 32 bits", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURs8W-~>"), 99) }, "Hell", true},
+		{"85: a short last group past 32 bits as written", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURuuuu~>"), 99) }, "Hell", true},
+		{"85: a short last group past 32 bits, no end marker", func() ([]byte, error) { return ascii85Decode(nil, []byte("87cURuuuu"), 99) }, "Hell", true},
 		{"run length: no end marker", func() ([]byte, error) { return runLengthDecode(nil, []byte{2, 'a', 'b', 'c', 254, 'x'}, 99) }, "abcxxx", false},
 		{"run length: literal cut short", func() ([]byte, error) { return runLengthDecode(nil, []byte{9, 'a', 'b'}, 99) }, "ab", false},
 		{"run length: repeat cut short", func() ([]byte, error) { return runLengthDecode(nil, []byte{0, 'a', 200}, 99) }, "a", false},
@@ -205,7 +215,8 @@ func TestFilterBombs(t *testing.T) {
 	} {
 		var out []byte
 		var err error
-		n := pdftest.AllocBytes(func() { out, err = run() })
+		var n uint64
+		collectorOff(func() { n = pdftest.AllocBytes(func() { out, err = run() }) })
 		if !errors.Is(err, ErrTruncated) || len(out) != limit {
 			t.Errorf("%s: %d bytes, error %v", name, len(out), err)
 		}
@@ -431,6 +442,60 @@ func TestASCIIHexStreamCutAtItsLimit(t *testing.T) {
 	}
 }
 
+// lzwCodes packs codes of nine bits, as LZW data begins and as it is
+// again after every clear code.
+func lzwCodes(codes ...int) []byte {
+	var out []byte
+	var bits uint32
+	var n uint
+	for _, c := range codes {
+		bits = bits<<9 | uint32(c)
+		n += 9
+		for n >= 8 {
+			out = append(out, byte(bits>>(n-8)))
+			n -= 8
+		}
+	}
+	if n > 0 {
+		out = append(out, byte(bits<<(8-n)))
+	}
+	return out
+}
+
+// The byte that follows a clear code was appended with no look at the
+// limit: data that is a clear code before every byte was decoded whole,
+// however far past the limit it went.
+func TestLZWLimitAfterClearCode(t *testing.T) {
+	const n = 5000
+	codes := make([]int, 0, 2*n)
+	want := make([]byte, 0, n)
+	for i := range n {
+		codes = append(codes, 256, 'a'+i%26)
+		want = append(want, byte('a'+i%26))
+	}
+	data := lzwCodes(codes...)
+	for _, early := range []bool{false, true} {
+		for _, limit := range []int64{0, 1, 10, n - 1, n, n + 1} {
+			got, err := lzwDecode([]byte("pre"), data, limit, early)
+			cut := limit < n
+			if int64(len(got)-3) != min(limit, n) || !bytes.Equal(got[3:], want[:len(got)-3]) || (err == ErrTruncated) != cut || !cut && err != nil {
+				t.Errorf("early change %v, limit %d: %d bytes and error %v; want the first %d of %d, cut: %v", early, limit, len(got)-3, err, min(limit, n), n, cut)
+			}
+		}
+	}
+	// The same through a stream of the filter.
+	b := pdftest.New()
+	num := b.AddStream("/Filter /LZWDecode", data)
+	pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{})
+	f, err := Open(b.Bytes(), Limits{MaxStreamBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.Decode(f.Object(int64(num)), nil, 0); err != ErrTruncated || !bytes.Equal(got, want[:100]) {
+		t.Errorf("a stream with a limit of 100 bytes: %d bytes, %v; want 100 and ErrTruncated", len(got), err)
+	}
+}
+
 func FuzzFilters(f *testing.F) {
 	f.Add([]byte("48656c6c6f>"), uint8(0))
 	f.Add([]byte("48 65 6c\r\n6c 6f 2>"), uint8(0))
@@ -439,6 +504,7 @@ func FuzzFilters(f *testing.F) {
 	f.Add(encodeRunLength([]byte("aaaaabcdeeee")), uint8(2))
 	f.Add(encodeLZW([]byte("-----A---B-----A---B")), uint8(3))
 	f.Add([]byte{0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01}, uint8(4))
+	f.Add(lzwCodes(256, 'a', 256, 'b', 256, 'c', 256, 'd', 257), uint8(3))
 	f.Add(pdftest.Deflate([]byte("flate data flate data")), uint8(5))
 	f.Fuzz(func(t *testing.T, data []byte, which uint8) {
 		const limit = 1 << 16
@@ -494,12 +560,6 @@ func FuzzFilters(f *testing.F) {
 			if int64(len(got)) > n || !bytes.Equal(got, out[:len(got)]) {
 				t.Fatalf("filter %d, limit %d: %d bytes that are not the first of the %d the data decodes to", which%6, small, len(got), n)
 			}
-			if lzw := which%6 == 3 || which%6 == 4; lzw {
-				// The byte after a clear code is appended with no look at
-				// the limit, so LZW data can be read past it: a defect
-				// of its own, not checked here.
-				continue
-			}
 			if int64(len(got)) != min(n, small) {
 				t.Fatalf("filter %d, limit %d: %d bytes, want the first %d of the %d the data decodes to", which%6, small, len(got), min(n, small), n)
 			}
@@ -511,4 +571,41 @@ func FuzzFilters(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Every group that an encoder writes is decoded, the short last one
+// too: for one to four bytes of every value at the ends of the range,
+// what is written by the rule of the format (the bytes filled up with
+// zeros, the first characters of the group kept) is read back.
+func TestASCII85EveryShortGroup(t *testing.T) {
+	encode := func(b []byte) []byte {
+		var four [4]byte
+		copy(four[:], b)
+		v := uint32(four[0])<<24 | uint32(four[1])<<16 | uint32(four[2])<<8 | uint32(four[3])
+		var out [5]byte
+		for i := 4; i >= 0; i-- {
+			out[i] = byte(v%85) + '!'
+			v /= 85
+		}
+		return out[:len(b)+1]
+	}
+	values := []byte{0, 1, 84, 85, 127, 128, 254, 255}
+	for n := 1; n <= 4; n++ {
+		b := make([]byte, n)
+		var each func(i int)
+		each = func(i int) {
+			if i == n {
+				src := append(encode(b), '~', '>')
+				if got, err := ascii85Decode(nil, src, 99); err != nil || string(got) != string(b) {
+					t.Fatalf("% x written as %q is read as % x, %v", b, src, got, err)
+				}
+				return
+			}
+			for _, v := range values {
+				b[i] = v
+				each(i + 1)
+			}
+		}
+		each(0)
+	}
 }

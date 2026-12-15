@@ -150,3 +150,23 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+// The place of the reader is counted in bits, and the bits of 256 MiB of
+// data are more than an int of 32 bits counts: the count is of 64 bits,
+// so that the end of the data is told on any system.
+func TestBitPositionPast32Bits(t *testing.T) {
+	r := reader{data: []byte{0xFF, 0xFF}}
+	r.pos = 1 << 32
+	if !r.done() || !r.over() {
+		t.Error("a place past the data is not past it")
+	}
+	if got := r.peek(8); got != 0 {
+		t.Errorf("bits past the data: %#x", got)
+	}
+	r.pos = 8
+	r.skip(4)
+	r.align()
+	if r.pos != 16 || !r.done() || r.over() {
+		t.Errorf("at bit %d", r.pos)
+	}
+}

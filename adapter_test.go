@@ -75,6 +75,11 @@ func extractFile(path string, o extractOpts) (*extraction, error) {
 func extractBytes(data []byte, o extractOpts) (*extraction, error) {
 	doc, err := gofastpdf.Extract(context.Background(), bytes.NewReader(data), int64(len(data)), o.options())
 	if err != nil {
+		// A panic while the file was opened is an error, and a defect:
+		// the fuzz targets and the corpus tests fail on it.
+		if strings.Contains(err.Error(), "internal error") {
+			return nil, fmt.Errorf("%w: %w", errContract, err)
+		}
 		return nil, err
 	}
 	out := &extraction{Title: doc.Metadata.Title, Encrypted: doc.Metadata.Encrypted, Doc: doc}

@@ -83,7 +83,7 @@ func (f *File) setupPublicKey(dict syntax.Value) error {
 	case (sub.IsName("adbe.pkcs7.s3") || sub.IsName("adbe.pkcs7.s4")) && (v == 1 || v == 2):
 		// All strings and streams with RC4; the envelopes in the
 		// encryption dictionary.
-		d.stm, d.str = cipherRC4, cipherRC4
+		d.stm, d.str, d.eff = cipherRC4, cipherRC4, cipherRC4
 		recipients = f.recipients(dict.Get("Recipients"))
 		keyLen = 5
 		if bits, ok := f.Resolve(dict.Get("Length")).Integer(); ok && v == 2 {
@@ -93,9 +93,12 @@ func (f *File) setupPublicKey(dict syntax.Value) error {
 			keyLen = int(bits / 8)
 		}
 	case sub.IsName("adbe.pkcs7.s5") && (v == 4 || v == 5):
-		// Crypt filters; the envelopes in the filter that streams use.
-		// A file whose strings use a filter with other recipients would
-		// need two keys, and is not read.
+		// Crypt filters; the envelopes in the filter that streams use,
+		// or strings, or, in a file that encrypts only its attached
+		// files, embedded file streams (/EFF). A file whose strings use
+		// a filter with other recipients would need two keys, and is not
+		// read; attached files for other recipients are not, and the
+		// rest of the file is.
 		if err := f.cryptFilters(dict, v, d); err != nil {
 			return err
 		}
@@ -106,20 +109,28 @@ func (f *File) setupPublicKey(dict syntax.Value) error {
 			}
 			return syntax.Value{}
 		}
-		stm, str := filterOf("StmF"), filterOf("StrF")
+		stm, str, eff := filterOf("StmF"), filterOf("StrF"), filterOf("EFF")
 		filter := stm
 		if !filter.IsDict() {
 			filter = str
+		}
+		body := filter.IsDict()
+		if !body {
+			filter = eff
 		}
 		if !filter.IsDict() {
 			return fmt.Errorf("%w: the file is encrypted for a certificate and names no crypt filter", gofastcore.ErrMalformed)
 		}
 		recipients = f.recipients(filter.Get("Recipients"))
-		if str.IsDict() && stm.IsDict() {
-			other := f.recipients(str.Get("Recipients"))
-			if len(other) != len(recipients) || !bytes.Equal(bytes.Join(other, nil), bytes.Join(recipients, nil)) {
-				return fmt.Errorf("%w: strings and streams are encrypted for different recipients", gofastcore.ErrUnsupported)
-			}
+		same := func(other syntax.Value) bool {
+			list := f.recipients(other.Get("Recipients"))
+			return len(list) == len(recipients) && bytes.Equal(bytes.Join(list, nil), bytes.Join(recipients, nil))
+		}
+		if str.IsDict() && stm.IsDict() && !same(str) {
+			return fmt.Errorf("%w: strings and streams are encrypted for different recipients", gofastcore.ErrUnsupported)
+		}
+		if body && eff.IsDict() && d.effErr == nil && d.eff != cipherNone && !same(eff) {
+			d.eff, d.effErr = cipherNone, fmt.Errorf("%w: the attached files are encrypted for other recipients than the rest of the file", gofastcore.ErrUnsupported)
 		}
 		if em := f.Resolve(filter.Get("EncryptMetadata")); em.Kind == syntax.Bool {
 			d.encryptMetadata = em.N == 1
@@ -127,7 +138,7 @@ func (f *File) setupPublicKey(dict syntax.Value) error {
 		switch {
 		case v == 5:
 			keyLen, sha = 32, sha256.New
-		case d.stm == cipherAESV2 || d.str == cipherAESV2:
+		case d.stm == cipherAESV2 || d.str == cipherAESV2 || d.eff == cipherAESV2:
 			keyLen = 16
 		default:
 			// RC4: the filter's /Length, in bits, which some programs
@@ -146,13 +157,23 @@ func (f *File) setupPublicKey(dict syntax.Value) error {
 	default:
 		return fmt.Errorf("%w: the public-key security handler /%s with encryption version %d", gofastcore.ErrUnsupported, sub.NameString(), v)
 	}
+	// A file that encrypts only its attached files is read when no key
+	// opens it: each of those files says that it was not opened.
+	lock := func(err error) error {
+		if !d.bodyClear() {
+			return err
+		}
+		d.locked = err
+		f.enc = d
+		return nil
+	}
 	if len(recipients) == 0 {
-		return fmt.Errorf("%w: the file is encrypted for a certificate and names no recipient", gofastcore.ErrMalformed)
+		return lock(fmt.Errorf("%w: the file is encrypted for a certificate and names no recipient", gofastcore.ErrMalformed))
 	}
 
 	seed, which, err := openEnvelopes(recipients, f.keys)
 	if err != nil {
-		return err
+		return lock(err)
 	}
 	// The file key (ISO 32000-2, 7.6.5.3): the hash of the seed, of
 	// every envelope, and, where the metadata is left in the clear, of
@@ -196,17 +217,25 @@ func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, w
 	if len(keys) == 0 {
 		return nil, 0, fmt.Errorf("%w: the file is encrypted for a certificate", gofastcore.ErrKeyRequired)
 	}
-	var unsupported error
+	// An envelope that is malformed, or of what is not supported, does
+	// not stop the others from being tried; when none opens, that is the
+	// error.
+	var malformed, unsupported error
 	for _, r := range recipients {
 		for i, key := range keys {
 			seed, err := openEnvelope(r, key)
 			switch {
 			case err == nil:
 				return seed, i, nil
+			case errors.Is(err, gofastcore.ErrMalformed):
+				malformed = err
 			case errors.Is(err, gofastcore.ErrUnsupported):
 				unsupported = err
 			}
 		}
+	}
+	if malformed != nil {
+		return nil, 0, malformed
 	}
 	if unsupported != nil {
 		return nil, 0, unsupported
@@ -214,10 +243,40 @@ func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, w
 	return nil, 0, fmt.Errorf("%w: none of the %d keys opens any of the %d envelopes of the file", gofastcore.ErrKeyRequired, len(keys), len(recipients))
 }
 
+// CallerPanic is the value of a panic that began in a function of the
+// caller: a method of a private key given to open a file (a
+// crypto.Decrypter can be a token, or a service). It is not a defect of
+// this library and not a fault of the file, and the opening of a file,
+// which makes "malformed input" of a panic of its own, hands this one
+// on as the caller's function raised it (Value).
+type CallerPanic struct{ Value any }
+
+// publicOf is key.Public(), with a panic of it marked as the caller's.
+func publicOf(key crypto.Decrypter) crypto.PublicKey {
+	defer callers()
+	return key.Public()
+}
+
+// decryptWith is key.Decrypt, with a panic of it marked as the caller's.
+func decryptWith(key crypto.Decrypter, msg []byte, opts crypto.DecrypterOpts) ([]byte, error) {
+	defer callers()
+	return key.Decrypt(rand.Reader, msg, opts)
+}
+
+// callers, deferred around a call of a function of the caller, marks a
+// panic of it (CallerPanic).
+func callers() {
+	if r := recover(); r != nil {
+		panic(CallerPanic{Value: r})
+	}
+}
+
 // openEnvelope opens one envelope (a CMS ContentInfo of EnvelopedData)
-// with a key. It returns errNotOpened when the key is not for it.
+// with a key. It returns errNotOpened when the key is not for it, and
+// what is wrong with a recipient of it when there is one that could not
+// be tried and no other opens it.
 func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
-	pub, ok := key.Public().(*rsa.PublicKey)
+	pub, ok := publicOf(key).(*rsa.PublicKey)
 	if !ok {
 		return nil, errNotOpened
 	}
@@ -252,6 +311,11 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 	}
 	content := env[at+1]
 
+	// A recipient whose algorithm is malformed or not supported does not
+	// stop those after it from being tried: when the key opens none,
+	// that is the error, a malformed one first, as of the envelopes
+	// (openEnvelopes).
+	notOpened := errNotOpened
 	for _, ri := range infos {
 		// Key transport is a SEQUENCE; the other kinds of recipient are
 		// context-tagged and need what a crypto.Decrypter cannot do.
@@ -286,13 +350,16 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 			}
 			o, err := oaepOptions(params)
 			if err != nil {
-				return nil, err
+				if notOpened == errNotOpened || errors.Is(err, gofastcore.ErrMalformed) {
+					notOpened = err
+				}
+				continue
 			}
 			opts = o
 		default:
 			continue
 		}
-		cek, err := key.Decrypt(rand.Reader, encryptedKey, opts)
+		cek, err := decryptWith(key, encryptedKey, opts)
 		if err != nil {
 			continue
 		}
@@ -304,7 +371,7 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 			return seed, nil
 		}
 	}
-	return nil, errNotOpened
+	return nil, notOpened
 }
 
 // decryptContent decrypts the content of an envelope (EncryptedContent-
@@ -382,14 +449,18 @@ func oaepOptions(params asn1.RawValue) (*rsa.OAEPOptions, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: RSA-OAEP parameters", gofastcore.ErrMalformed)
 	}
+	// A hash that is given and names no algorithm is a fault of the
+	// file, said before the key is asked: a key that is no
+	// *rsa.PrivateKey may ask the hash for what it computes, and hash 0
+	// panics there, in the caller's key.
 	hashOf := func(der []byte) (crypto.Hash, error) {
 		alg, err := sequence(der)
 		if err != nil || len(alg) == 0 {
-			return 0, err
+			return 0, fmt.Errorf("%w: RSA-OAEP parameters name no hash algorithm", gofastcore.ErrMalformed)
 		}
 		var oid asn1.ObjectIdentifier
 		if _, err := asn1.Unmarshal(alg[0].FullBytes, &oid); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w: RSA-OAEP parameters name no hash algorithm", gofastcore.ErrMalformed)
 		}
 		switch {
 		case oid.Equal(oidSHA1):

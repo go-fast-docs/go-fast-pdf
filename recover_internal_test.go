@@ -3,6 +3,7 @@ package gofastpdf
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -69,6 +70,18 @@ func TestRecovers(t *testing.T) {
 		}
 		return false
 	}
+
+	// The opening of the file fails: the file is refused, with an error.
+	panicHook = func(at string) {
+		if at == "open" {
+			panic("a test of open")
+		}
+	}
+	if _, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), nil); !errors.Is(err, gofastcore.ErrMalformed) ||
+		!strings.Contains(fmt.Sprint(err), "internal error: a test of open while the file was opened") {
+		t.Errorf("open: %v", err)
+	}
+	panicHook = nil
 
 	// The first page fails; the second is read.
 	doc := extract("page")

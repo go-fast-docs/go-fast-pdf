@@ -62,10 +62,14 @@ type Extractor struct {
 	// 64 MiB, or Limits.MaxDecodedBytes where that is lower.
 	ObjectStreamCacheBytes int64
 	// ObjectCacheBytes is how much of the parsed objects of a file is
-	// kept, so that an object used by many pages is parsed once. The
+	// kept, so that an object used by many pages is parsed once. Their
+	// values are weighed, and not the bytes of their strings. The
 	// default is 4 MiB. When more is kept, all of it is let go: this is
 	// what keeps a file of many pages from taking more memory with every
-	// page that is read.
+	// page that is read. An object parsed for the fourth time is kept
+	// from then on, beside it, up to four times ObjectCacheBytes: an
+	// object that the pages need again and again is parsed four times at
+	// most, however many pages there are, while it fits (SECURITY.md).
 	ObjectCacheBytes int64
 	// NoRuledTables leaves out the tables found by the rules they are
 	// drawn with, and the following of a page's paths that finding them
@@ -109,7 +113,7 @@ func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f, err := e.OpenReaderAt(r, size, opts)
+	f, err := e.openReaderAt(ctx, r, size, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +127,7 @@ func (e *Extractor) ExtractFile(ctx context.Context, path string, opts *gofastco
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f, err := e.Open(path, opts)
+	f, err := e.open(ctx, path, opts)
 	if err != nil {
 		return nil, err
 	}

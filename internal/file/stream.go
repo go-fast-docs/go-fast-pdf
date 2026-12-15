@@ -2,9 +2,12 @@ package file
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -24,39 +27,61 @@ func (f *File) rawStream(stm syntax.Value, depth int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if repaired {
+	switch repaired {
+	case endByKeyword:
 		f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
-			"some streams have a wrong /Length; their end was found by their endstream keyword")
+			"some streams have a wrong or missing /Length; their end was found by their endstream keyword")
+	case endByLength:
+		f.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired,
+			"some streams are not followed by an endstream keyword, where their /Length says they end or anywhere after; they were read as long as their /Length says")
 	}
 	return f.data[start:end], nil
 }
 
+// streamEnd says how the end of a stream was found, when not as the
+// format has it.
+type streamEnd uint8
+
+const (
+	// endAsWritten: endstream follows the data that /Length counts.
+	endAsWritten streamEnd = iota
+	// endByKeyword: /Length was wrong, or was missing, not a number or
+	// past the end of the file, and the end was found by the endstream
+	// keyword.
+	endByKeyword
+	// endByLength: no endstream follows where /Length says the data
+	// ends, and none anywhere after it: the stream is as long as
+	// /Length says.
+	endByLength
+)
+
 // rawBounds returns where the data of a stream is in f.data, as written
-// (still encoded and encrypted); repaired says its /Length was wrong and
-// its end was found by its endstream keyword.
-func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaired bool, err error) {
+// (still encoded and encrypted); repaired says how its end was found,
+// when endstream does not follow the data that its /Length counts.
+func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaired streamEnd, err error) {
 	start = stm.N
 	if stm.Kind != syntax.Stream || start < 0 || start > int64(len(f.data)) {
-		return 0, 0, false, errors.New("not a stream")
+		return 0, 0, endAsWritten, errors.New("not a stream")
 	}
 	length, ok := f.resolve(stm.Get("Length"), depth+1).Integer()
-	declared := ok && length >= 0 && start+length <= int64(len(f.data))
+	// Compared without adding: a /Length near the greatest integer
+	// added to start is a negative number, which is "inside the file".
+	declared := ok && length >= 0 && length <= int64(len(f.data))-start
 	if declared {
 		// The length is right if endstream follows the data.
 		if e := syntax.SkipSpace(f.data, int(start+length)); syntax.HasPrefixAt(f.data, e, "endstream") {
-			return start, start + length, false, nil
+			return start, start + length, endAsWritten, nil
 		}
 	}
 	// /Length is missing, not a number, or wrong: the stream ends where
 	// endstream says it does.
-	i := bytes.Index(f.data[start:], []byte("endstream"))
-	if i < 0 {
+	end = f.ends.next(f.data, start)
+	if end < 0 {
 		if declared {
-			return start, start + length, false, nil // the file is cut off; nothing better is known
+			return start, start + length, endByLength, nil // the file is cut off; nothing better is known
 		}
-		return 0, 0, false, errors.New("stream has no usable /Length and no endstream")
+		return 0, 0, endAsWritten, errors.New("stream has no usable /Length and no endstream")
 	}
-	end = start + int64(i)
 	// The end-of-line before endstream is not part of the data.
 	if end > start && f.data[end-1] == '\n' {
 		end--
@@ -64,7 +89,124 @@ func (f *File) rawBounds(stm syntax.Value, depth int) (start, end int64, repaire
 	if end > start && f.data[end-1] == '\r' {
 		end--
 	}
-	return start, end, declared, nil
+	return start, end, endByKeyword, nil
+}
+
+// endstreams is the index of the endstream keywords of a file. It is
+// made the first time a stream has to be ended by its keyword, in one
+// pass over the file: a file of many streams with a wrong /Length, or
+// with none, costs one pass and not one for each stream.
+//
+// The file is taken in blocks of endstreamBlock bytes, and the index
+// keeps, for each block, where the first keyword at or after the
+// beginning of the block begins. The first keyword at or after a
+// position is then that of its block, when it is not before the
+// position; or one found in what is left of the block, a search of
+// less than endstreamBlock+8 bytes; or that of the next block.
+//
+// It takes four bytes for each block (eight in a file of 4 GiB or
+// more): 1/64 of the size of the file, whatever the file holds, made at
+// that size at once. It takes nothing in a file whose lengths are right.
+type endstreams struct {
+	once  sync.Once
+	block int      // the size of a block; endstreamBlock when 0
+	small []uint32 // a file below 4 GiB; noEndstream for none
+	large []int64  // -1 for none
+	// passes counts the passes made over the file, for the tests: one.
+	passes atomic.Int32
+	// searched counts the bytes searched for a keyword once the index is
+	// made, for the tests: less than a block and a keyword for a stream.
+	searched atomic.Int64
+}
+
+const (
+	// endstreamBlock is the size of the blocks of the endstream index.
+	endstreamBlock = 256
+	// noEndstream is the entry of a block of a file below 4 GiB with no
+	// keyword at or after its beginning: no keyword begins there, the
+	// file being no longer than that.
+	noEndstream = math.MaxUint32
+)
+
+var endstreamKeyword = []byte("endstream")
+
+// make builds the index, in one pass over data.
+func (e *endstreams) make(data []byte) {
+	e.passes.Add(1)
+	if e.block <= 0 {
+		e.block = endstreamBlock
+	}
+	blocks := len(data)/e.block + 1
+	wide := int64(len(data)) > math.MaxUint32
+	if wide {
+		e.large = make([]int64, blocks)
+	} else {
+		e.small = make([]uint32, blocks)
+	}
+	// The blocks up to that of a keyword that have no entry yet have it
+	// as their first.
+	b := 0
+	set := func(upTo int, at int64) {
+		for ; b <= upTo; b++ {
+			if wide {
+				e.large[b] = at
+			} else {
+				e.small[b] = uint32(at)
+			}
+		}
+	}
+	for pos := 0; ; {
+		i := bytes.Index(data[pos:], endstreamKeyword)
+		if i < 0 {
+			break
+		}
+		set((pos+i)/e.block, int64(pos+i))
+		pos += i + len(endstreamKeyword)
+	}
+	if wide {
+		set(blocks-1, -1)
+	} else {
+		set(blocks-1, noEndstream)
+	}
+}
+
+// first returns the entry of block b: where the first keyword at or
+// after its beginning begins, or -1.
+func (e *endstreams) first(b int64) int64 {
+	if e.large != nil {
+		if b >= int64(len(e.large)) {
+			return -1
+		}
+		return e.large[b]
+	}
+	if b >= int64(len(e.small)) || e.small[b] == noEndstream {
+		return -1
+	}
+	return int64(e.small[b])
+}
+
+// next returns where the first endstream keyword at or after start
+// begins in data, or -1 if there is none.
+func (e *endstreams) next(data []byte, start int64) int64 {
+	e.once.Do(func() { e.make(data) })
+	start = max(start, 0)
+	if start >= int64(len(data)) {
+		return -1
+	}
+	b := start / int64(e.block)
+	at := e.first(b)
+	if at < 0 || at >= start {
+		return at
+	}
+	// The first keyword of the block is before start: another may begin
+	// in what is left of the block.
+	if to := min((b+1)*int64(e.block)+int64(len(endstreamKeyword))-1, int64(len(data))); start < to {
+		e.searched.Add(to - start)
+		if i := bytes.Index(data[start:to], endstreamKeyword); i >= 0 {
+			return start + int64(i)
+		}
+	}
+	return e.first(b + 1)
 }
 
 // StreamPlace returns where the data of a stream is in the input, as
@@ -89,8 +231,51 @@ func (f *File) Decode(stm syntax.Value, dst []byte, limit int64) ([]byte, error)
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	return f.decode(stm, dst, limit, true, 0)
+	return f.decode(stm, dst, limit, asStream, 0)
 }
+
+// DecodeAttached is Decode for the stream of an attached file: one that
+// a file specification names in its /EF. In an encrypted file it is
+// decrypted as the file encrypts its attached files (/EFF), which need
+// not be how it encrypts its other streams; Decode decrypts as those.
+// Which of the two a stream is, is decided by how it is reached and not
+// by what the stream says of itself (cipherOf).
+func (f *File) DecodeAttached(stm syntax.Value, dst []byte, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = f.limits.MaxStreamBytes
+	}
+	return f.decode(stm, dst, limit, asAttached, 0)
+}
+
+// DecodeMetadata is Decode for the metadata stream of the document: the
+// stream that the /Metadata of the catalog names. In a file whose
+// encryption dictionary says /EncryptMetadata false it is not
+// encrypted, and is read as written; in any other it is decrypted as
+// any stream. Which stream that is, is decided by how it is reached and
+// not by what the stream says of itself (cipherOf).
+func (f *File) DecodeMetadata(stm syntax.Value, dst []byte, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		limit = f.limits.MaxStreamBytes
+	}
+	return f.decode(stm, dst, limit, asMetadata, 0)
+}
+
+// reached says how a stream that is decoded was reached, which decides
+// how it is decrypted.
+type reached uint8
+
+const (
+	// asWritten: it is not decrypted: a cross-reference stream, which
+	// is one because the cross-reference data is read from it
+	// (readXRefStream), and not because it says /Type /XRef.
+	asWritten reached = iota
+	// asStream: as any stream of the file.
+	asStream
+	// asAttached: through the /EF of a file specification.
+	asAttached
+	// asMetadata: through the /Metadata of the catalog.
+	asMetadata
+)
 
 // DecodeImage is Decode for the data of an image. An image can end its
 // chain of filters with a codec of its own: JPEG (DCTDecode), JPEG 2000
@@ -101,15 +286,15 @@ func (f *File) DecodeImage(stm syntax.Value, dst []byte, limit int64) (data []by
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	data, err = f.decodeTo(stm, dst, limit, true, 0, &codec)
+	data, err = f.decodeTo(stm, dst, limit, asStream, 0, &codec)
 	return data, codec, err
 }
 
-func (f *File) decode(stm syntax.Value, dst []byte, limit int64, decrypt bool, depth int) ([]byte, error) {
-	return f.decodeTo(stm, dst, limit, decrypt, depth, nil)
+func (f *File) decode(stm syntax.Value, dst []byte, limit int64, how reached, depth int) ([]byte, error) {
+	return f.decodeTo(stm, dst, limit, how, depth, nil)
 }
 
-func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, decrypt bool, depth int, codec *string) ([]byte, error) {
+func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, depth int, codec *string) ([]byte, error) {
 	raw, err := f.rawStream(stm, depth)
 	if err != nil {
 		return dst, err
@@ -117,8 +302,8 @@ func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, decrypt bool,
 	// A stream damaged in its encryption is decrypted as far as it goes;
 	// the error is returned with whatever the filters make of the rest.
 	var damage error
-	if decrypt && f.enc != nil && !stm.Get("Type").IsName("XRef") {
-		kind, err := f.streamCipher(stm, depth)
+	if how != asWritten && f.enc != nil {
+		kind, err := f.streamCipher(stm, depth, how)
 		if err != nil {
 			return dst, err
 		}
@@ -374,6 +559,44 @@ type objStm struct {
 	first int
 	nums  []int64
 	offs  []int32
+	// byNum lists the indexes of nums in the order of the numbers there,
+	// equal numbers in the order of their indexes. It is made the first
+	// time an object is not at the index it was asked for at (find): a
+	// stream whose indexes are right has none. It takes four bytes for
+	// an entry of the header, which is not counted in size.
+	byNum     []int32
+	byNumOnce sync.Once
+	// probes counts the entries of the header looked at to find objects
+	// by their number, for the tests.
+	probes atomic.Int64
+}
+
+// find returns the index of the first entry of the header for object
+// num, or -1 if it has none. A stream of many objects whose indexes are
+// all wrong is sorted once, and each object is then found by halving.
+func (s *objStm) find(num int64) int {
+	s.byNumOnce.Do(func() {
+		s.byNum = make([]int32, len(s.nums))
+		for i := range s.byNum {
+			s.byNum[i] = int32(i)
+		}
+		slices.SortFunc(s.byNum, func(a, b int32) int {
+			if c := cmp.Compare(s.nums[a], s.nums[b]); c != 0 {
+				return c
+			}
+			return cmp.Compare(a, b)
+		})
+	})
+	steps := int64(0)
+	i, ok := slices.BinarySearchFunc(s.byNum, num, func(at int32, num int64) int {
+		steps++
+		return cmp.Compare(s.nums[at], num)
+	})
+	s.probes.Add(steps)
+	if !ok {
+		return -1
+	}
+	return int(s.byNum[i])
 }
 
 // objStmCache keeps decoded object streams, up to a byte budget: what
@@ -464,7 +687,7 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 			return
 		}
 		obj = int64(stm.Obj)
-		data, err = v.decode(stm, nil, v.limits.MaxStreamBytes, true, depth+1)
+		data, err = v.decode(stm, nil, v.limits.MaxStreamBytes, asStream, depth+1)
 		n, _ = v.resolve(stm.Get("N"), depth+1).Integer()
 		first, _ = v.resolve(stm.Get("First"), depth+1).Integer()
 	})
@@ -516,7 +739,10 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 		}
 		pos = end2
 		s.nums = append(s.nums, a.N)
-		s.offs = append(s.offs, int32(b.N))
+		// An offset past what an int32 holds is past the stream, and is
+		// kept as that: cut to 32 bits it would be another offset, 0
+		// for 4294967296, and the object would be read from there.
+		s.offs = append(s.offs, int32(min(b.N, math.MaxInt32)))
 	}
 
 	c.mu.Lock()
@@ -550,43 +776,50 @@ var boundObjStm = &Bound{Key: "objstm", Message: func(n, _ int64) string {
 }}
 
 // fromObjStm reads object num, expected at index idx of object stream
-// stmNum. cut is set when the object has more elements than maxElems.
-func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, cut bool, err error) {
+// stmNum. found says what reading it found: that it has more elements
+// than maxElems, that it was not at idx and was found by its number,
+// where bytes of it were read past.
+func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, found faults, err error) {
 	s, _, err := f.objStm(stmNum, depth, func(v *File) syntax.Value { return v.object(stmNum, depth+1) })
 	if errors.Is(err, errObjStmSpent) {
-		return syntax.Value{}, false, fmt.Errorf("object stream %d: %w", stmNum, err)
+		return syntax.Value{}, faults{}, fmt.Errorf("object stream %d: %w", stmNum, err)
 	}
 	if err != nil {
-		return syntax.Value{}, false, err
+		return syntax.Value{}, faults{}, err
 	}
 	return s.object(f, num, idx)
 }
 
-// object reads object num from the stream, expected at index idx. cut
-// is set when it has more elements than maxElems, and was cut there.
-func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, cut bool, _ error) {
+// object reads object num from the stream, expected at index idx. found
+// says what reading it found: cut, that it has more elements than
+// maxElems, and was cut there; moved, that the stream has another object
+// at idx, or none, and this one was found by its number in the header;
+// skipped, where bytes of it were read past.
+func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faults, _ error) {
 	if idx < 0 || idx >= len(s.nums) || s.nums[idx] != num {
 		// The index is wrong; the header still says where the object is.
-		idx = -1
-		for i, n := range s.nums {
-			if n == num {
-				idx = i
-				break
-			}
+		if idx = s.find(num); idx < 0 {
+			return syntax.Value{}, faults{}, fmt.Errorf("the object stream does not hold object %d", num)
 		}
-		if idx < 0 {
-			return syntax.Value{}, false, fmt.Errorf("the object stream does not hold object %d", num)
-		}
+		found.moved = true
 	}
-	pos := s.first + int(s.offs[idx])
-	if pos > len(s.data) {
-		return syntax.Value{}, false, fmt.Errorf("object %d lies outside its object stream", num)
+	// Added as int64: on a system of 32 bits the sum of two numbers of
+	// the file can be more than an int holds.
+	at := int64(s.first) + int64(s.offs[idx])
+	if at > int64(len(s.data)) {
+		return syntax.Value{}, faults{}, fmt.Errorf("object %d lies outside its object stream", num)
 	}
-	p := syntax.NewParser(s.data, pos, f.limits.MaxNesting)
+	p := syntax.NewParser(s.data, int(at), f.limits.MaxNesting)
 	p.Limit(f.maxElems())
 	v, err := p.Object()
+	found.cut, found.skipped = p.Cut, p.Skipped
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
-		return syntax.Value{}, p.Cut, nil
+		return syntax.Value{}, found, nil
 	}
-	return v, p.Cut, err
+	return v, found, err
 }
+
+// movedInStm is the warning of objects that their object stream has at
+// another index than the cross-reference data says.
+var movedInStm = gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
+	Message: "the cross-reference data gives some objects an index in their object stream that another object has there, or none; they were found by their number in the stream's header"}

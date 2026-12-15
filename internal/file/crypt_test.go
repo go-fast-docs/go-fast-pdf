@@ -429,18 +429,30 @@ func TestCryptFilters(t *testing.T) {
 
 	t.Run("metadata left in the clear", func(t *testing.T) {
 		doc := newEncDoc(stdCF, "StdCF", "StdCF", false)
-		var meta, other int
+		var meta, other, says int
 		f := doc.build(t, cipherAESV2, cipherAESV2, func(b *pdftest.Builder) {
-			meta, other = b.Reserve(), b.Reserve()
+			meta, other, says = b.Reserve(), b.Reserve(), b.Reserve()
+			b.Set(says, pdftest.Stream("/Type /Metadata /Subtype /XML", doc.seal(cipherAESV2, says, "encrypted, whatever it says it is")))
 			b.Set(meta, pdftest.Stream("/Type /Metadata /Subtype /XML", "<x:xmpmeta>readable by anyone</x:xmpmeta>"))
 			b.Set(other, pdftest.Stream("/Type /NotMetadata", doc.seal(cipherAESV2, other, "still encrypted")))
 		})
 		check(t, f)
-		if got, err := f.Decode(f.Object(int64(meta)), nil, 0); err != nil || string(got) != "<x:xmpmeta>readable by anyone</x:xmpmeta>" {
+		// The metadata stream is the one read as such: that of the
+		// catalog (DecodeMetadata).
+		if got, err := f.DecodeMetadata(f.Object(int64(meta)), nil, 0); err != nil || string(got) != "<x:xmpmeta>readable by anyone</x:xmpmeta>" {
 			t.Errorf("metadata stream: %q, %v", got, err)
 		}
 		if got, err := f.Decode(f.Object(int64(other)), nil, 0); err != nil || string(got) != "still encrypted" {
 			t.Errorf("another stream: %q, %v", got, err)
+		}
+		// A stream that says it is metadata, and is read as any stream
+		// or as an attached file, is decrypted as those are: what it
+		// says of itself does not leave it in the clear.
+		if got, err := f.Decode(f.Object(int64(says)), nil, 0); err != nil || string(got) != "encrypted, whatever it says it is" {
+			t.Errorf("a stream that says /Type /Metadata, read as any stream: %q, %v", got, err)
+		}
+		if got, err := f.DecodeAttached(f.Object(int64(says)), nil, 0); err != nil || string(got) != "encrypted, whatever it says it is" {
+			t.Errorf("a stream that says /Type /Metadata, read as an attached file: %q, %v", got, err)
 		}
 	})
 	t.Run("metadata encrypted like everything else", func(t *testing.T) {

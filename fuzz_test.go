@@ -58,6 +58,10 @@ func FuzzOpen(f *testing.F) {
 	for _, seed := range xpsSeeds() {
 		f.Add(xpstest.Document(xpstest.XPS, xpstest.Page(xpstest.XPS, 816, 1056, seed)).Bytes())
 	}
+	// Streams that say they are as long as the greatest integer.
+	for _, seed := range hugeLengths() {
+		f.Add(seed)
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// An error is fine. A document that breaks the contract of the
 		// shared model is not, and neither is one that depends on the

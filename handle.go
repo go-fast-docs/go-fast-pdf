@@ -125,6 +125,13 @@ func OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, e
 
 // Open opens the PDF file at path. See the function Open.
 func (e *Extractor) Open(path string, opts *gofastcore.Options) (*File, error) {
+	return e.open(context.Background(), path, opts)
+}
+
+// open is Open for Extract, which has a context: a file that has to be
+// scanned for its objects, its cross-reference data being unusable, is
+// given up when the context is done, with the context's error.
+func (e *Extractor) open(ctx context.Context, path string, opts *gofastcore.Options) (*File, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -134,7 +141,7 @@ func (e *Extractor) Open(path string, opts *gofastcore.Options) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := e.OpenReaderAt(in, info.Size(), opts)
+	f, err := e.openReaderAt(ctx, in, info.Size(), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +154,11 @@ func (e *Extractor) Open(path string, opts *gofastcore.Options) (*File, error) {
 // OpenReaderAt opens a PDF file of size bytes read from r. See the
 // function OpenReaderAt.
 func (e *Extractor) OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, error) {
+	return e.openReaderAt(context.Background(), r, size, opts)
+}
+
+// openReaderAt is OpenReaderAt for Extract (open).
+func (e *Extractor) openReaderAt(ctx context.Context, r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, error) {
 	if err := checkSize(size, opts); err != nil {
 		return nil, err
 	}
@@ -156,13 +168,13 @@ func (e *Extractor) OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Opt
 		return nil, fmt.Errorf("%w: no input to read", gofastcore.ErrMalformed)
 	}
 	if data, ok := gofastcore.BytesOf(r, size); ok {
-		return e.OpenBytes(data, opts)
+		return e.openBytes(ctx, data, opts)
 	}
 	data := make([]byte, size)
 	if _, err := io.ReadFull(io.NewSectionReader(r, 0, size), data); err != nil {
 		return nil, fmt.Errorf("reading the input: %w", err)
 	}
-	return e.OpenBytes(data, opts)
+	return e.openBytes(ctx, data, opts)
 }
 
 // checkSize refuses an input that is larger than the limit before any
@@ -184,6 +196,33 @@ func checkSize(size int64, opts *gofastcore.Options) error {
 // OpenBytes opens a PDF file that is in memory. See the function
 // OpenBytes.
 func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, error) {
+	return e.openBytes(context.Background(), data, opts)
+}
+
+// openBytes is OpenBytes for Extract (open).
+//
+// A panic while the file is opened, a defect of the library, is an
+// error that says "internal error" and not the end of the process: the
+// file is refused as malformed input. That covers the header of a PDF
+// file, its cross-reference data and the scan for its objects where
+// that is unusable, and the package of an XPS document. A panic of a
+// private key that the caller gave (Options.Keys) is not one of the
+// library: it reaches the caller with its own value.
+func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore.Options) (opened *File, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if c, ok := r.(file.CallerPanic); ok {
+				// A private key of the caller's panicked (Options.Keys):
+				// that is no defect of this library and nothing wrong
+				// with the file, and is handed on as it was raised.
+				panic(c.Value)
+			}
+			opened, err = nil, fmt.Errorf("%w: %s while the file was opened", gofastcore.ErrMalformed, internalError(r))
+		}
+	}()
+	if panicHook != nil {
+		panicHook("open")
+	}
 	if opts == nil {
 		opts = &gofastcore.Options{}
 	}
@@ -224,7 +263,13 @@ func (e *Extractor) OpenBytes(data []byte, opts *gofastcore.Options) (*File, err
 	if fixed != nil {
 		n = len(fixed.Pages)
 	} else {
-		inner, err = file.OpenKeys(data, limits, opts.Password, opts.Keys)
+		// A context that is never done has no Done channel: nothing is
+		// asked of it.
+		var stop func() error
+		if ctx.Done() != nil {
+			stop = ctx.Err
+		}
+		inner, err = file.OpenStop(data, limits, opts.Password, opts.Keys, stop)
 		if err != nil {
 			if noFixed != nil && errors.Is(err, gofastcore.ErrMalformed) {
 				return nil, noFixed
@@ -307,11 +352,43 @@ func (f *File) Warnings() []gofastcore.Warning {
 	active, external, unread, doctypes, outside := maps.Clone(f.active), maps.Clone(f.external), maps.Clone(f.unread), maps.Clone(f.doctypes), maps.Clone(f.outside)
 	f.externalMu.Unlock()
 	ws := f.warnings([]actives{d.active, active}, []places{d.external, external}, []unreads{d.unread, unread}, doctypes, outside)
+	if w, ok := f.lockedWarning(-1); ok {
+		ws = append(ws, w)
+	}
 	if d.outlineCut {
 		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnLimitExceeded, Severity: gofastcore.SeverityError,
 			Message: gofastcore.TextLimitMessage(fmt.Sprintf("the outline ends after %d entries", len(d.outline)))})
 	}
 	return ws
+}
+
+// lockedWarning is the warning of a file that is encrypted and that no
+// password or key opened, and that is read all the same, because it
+// encrypts only its attached files (file.Locked): what a reader of the
+// document has to know even if it looks at no attached file. n is how
+// many attached files were not opened for it, when they have been gone
+// through, and -1 before that.
+//
+// It says what the encryption dictionary says, and no more: that the
+// streams are not encrypted is the default of the file, which a stream
+// that names a crypt filter of its own does not follow. Such a stream
+// is encrypted, was not read, and says so where it is used; the
+// warning said of every such file that its pages were not encrypted
+// and were read.
+func (f *File) lockedWarning(n int) (gofastcore.Warning, bool) {
+	if f.f == nil {
+		return gofastcore.Warning{}, false
+	}
+	why := f.f.Locked()
+	if why == nil {
+		return gofastcore.Warning{}, false
+	}
+	msg := "the file is encrypted and was not opened: " + why.Error() +
+		"; its strings are not encrypted, nor are its streams other than its attached files, but for a stream that names a crypt filter of its own: what is not encrypted was read, and such a stream was not; its attached files are encrypted and were not opened"
+	if n >= 0 {
+		msg += fmt.Sprintf(" (%d attached files)", n)
+	}
+	return gofastcore.Warning{Code: gofastcore.WarnInputUnreadContent, Severity: gofastcore.SeverityWarning, Message: cleanString(msg)}, true
 }
 
 // warnings returns the warnings of the file itself, in an order that
@@ -416,6 +493,9 @@ type state struct {
 	// imagesLong and attachmentsLong count what was left out because
 	// one stream decodes to more than MaxStreamBytes.
 	imagesLong, attachmentsLong int
+	// attachmentsLocked counts the attached files that were not opened
+	// because the file that encrypts them was not (lockedWarning).
+	attachmentsLocked int
 	// partCuts counts what bounds left out of the images of a part, and
 	// unsizedDamaged the images of a part of an XPS document whose size
 	// is not read because they are damaged where it is written, by ID.
@@ -791,6 +871,12 @@ func (f *File) readPageInto(out *pageOut, i int, w want, ws *workState) {
 	v, p := f.f.View(), &f.pages[i]
 	if w.within {
 		v.Within(f.f.Left())
+	}
+	if stop := w.stop; stop != nil {
+		// A page that is given up gives up the scan of the file that it
+		// may have set off, for an object the cross-reference data gets
+		// wrong.
+		v.StopBy((*pageStop)(stop))
 	}
 	f.e.page(out, v, p, &f.opts, w, ws)
 	out.view = v
@@ -1232,6 +1318,9 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	}
 
 	doc.Warnings = append(f.warnings([]actives{d.active, active}, []places{d.external, external}, []unreads{d.unread, unread}, doctypes, outside), doc.Warnings...)
+	if w, ok := f.lockedWarning(st.attachmentsLocked); ok {
+		doc.Warnings = append(doc.Warnings, w)
+	}
 	if f.tooMany {
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("%d pages were asked for and the limit is %d; the pages after it are not read", f.asked, f.hi-f.lo))
@@ -1298,3 +1387,20 @@ func xmlNotesMessage(notes []file.XMLNotes) string {
 	}
 	return strings.Join(all, "; ")
 }
+
+// pageStop is the flag of a page that is given up (want.stop) as a
+// file.Stopper: a view is given it with no allocation, where a function
+// that looks at the flag is one for every page.
+type pageStop atomic.Bool
+
+func (s *pageStop) Err() error {
+	if (*atomic.Bool)(s).Load() {
+		return errGivenUp
+	}
+	return nil
+}
+
+// errGivenUp ends what a page that was given up had set off in the
+// file (file.StopBy). It is never returned: what such a page read is
+// thrown away.
+var errGivenUp = errors.New("the page was given up")

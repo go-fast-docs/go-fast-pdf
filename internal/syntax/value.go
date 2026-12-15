@@ -55,7 +55,8 @@ type Value struct {
 	Obj uint32
 	// N is the value of an Int or Bool (0 or 1), the bits of the float64
 	// of a Real (Float and Number read it), the object number of a Ref,
-	// or the data offset of a Stream.
+	// or the data offset of a Stream. Of a Null it is 1 where the input
+	// has the keyword null, and 0 for what is not there (WrittenNull).
 	N int64
 	// Data is the bytes of a Name, String or Keyword.
 	Data []byte
@@ -65,6 +66,10 @@ type Value struct {
 
 // IsNull reports whether v is the null object.
 func (v Value) IsNull() bool { return v.Kind == Null }
+
+// WrittenNull reports whether v is the keyword null of the input, and not
+// the null that stands for what is missing or could not be read.
+func (v Value) WrittenNull() bool { return v.Kind == Null && v.N == 1 }
 
 // IsDict reports whether v has dictionary entries: a Dict or a Stream.
 func (v Value) IsDict() bool { return v.Kind == Dict || v.Kind == Stream }
