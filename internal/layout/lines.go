@@ -49,8 +49,10 @@ type line struct {
 	tab      bool  // the text has a tab
 	// item is set when the line starts with the marker of a list item,
 	// and gap when its one tab is the space after that marker: a tab
-	// that does not make the line a row.
-	item, gap bool
+	// that does not make the line a row. alone is set with item when the
+	// marker counts and nothing but the place of the line says that it is
+	// the marker of a list.
+	item, alone, gap bool
 	// li is the list item of a tagged PDF that the line's first run is
 	// in (Options.Item), 0 for none; or, for a line in no item, less
 	// than 0: the paragraph that the file declares that run to be in

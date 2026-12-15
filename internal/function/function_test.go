@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -470,6 +472,9 @@ func fan(b *pdftest.Builder, k, depth int) int {
 // same, nothing decoded again.
 func TestReaderReadsOnce(t *testing.T) {
 	r, v := open(t, func(b *pdftest.Builder) int { return fan(b, 1024, maxDepth) })
+	// With the collector off, which then cannot add to the count.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	allocs := testing.AllocsPerRun(1, func() {
 		fn, err := r.Check(v)
 		must(t)(fn, err)

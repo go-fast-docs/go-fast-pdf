@@ -79,9 +79,13 @@ func TestLayoutCost(t *testing.T) {
 			fill(&sb)
 			sb.WriteString("ET")
 			data := synthDoc{Font: fontCourier, Pages: []synthPage{{Content: sb.String(), MediaBox: "[0 0 20000 2000000]"}}}.bytes()
-			start := time.Now()
-			doc := mustExtract(t, data, nil)
-			took := time.Since(start)
+			var doc *gofastcore.Document
+			var took time.Duration
+			measured(func() {
+				start := time.Now()
+				doc = mustExtract(t, data, nil)
+				took = time.Since(start)
+			})
 			words := len(strings.Fields(doc.Text()))
 			t.Logf("%d blocks, %d words, %v", len(doc.Parts[0].Blocks), words, took.Round(time.Millisecond))
 			if words == 0 {
@@ -129,12 +133,18 @@ func TestImageCost(t *testing.T) {
 			fill(&sb)
 			data := synthDoc{Font: fontCourier, Objects: []string{grayImage},
 				Pages: []synthPage{{Content: sb.String(), Resources: "/XObject << /Im1 1 0 R >>", MediaBox: "[0 0 5000 15000]"}}}.bytes()
-			start := time.Now()
-			plain := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesNone})
-			base := time.Since(start)
-			start = time.Now()
-			doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesMeta})
-			took := time.Since(start)
+			var plain, doc *gofastcore.Document
+			var base, took time.Duration
+			measured(func() {
+				start := time.Now()
+				plain = mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesNone})
+				base = time.Since(start)
+			})
+			measured(func() {
+				start := time.Now()
+				doc = mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesMeta})
+				took = time.Since(start)
+			})
 			images := 0
 			for _, b := range doc.Parts[0].Blocks {
 				if b.Kind == gofastcore.KindImage {
@@ -205,9 +215,13 @@ func TestResourceCost(t *testing.T) {
 			sb.WriteString("BT /F1 10 Tf 72 72 Td (text) Tj ET")
 			data := synthDoc{Font: fontCourier, Objects: []string{grayImage},
 				Pages: []synthPage{{Content: sb.String(), Resources: p.resources, MediaBox: "[0 0 5000 5000]"}}}.bytes()
-			start := time.Now()
-			doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesNone})
-			took := time.Since(start)
+			var doc *gofastcore.Document
+			var took time.Duration
+			measured(func() {
+				start := time.Now()
+				doc = mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesNone})
+				took = time.Since(start)
+			})
 			t.Logf("%v", took.Round(time.Millisecond))
 			if !strings.Contains(doc.Text(), "text") {
 				t.Error("the text of the page is not there")
@@ -267,9 +281,13 @@ func TestOutlineCost(t *testing.T) {
 	}
 	data := synthDoc{Objects: objects, Catalog: "/Outlines 1 0 R /Dests << " + dests.String() + " >>",
 		Pages: []synthPage{{Content: visibleLines}}}.bytes()
-	start := time.Now()
-	doc := mustExtract(t, data, nil)
-	took := time.Since(start)
+	var doc *gofastcore.Document
+	var took time.Duration
+	measured(func() {
+		start := time.Now()
+		doc = mustExtract(t, data, nil)
+		took = time.Since(start)
+	})
 	t.Logf("%d items, %v", len(doc.Outline), took.Round(time.Millisecond))
 	if len(doc.Outline) != n || doc.Outline[n-1].Part != 1 || doc.Outline[0].Y == 0 {
 		t.Errorf("%d items, the last %+v", len(doc.Outline), doc.Outline[len(doc.Outline)-1])

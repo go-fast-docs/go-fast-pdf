@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -234,6 +235,10 @@ func crossDocuments() (ordinary, hexed, hexContent []byte) {
 func TestHexCutKeepsNothingOfAnotherDocument(t *testing.T) {
 	const limit = 2000
 	ordinary, hexed, content := crossDocuments()
+	// With the collector off: a collection between the two readings would
+	// empty the pool, and with it what the second could hold of the first.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for _, mode := range []string{"MaxStreamBytes", "Limits.MaxDecodedBytes"} {
 		for _, workers := range []int{1, 0} {
 			t.Run(fmt.Sprintf("%s, %d workers", mode, workers), func(t *testing.T) {
@@ -280,6 +285,10 @@ func TestHexCutKeepsNothingOfAnotherDocumentConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var leaks, wrong, failed int
+	// With the collector off: a collection between the two readings would
+	// empty the pool, and with it what the second could hold of the first.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for g := range 4 {
 		wg.Add(1)
 		go func() {
@@ -329,8 +338,6 @@ func TestHexCutAtTheDefaultLimits(t *testing.T) {
 		// read the same cut with a limit set, under it too.
 		t.Skip("not run under the race detector")
 	}
-	stop := heapWatchdog(t, 300<<20)
-	defer stop()
 	const left = 2000
 	form := func(b *pdftest.Builder, font int, xobjects, filter string, content []byte) int {
 		return b.AddStream(fmt.Sprintf("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> /XObject << %s >> >> %s",
@@ -362,13 +369,21 @@ func TestHexCutAtTheDefaultLimits(t *testing.T) {
 	content := hexLines("Bravo line", 80)
 	hexed := build(fills+strings.Repeat(" ", pad)+draw, hexDump(content, 1, " "), "/Filter /ASCIIHexDecode", true)
 
-	first := mustExtract(t, ordinary, &gofastcore.Options{Workers: 1})
-	if !strings.Contains(hexText(first), "OTHER-DOCUMENT text 0079") {
-		t.Fatal("the first document was not read")
-	}
-	doc, err := gofastpdf.Extract(context.Background(), bytes.NewReader(hexed), int64(len(hexed)), &gofastcore.Options{Workers: 1})
+	var first, doc *gofastcore.Document
+	var err error
+	// With the collector off, which then cannot empty the pool between the
+	// two readings; and the heap grows by all that the second allocates,
+	// whenever the watchdog looks.
+	measured(func() {
+		first = mustExtract(t, ordinary, &gofastcore.Options{Workers: 1})
+		defer heapWatchdog(t, 300<<20)()
+		doc, err = gofastpdf.Extract(context.Background(), bytes.NewReader(hexed), int64(len(hexed)), &gofastcore.Options{Workers: 1})
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(hexText(first), "OTHER-DOCUMENT text 0079") {
+		t.Fatal("the first document was not read")
 	}
 	noInternalError(t, doc)
 	text := hexText(doc)

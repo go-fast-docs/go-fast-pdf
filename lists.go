@@ -14,10 +14,13 @@ import (
 //
 // A paragraph that starts with the marker of a list item (layout.
 // ListMarker: a bullet, or a number or letter that counts) is a list
-// item. The marker goes to Block.Marker, out of the text, and the
-// renderers put it back in front; Ordered is set when it counts. The
-// layout starts a paragraph at every line with a marker, so that items
-// set one under the other are items of their own.
+// item; with one that counts, when another paragraph of the page has the
+// next or the one before it, or a letter follows it (layout.Markers), so
+// that a telephone number is not an item. The marker goes to
+// Block.Marker, out of the text, and the renderers put it back in front;
+// Ordered is set when it counts. The layout starts a paragraph at every
+// line with the marker of a list, so that items set one under the other
+// are items of their own.
 //
 // Its level is how deep it is nested, by where its marker stands: an
 // item further right than the item before it is one level deeper, one
@@ -34,6 +37,14 @@ import (
 // then those found by their markers.
 func lists(part *gofastcore.Part, styles []layout.Style, items map[int64]treeItem) {
 	tree := treeLists(part.Blocks, styles, items)
+	var markers layout.Markers
+	for i := range part.Blocks {
+		if b := &part.Blocks[i]; bodyText(b) && (tree == nil || !tree[i]) {
+			if marker, _, ordered, _ := layout.ListMarker(b.Text); ordered {
+				markers.Add(marker)
+			}
+		}
+	}
 	var at []float64 // where the marker of each level stands, for the list being read
 	for i := range part.Blocks {
 		b := &part.Blocks[i]
@@ -42,6 +53,7 @@ func lists(part *gofastcore.Part, styles []layout.Style, items map[int64]treeIte
 		native := tree != nil && tree[i]
 		if !native {
 			marker, rest, ordered, ok = layout.ListMarker(b.Text)
+			ok = ok && (!ordered || markers.Item(marker, rest))
 		}
 		if !native && (!bodyText(b) || !ok) {
 			// The list, if there was one, ends here; not at an image, nor

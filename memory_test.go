@@ -5,6 +5,7 @@ import (
 	"context"
 	"runtime"
 	"testing"
+	"testing/synctest"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
@@ -12,29 +13,34 @@ import (
 )
 
 // heapWhile reads the parts of a document one by one and returns the
-// most that was on the heap at any of the times it looked, which is
-// after every 100 parts and a collection.
-func heapWhile(t *testing.T, data []byte, workers int) (peak uint64, parts int) {
+// most that was held at any of the times it looked, after every so many
+// parts. What it counts is what is held and no garbage, whatever the
+// collector does: the workers have read as far ahead as they may and wait
+// (synctest.Wait returns when they do), and the collection made then is
+// the only one since the last look (measured).
+func heapWhile(t *testing.T, e *gofastpdf.Extractor, data []byte, workers, every int) (peak uint64, parts int) {
 	t.Helper()
-	f, err := gofastpdf.OpenBytes(data, &gofastcore.Options{Workers: workers})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var ms runtime.MemStats
-	for part, err := range f.Parts(context.Background()) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(part.Blocks) == 0 {
-			t.Fatalf("page %d has no text", part.Number)
-		}
-		if parts++; parts%100 == 0 {
-			runtime.GC()
-			runtime.ReadMemStats(&ms)
-			peak = max(peak, ms.HeapAlloc)
-		}
-	}
+	measured(func() {
+		synctest.Test(t, func(t *testing.T) {
+			f, err := e.OpenBytes(data, &gofastcore.Options{Workers: workers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			var ms runtime.MemStats
+			for part, err := range f.Parts(context.Background()) {
+				if err != nil || part.Number != parts+1 || len(part.Blocks) != 1 {
+					t.Fatalf("page %d: part %d, %d blocks, %v", parts+1, part.Number, len(part.Blocks), err)
+				}
+				if parts++; parts%every == 0 {
+					synctest.Wait()
+					runtime.GC()
+					runtime.ReadMemStats(&ms)
+					peak = max(peak, ms.HeapAlloc)
+				}
+			}
+		})
+	})
 	return peak, parts
 }
 
@@ -57,11 +63,11 @@ func TestMemoryOfTheIterator(t *testing.T) {
 	base := ms.HeapAlloc // the two files and whatever else the tests hold
 
 	for _, workers := range []int{1, 8} {
-		peakSmall, n := heapWhile(t, small, workers)
+		peakSmall, n := heapWhile(t, &gofastpdf.Extractor{}, small, workers, 100)
 		if n != 5000 {
 			t.Fatalf("%d parts", n)
 		}
-		peakLarge, n := heapWhile(t, large, workers)
+		peakLarge, n := heapWhile(t, &gofastpdf.Extractor{}, large, workers, 100)
 		if n != 15000 {
 			t.Fatalf("%d parts", n)
 		}
@@ -90,23 +96,9 @@ func TestMemoryOfTheIterator(t *testing.T) {
 
 	// With a smaller budget for parsed objects, less is held; the parts
 	// are the same.
-	e := &gofastpdf.Extractor{ObjectCacheBytes: 256 << 10}
-	f, err := e.OpenBytes(small, &gofastcore.Options{Workers: 4})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	n := 0
-	var peak uint64
-	for part, err := range f.Parts(context.Background()) {
-		if err != nil || part.Number != n+1 || len(part.Blocks) != 1 {
-			t.Fatalf("page %d: part %d, %d blocks, %v", n+1, part.Number, len(part.Blocks), err)
-		}
-		if n++; n%500 == 0 {
-			runtime.GC()
-			runtime.ReadMemStats(&ms)
-			peak = max(peak, ms.HeapAlloc)
-		}
+	peak, n := heapWhile(t, &gofastpdf.Extractor{ObjectCacheBytes: 256 << 10}, small, 4, 500)
+	if n != 5000 {
+		t.Fatalf("%d parts", n)
 	}
 	runtime.KeepAlive(large) // it is part of what base measured
 	if used := int64(peak) - int64(base); used > 3<<20 {

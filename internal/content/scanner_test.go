@@ -2,6 +2,8 @@ package content
 
 import (
 	"fmt"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -157,6 +159,9 @@ func TestScanAllocatesNothing(t *testing.T) {
 		}
 	}
 	run() // grow the stack once
+	// With the collector off, which then cannot add to the count.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	if allocs := testing.AllocsPerRun(10, run); allocs != 0 {
 		t.Errorf("%v allocations per scan of %d KB", allocs, len(data)>>10)
 	}

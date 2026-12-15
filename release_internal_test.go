@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -35,6 +36,10 @@ func TestWorkersKeepNothingAfter(t *testing.T) {
 	b.Set(root, fmt.Sprintf("<< /Type /StructTreeRoot /K [%s] /ParentTree << /Nums [%s] >> >>", elems, nums))
 	d := pdftest.Doc(pdftest.DocOptions{Base: b}, tagged...)
 	d.Set(d.Root, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R /StructTreeRoot %d 0 R /MarkInfo << /Marked true >> >>", d.Root+1, root))
+	// The collection after each document is the only one: another, while it
+	// is read, would empty the pools and hide what they keep.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for _, c := range []struct {
 		src     []byte
 		pages   int

@@ -162,9 +162,13 @@ func TestXPSStructureCost(t *testing.T) {
 	for name, p := range map[string]*xpstest.Package{"signature definitions": sig, "outline and links": many} {
 		t.Run(name, func(t *testing.T) {
 			data := p.Bytes()
-			start := time.Now()
-			doc := xpsExtract(t, &gofastcore.Options{Spans: true, Parts: gofastcore.PartRange{First: 1, Last: 1}}, data)
-			took := time.Since(start)
+			var doc *gofastcore.Document
+			var took time.Duration
+			measured(func() {
+				start := time.Now()
+				doc = xpsExtract(t, &gofastcore.Options{Spans: true, Parts: gofastcore.PartRange{First: 1, Last: 1}}, data)
+				took = time.Since(start)
+			})
 			t.Logf("%v", took.Round(time.Millisecond))
 			if len(doc.Parts) != 1 || doc.Parts[0].Text() == "" {
 				t.Errorf("parts: %d", len(doc.Parts))
