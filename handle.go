@@ -57,7 +57,8 @@ type File struct {
 	asked   int
 	tooMany bool
 	budget  int64 // Limits.MaxDecodedBytes, resolved
-	// textLimit is Limits.MaxTextBytes, resolved. It bounds the outline
+	// textLimit is Limits.MaxTextBytes, resolved for the size of the
+	// file (gofastcore.Limits.TextLimit). It bounds the outline
 	// when it is read; a reading of the pages counts against a budget
 	// made from it.
 	textLimit int64
@@ -298,7 +299,7 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 		rng.Last = n
 	}
 	f := &File{e: e, f: inner, x: fixed, opts: *opts, name: opts.Name, size: int64(len(data)), pages: pages, n: n, budget: budget,
-		textLimit: gofastcore.ResolveLimit(opts.Limits.MaxTextBytes, gofastcore.DefaultMaxTextBytes)}
+		textLimit: opts.Limits.TextLimit(int64(len(data)))}
 	f.lo, f.hi, f.asked = rng.First-1, rng.Last, rng.Last-rng.First+1
 	if most := gofastcore.ResolveLimit(int64(opts.Limits.MaxParts), math.MaxInt64); int64(f.asked) > most {
 		f.hi, f.tooMany = f.lo+int(most), true
@@ -538,7 +539,7 @@ type state struct {
 // newState is the state for a page read by itself: the limits apply to
 // it alone.
 func (f *File) newState() *state {
-	_, text := gofastcore.WithTextBudget(context.Background(), f.opts.Limits)
+	_, text := gofastcore.WithTextBudgetFor(context.Background(), f.opts.Limits, f.size)
 	return &state{f: f, budget: f.budget, images: map[string]bool{}, text: text}
 }
 
@@ -554,7 +555,7 @@ func (f *File) begin(ctx context.Context) (context.Context, *state) {
 	st := &state{f: f, images: map[string]bool{}, embedded: gofastcore.DecodeBudgetFrom(ctx) != nil}
 	ctx, st.dec = gofastcore.WithDecodeBudget(ctx, f.opts.Limits, DefaultMaxDecodedBytes)
 	st.budget = st.dec.Left()
-	ctx, st.text = gofastcore.WithTextBudget(ctx, f.opts.Limits)
+	ctx, st.text = gofastcore.WithTextBudgetFor(ctx, f.opts.Limits, f.size)
 	d := f.describe()
 	for st.outline < len(d.outline) {
 		if !st.text.Take(len(d.outline[st.outline].Title)) {
@@ -847,12 +848,6 @@ func (f *File) prepare(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// textLimit is Limits.MaxTextBytes, resolved: what the text of one page
-// may be at most before it is laid out (extract.Options.MaxTextBytes).
-func textLimit(opts *gofastcore.Options) int64 {
-	return gofastcore.ResolveLimit(opts.Limits.MaxTextBytes, gofastcore.DefaultMaxTextBytes)
-}
-
 // maxPageDecoded is the most that the content of one page of a PDF may
 // decode to, unless the limit on decoded bytes is lower
 // (extract.Options.MaxDecodedBytes).
@@ -880,6 +875,7 @@ func (f *File) readPageInto(out *pageOut, i int, w want, ws *workState) {
 	if w.limit == 0 {
 		w.limit = f.pageLimit()
 	}
+	w.textLimit = f.textLimit
 	if f.x != nil {
 		f.e.fixedPage(out, f, i, w, ws)
 		return

@@ -728,7 +728,8 @@
 //     than what is left of it together. The first page of a document
 //     that is not attached to another is read as far as the limit
 //     goes, so that the document has a part.
-//     MaxTextBytes (default 256 MiB) bounds the text of a document: the
+//     MaxTextBytes (default 256 MiB and 8 times the size of the file)
+//     bounds the text of a document: the
 //     titles of its outline, the names that page labels give its parts,
 //     and the text of its blocks. Every block counts as its text and
 //     128 bytes more, about what a block takes written down, so that a

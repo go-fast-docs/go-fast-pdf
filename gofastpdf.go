@@ -286,6 +286,10 @@ type want struct {
 	// (extract.Options.MaxDecodedBytes): 0 for File.pageLimit, negative
 	// for nothing.
 	limit int64
+	// textLimit is what the text of the page may be at most before it is
+	// laid out (extract.Options.MaxTextBytes): File.textLimit, which
+	// File.readPageInto sets.
+	textLimit int64
 	// ticket is the page's share of what the pages read side by side may
 	// decode at once (extract.Pool); nil for a page read by itself.
 	// textTicket is its share of the text they may hold.
@@ -459,7 +463,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	// it is held with what it takes, for each page.
 	lines, structure := w.lines, w.structure
 	res := extract.Page(f, p, extract.Options{Words: w.lines, Rules: !e.NoRuledTables, Stop: w.stop, Annot: annot, Worker: exWorker,
-		MaxDecodedBytes: w.limit, Ticket: w.ticket, MaxTextBytes: textLimit(opts), TextTicket: w.textTicket, TextEnd: w.textEnd,
+		MaxDecodedBytes: w.limit, Ticket: w.ticket, MaxTextBytes: w.textLimit, TextTicket: w.textTicket, TextEnd: w.textEnd,
 		InlineDicts: opts.Images != gofastcore.ImagesNone, InlineData: opts.Images == gofastcore.ImagesData,
 		Use: func(c *extract.Content) {
 			// The links of the page's annotations, read by now, make

@@ -588,7 +588,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 	var tags []tag
 	var tables *pageTables
 	err := f.x.ReadPage(i, extract.Options{Words: w.lines, Rules: !e.NoRuledTables, Stop: w.stop, Worker: &ws.ex, MaxDecodedBytes: w.limit,
-		MaxTextBytes: textLimit(opts), TextTicket: w.textTicket,
+		MaxTextBytes: w.textLimit, TextTicket: w.textTicket,
 		Use: func(c *extract.Content) {
 			// The page as the interpreter of PDF hands one over: in
 			// points, from the bottom left.

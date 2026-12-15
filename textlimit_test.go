@@ -233,7 +233,7 @@ func budgetedChild(calls *[]string, decode int64) func(context.Context, string, 
 		_, dec := gofastcore.WithDecodeBudget(ctx, opts.Limits, 1<<30)
 		defer dec.Close()
 		dec.Take(decode)
-		_, text := gofastcore.WithTextBudget(ctx, opts.Limits)
+		_, text := gofastcore.WithTextBudgetFor(ctx, opts.Limits, size)
 		defer text.Close()
 		buf := make([]byte, size)
 		if _, err := r.ReadAt(buf, 0); err != nil && err != io.EOF {
@@ -330,7 +330,7 @@ func TestTextLimitIsSharedWithAttachedFiles(t *testing.T) {
 		// The document that this one is embedded in has room for one
 		// page and 100 bytes left.
 		pages := synthDoc{Font: fontCourier, Pages: pagesOf(3, threeParagraphs)}.bytes()
-		ctx, parent := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: pageCost + 100})
+		ctx, parent := gofastcore.WithTextBudgetFor(context.Background(), gofastcore.Limits{MaxTextBytes: pageCost + 100}, 0)
 		doc, err := gofastpdf.Extract(ctx, bytes.NewReader(pages), int64(len(pages)), nil)
 		if err != nil {
 			t.Fatal(err)
