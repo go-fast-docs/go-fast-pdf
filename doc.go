@@ -812,8 +812,9 @@
 // Ligatures are written as their letters, and so are the Arabic
 // presentation forms, the forms of letters at the start, in the middle
 // and at the end of a word. A character the file gives no meaning for is
-// U+FFFD, and so is a glyph of a page whose text is a control character
-// (text.unmapped_glyphs).
+// U+FFFD, and so is a glyph of a page whose text is a control character,
+// U+0080 to U+009F included (text.unmapped_glyphs). What /ActualText says
+// of the content of a page is text of the page.
 //
 // The strings of the file outside the content of its pages (the document
 // information and the metadata packet, the outline, page labels, names,

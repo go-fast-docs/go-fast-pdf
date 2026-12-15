@@ -395,7 +395,7 @@ func hasText(t []byte) bool {
 			continue
 		}
 		r, size := utf8.DecodeRune(t[i:])
-		if !unicode.IsSpace(r) {
+		if !isSpace(r) {
 			return true
 		}
 		i += size

@@ -747,7 +747,7 @@ func EndsEntry[T string | []byte](t T) bool {
 	n, end := 0, i
 	for i > 0 {
 		r, at := lastRune(t, i)
-		if leaderPoints(r) > 0 || unicode.IsSpace(r) {
+		if leaderPoints(r) > 0 || isSpace(r) {
 			break
 		}
 		if n++; n > longest || roman && (r >= utf8.RuneSelf || !isRoman(byte(r))) {
@@ -762,7 +762,7 @@ func EndsEntry[T string | []byte](t T) bool {
 	for i > 0 && points <= 3 {
 		r, at := lastRune(t, i)
 		p := leaderPoints(r)
-		if p == 0 && !unicode.IsSpace(r) {
+		if p == 0 && !isSpace(r) {
 			return false
 		}
 		points += p
@@ -943,7 +943,10 @@ func startsWithLetter(t []byte) bool {
 // space of any kind is a space here; a line break in a block's text
 // means that a line was ended on purpose, and that is said only by the
 // layout. Any other control character has no place in text and becomes
-// U+FFFD.
+// U+FFFD, and so do U+0080 to U+009F, U+0085 among them: where a page has
+// one of these it is the number of a glyph that the file gives for the
+// character (a bullet of a Wingdings font, in every file seen), and
+// neither a control nor the windows-1252 character of that value.
 func (b *builder) clean(t []byte) string {
 	plain := true
 	for _, c := range t {
@@ -990,7 +993,7 @@ func (b *builder) cleanSlow(t []byte) string {
 		switch {
 		case r == '\n' || r == '\t':
 			out = append(out, byte(r))
-		case r == '\r' || r == '\f' || r == '\v' || r == 0x85:
+		case r == '\r' || r == '\f' || r == '\v':
 			out = append(out, ' ')
 		case r < 0x20 || r >= 0x7F && r <= 0x9F:
 			out = append(out, "\xef\xbf\xbd"...)
@@ -1001,6 +1004,10 @@ func (b *builder) cleanSlow(t []byte) string {
 	}
 	return string(trimSpace(out))
 }
+
+// isSpace reports whether a character of a page's text is white space as
+// clean makes it: U+0085, which unicode.IsSpace counts, is none.
+func isSpace(r rune) bool { return unicode.IsSpace(r) && r != 0x85 }
 
 // trimSpace removes white space from both ends, as the shared model
 // defines it: every character unicode.IsSpace reports.
@@ -1039,7 +1046,7 @@ func endsSentence(t []byte) bool {
 	for len(t) > 0 {
 		r, size := utf8.DecodeLastRune(t)
 		switch {
-		case unicode.IsSpace(r) || unicode.In(r, unicode.Pe, unicode.Pf) || r == '"' || r == '\'':
+		case isSpace(r) || unicode.In(r, unicode.Pe, unicode.Pf) || r == '"' || r == '\'':
 			t = t[:len(t)-size]
 			continue
 		case unicode.Is(unicode.Sentence_Terminal, r), r == ':', r == ';', r == '\uFF1A', r == '\uFF1B':

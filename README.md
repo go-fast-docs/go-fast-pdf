@@ -641,6 +641,14 @@ file can be read from many goroutines, and the result is the same for any number
   programs are read, and the legacy Chinese, Japanese and Korean encodings are built in. What no table
   says cannot be read: Type 3 fonts, TrueType subsets without cmap and post tables, CID-keyed CFF fonts
   of no collection. Their glyphs are read by their codes where those are ASCII, or reported as unmapped
+- **Characters U+0080 to U+009F** - go-fast-core's text conventions read these code points as windows-1252
+  characters; this library does not. On a page they are U+FFFD, with the warning `text.unmapped_glyphs`,
+  because there the number is a glyph's: four of the development files have them on their pages, 226 in all,
+  from ToUnicode maps and `/ActualText`, every one for a bullet of a Wingdings font, for which the
+  windows-1252 character is wrong or does not exist. In the strings outside the content of the pages they
+  are removed and counted (`text.control_characters_removed`), and U+0085 becomes a space; three of the
+  development files have 14, in meaningless characters at the end of descriptions of figures, and none of
+  the 14 has a windows-1252 character
 - **Vertical writing** - glyphs set down the page all advance by the font's default (`/DW2`); the
   advance of each glyph (`/W2`) is not read
 - **Passwords** - for AES-256 (revisions 5 and 6) a password is used as UTF-8 as given, without the
