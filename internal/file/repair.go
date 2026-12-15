@@ -568,6 +568,46 @@ func (f *File) stopper() func() error {
 	return nil
 }
 
+// stoppedNow asks, for every object that is looked up, whether the reading
+// was given up, and notes it: from then on every object is null.
+func (f *File) stoppedNow() bool {
+	var err error
+	switch {
+	case f.GaveUp(), f.stop != nil && f.rec.gaveUp != nil:
+		return true
+	case f.stop != nil:
+		err = f.stop()
+	case f.log != nil && f.log.stop != nil:
+		err = f.log.stop.Err()
+	}
+	if err != nil {
+		f.gaveUp(err)
+	}
+	return err != nil
+}
+
+// Once reads, for all the readers of the file, what is read once. Unlike
+// with a sync.Once, a reading that was given up (read returns false) does
+// not count: the next reader that needs it makes it.
+type Once struct {
+	mu   sync.Mutex
+	done atomic.Bool
+}
+
+func (o *Once) Do(read func() (whole bool)) {
+	if o.done.Load() {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.done.Load() {
+		return
+	}
+	whole := true // also where read panics, as with a sync.Once
+	defer func() { o.done.Store(whole) }()
+	whole = read()
+}
+
 // A Stopper says whether a reading was given up: Err returns the error
 // of that, and nil while the reading goes on. A context.Context is one.
 // A pointer is one without an allocation, where a function that refers
@@ -580,11 +620,12 @@ type stopFunc func() error
 
 func (s stopFunc) Err() error { return s() }
 
-// StopBy gives the view a function that is asked, while the file is
-// scanned for an object that its cross-reference data gets wrong
-// (recovered), whether the reading was given up: its error ends the
-// scan, which is made again for the next reader that needs it. What a
-// view that was given up read is to be thrown away.
+// StopBy gives the view a function that is asked, for each object that is
+// looked up and while the file is scanned for one that its
+// cross-reference data gets wrong (recovered), whether the reading was
+// given up: from its error on every object is null, and the scan is made
+// again for the next reader that needs it. What a view that was given up
+// read is to be thrown away. A Record read through the view has its stop.
 func (f *File) StopBy(stop Stopper) {
 	if f.log != nil {
 		f.log.stop = stop
@@ -961,7 +1002,6 @@ type recovery struct {
 	// scan is where the scan found the objects: of the scan that
 	// replaced the table (rebuild), or of the one that made index.
 	scan scanned
-	objs sync.Map // object number -> *objSlot
 }
 
 // index makes the second index, of a scan of the file, for the first
@@ -990,12 +1030,10 @@ func (f *File) index() error {
 			f.rec.scanned.Store(true)
 		}
 		f.rec.scan.looked.Add(2 * int64(len(f.data)))
-		used = f.Record(func(v *File) {
-			if stop != nil {
-				v.log.stop = stopFunc(stop)
-			}
-			index, err = v.locate(objects, noResolve)
-		})
+		used = f.Record(func(v *File) { index, err = v.locate(objects, noResolve) })
+		if err == nil && f.GaveUp() {
+			err = errNotRead
+		}
 	}
 	if err != nil {
 		if f.stop != nil {
@@ -1049,6 +1087,9 @@ type givenUp struct{ err error }
 func (e givenUp) Error() string { return "the reading was given up: " + e.err.Error() }
 func (e givenUp) Unwrap() error { return e.err }
 
+// errNotRead is the error of what was not read whole: the reader gave up.
+var errNotRead error = givenUp{errors.New("an object was not read")}
+
 // isGivenUp reports whether err is that of a reading given up.
 func isGivenUp(err error) bool {
 	if err == nil {
@@ -1099,9 +1140,6 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	if !ok {
 		return nil, false, nil
 	}
-	if cached, ok := f.rec.objs.Load(num); ok {
-		return cached.(*objSlot), true, nil
-	}
 	s := &objSlot{}
 	var err error
 	var bad bool
@@ -1133,7 +1171,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 		return nil, false, nil
 	}
 	s.note = &Record{warns: []gofastcore.Warning{{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
-		Message: "the cross-reference data is wrong about some objects; they were found by scanning the file"}}}
+		Message: "some objects could not be read where the cross-reference data says, or it does not name them; they were found by scanning the file"}}}
 	if bad {
 		s.note.warns = append(s.note.warns, undecryptable)
 	}
@@ -1141,9 +1179,6 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	if f.rec.used != nil {
 		s.note.recs = []*Record{f.rec.used}
 	}
-	if f.GaveUp() {
-		return s, true, nil // read through a view that was given up: not kept
-	}
-	actual, _ := f.rec.objs.LoadOrStore(num, s)
-	return actual.(*objSlot), true, nil
+	s.empty = what.empty
+	return s, true, nil
 }

@@ -81,14 +81,36 @@ type described struct {
 // describe reads what the document says about itself: its information,
 // the labels of its pages, its outline, the files attached to it, and
 // whether it holds things that are meant to run or that point outside
-// it.
-func (f *File) describe() *described {
-	f.once.Do(func() {
+// it. It is read once, through a view: a reading that ctx ended is thrown
+// away, and made again for the next that asks.
+func (f *File) describe() *described { return f.describeFor(context.Background()) }
+
+func (f *File) describeFor(ctx context.Context) *described {
+	f.once.Do(func() (whole bool) {
 		if f.x != nil {
 			f.describeFixed()
-			return
+			return true
 		}
-		d, in := &f.desc, f.f
+		d, in := &f.desc, f.f.View()
+		in.Within(f.f.Left())
+		in.StopBy(ctx)
+		controls, storedControls := f.controls.count(), f.storedControls.count()
+		defer func() {
+			if whole = !in.GaveUp(); !whole {
+				*d = described{}
+				f.controls.n.Store(controls)
+				f.storedControls.n.Store(storedControls)
+				return
+			}
+			// From here on the file reads them, and the views of the pages.
+			if d.dests != nil {
+				d.dests.f = f.f
+			}
+			if d.structure != nil {
+				d.structure.f = f.f
+			}
+			in.Apply()
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				// A panic in what the catalog leads to: none of it is
@@ -195,7 +217,7 @@ func (f *File) describe() *described {
 		notReadWhole(&d.active, &d.unread, notWhole)
 		_, tail, _ := afterEnd(in.AfterEnd())
 		d.afterEnd = int64(tail)
-
+		return true
 	})
 	return &f.desc
 }
@@ -270,7 +292,7 @@ func clipped(s string) (string, int64) {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return strings.TrimSpace(s[:n]), int64(len(s) - n)
+	return strings.Clone(strings.TrimSpace(s[:n])), int64(len(s) - n) // not all of s is kept with it
 }
 
 // nameID tells a cut name apart from others, to count it once however
@@ -645,7 +667,8 @@ func findName(f *file.File, root syntax.Value, name string) (syntax.Value, bool)
 const maxPageLabelBytes = 256
 
 // pageLabels returns the function from a page's index, counted from 0,
-// to its label, or nil if the document has no page labels.
+// to its label, or nil if the document has no page labels. A prefix is
+// held to maxNameBytes, as other names are.
 func pageLabels(f *file.File, tree syntax.Value, rm *removed) func(index int) string {
 	type span struct {
 		from   int
@@ -660,7 +683,7 @@ func pageLabels(f *file.File, tree syntax.Value, rm *removed) func(index int) st
 		if !ok || from < 0 || !d.IsDict() {
 			return true
 		}
-		s := span{from: int(from), prefix: text(f, d.Get("P"), rm), start: 1}
+		s := span{from: int(from), prefix: clipName(f, text(f, d.Get("P"), rm)), start: 1}
 		if style := f.Resolve(d.Get("S")).NameString(); len(style) == 1 {
 			s.style = style[0]
 		}
@@ -881,6 +904,9 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	}
 	name := a.name
 	for _, key := range []string{"UF", "F", "Unix", "Mac", "DOS"} {
+		if ctx.Err() != nil {
+			return nil // the document is thrown away
+		}
 		if s := text(f, spec.Get(key), &st.f.controls); s != "" {
 			name = clipName(st.f.f, s)
 			break
@@ -889,6 +915,9 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	ef := f.Resolve(spec.Get("EF"))
 	var stream syntax.Value
 	for _, key := range []string{"UF", "F", "Unix", "Mac", "DOS"} {
+		if ctx.Err() != nil {
+			return nil // the document is thrown away
+		}
 		if stream = f.Resolve(ef.Get(key)); stream.Kind == syntax.Stream {
 			break
 		}

@@ -73,7 +73,7 @@ func TestSharedObjectIsParsedABoundedNumberOfTimes(t *testing.T) {
 		if got := f.objs[4].parses.Load(); got > keepAfter {
 			t.Errorf("%d pages: the shared resources were parsed %d times; want %d at most", pages, got, keepAfter)
 		}
-		if got, w := f.pinned.Load(), weigh(new(f.Object(4)), 0); got < w || got > 2*w {
+		if got, w := f.pinned.Load(), (&objSlot{v: f.Object(4)}).weigh(); got < w || got > 2*w {
 			t.Errorf("%d pages: %d bytes kept for good; want those of the shared resources, %d", pages, got, w)
 		}
 	}
@@ -98,7 +98,7 @@ func TestObjectsKeptForGoodAreBounded(t *testing.T) {
 			}
 		}
 	}
-	w := weigh(new(f.Object(4)), 0)
+	w := (&objSlot{v: f.Object(4)}).weigh()
 	most := pinTimes * limits.ObjCacheBytes
 	if got := f.pinned.Load(); got > most || got < most-w {
 		t.Errorf("%d bytes kept for good; want at most %d, and all but less than one object of it (%d)", got, most, w)

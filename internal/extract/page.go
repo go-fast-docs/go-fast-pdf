@@ -1042,6 +1042,9 @@ func (in *interp) run(p *file.Page) {
 				why := fmt.Sprintf("the object is not a stream (%s)", stm.Kind)
 				if stm.IsNull() {
 					why = "the file does not have the object, or it cannot be read"
+					if in.f.Empty(ref.N) {
+						why = "the object is empty"
+					}
 				}
 				unread = fmt.Sprintf("a content stream of the page, object %d, could not be read: %s", ref.N, why)
 			}

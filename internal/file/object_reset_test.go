@@ -46,7 +46,7 @@ func TestFarObjectIsTheOneOfTheFinalIndex(t *testing.T) {
 		held := int64(0)
 		f.farCells.Range(func(_, c any) bool {
 			if s := c.(*objCell).slot.Load(); s != nil {
-				held += weigh(&s.v, 0)
+				held += s.weigh()
 			}
 			return true
 		})

@@ -145,7 +145,7 @@ func (f *File) short(num int64, s *objSlot) *syntax.Value {
 		{Kind: syntax.Name, Data: []byte("Nums")}, nums,
 		{Kind: syntax.Name, Data: []byte("Limits")}, limits,
 	}}
-	if !ok1 || !ok2 || !f.pin(weigh(&v, 0)) {
+	if !ok1 || !ok2 || !f.pin((&objSlot{v: v}).weigh()) {
 		return nil
 	}
 	return &v

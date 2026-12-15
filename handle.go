@@ -62,7 +62,7 @@ type File struct {
 	// made from it.
 	textLimit int64
 
-	once sync.Once
+	once file.Once
 	desc described
 
 	// controls counts the control characters removed from the strings
@@ -749,8 +749,8 @@ func (st *state) charge(part *gofastcore.Part, textCut bool) bool {
 
 // finish completes the part of one page: the name its label gives it,
 // the label its blocks are given (labelPlaces), and the IDs and data of
-// its images.
-func (st *state) finish(out *pageOut) {
+// its images. It returns false where the context ended the page's reading.
+func (st *state) finish(out *pageOut) (whole bool) {
 	part := &out.part
 	if label := st.f.describe().label; label != nil {
 		name := label(part.Number - 1)
@@ -779,6 +779,7 @@ func (st *state) finish(out *pageOut) {
 		clear(st.unsizedDamaged)
 	}
 	warnCuts(part, &st.partCuts)
+	return out.view == nil || !out.view.GaveUp()
 }
 
 // labelPlaces gives every place on the part of a page the page's label
@@ -829,6 +830,21 @@ func (f *File) namedDests() *destinations {
 		return nil
 	}
 	return f.describe().dests
+}
+
+// prepare reads what the pages need of the whole document, and returns the
+// error of ctx if that ended it.
+func (f *File) prepare(ctx context.Context) error {
+	if f.describeFor(ctx); ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if d := f.namedDests(); d != nil {
+		// Read here, where the context ends it, for those who use them.
+		v := f.f.View()
+		v.StopBy(ctx)
+		d.on(v).named(1)
+	}
+	return ctx.Err()
 }
 
 // textLimit is Limits.MaxTextBytes, resolved: what the text of one page
@@ -943,7 +959,7 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 				extract.EndText(&textEnd, out.part.Number)
 			}
 			if !fn(out) {
-				return nil
+				return ctx.Err()
 			}
 		}
 		return nil
@@ -1030,7 +1046,7 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 			return err
 		}
 		if !fn(out) {
-			return nil
+			return ctx.Err()
 		}
 	}
 	return ctx.Err()
@@ -1074,6 +1090,10 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 			yield(gofastcore.Part{}, ErrClosed)
 			return
 		}
+		if err := f.prepare(ctx); err != nil {
+			yield(gofastcore.Part{}, err)
+			return
+		}
 		ctx, st := f.begin(ctx)
 		defer st.end()
 		var limit error
@@ -1106,7 +1126,9 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 			}
 			keep, cut := st.admit(out, w)
 			if keep {
-				st.finish(out)
+				if !st.finish(out) {
+					return false
+				}
 				last = out.part.Number
 			}
 			if cut {
@@ -1240,6 +1262,9 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := f.prepare(ctx); err != nil {
+		return nil, err
+	}
 	doc := gofastcore.New(f.Format())
 	doc.Source.Name, doc.Source.MIME, doc.Source.Size = f.name, f.mime(), f.size
 	doc.Parts = make([]gofastcore.Part, 0, f.hi-f.lo)
@@ -1293,7 +1318,9 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 		if !keep {
 			return false
 		}
-		st.finish(out)
+		if !st.finish(out) {
+			return false
+		}
 		last = out.part.Number
 		return win.push(out, emit) && !cut
 	})

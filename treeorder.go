@@ -283,6 +283,9 @@ func (s *structure) contentMap(n int64, el syntax.Value, list []syntax.Value) ma
 				}
 			}
 		})
+		if s.f.GaveUp() {
+			return nil // not kept
+		}
 		if s.contentAt == nil {
 			s.contentAt = map[int64]contentMemo{}
 		}

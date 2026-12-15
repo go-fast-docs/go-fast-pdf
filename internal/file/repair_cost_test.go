@@ -175,9 +175,9 @@ func TestScanIsStopped(t *testing.T) {
 	if _, err := OpenStop(data, Limits{}, "", nil, func() error { calls++; return nil }); err != nil || calls < 20000/64 {
 		t.Errorf("not given up: %v, asked %d times; want at least %d", err, calls, 20000/64)
 	}
-	// A file that needs no scan asks nothing.
+	// A file that needs no scan asks for each object that is read.
 	calls = 0
-	if _, err := OpenStop(doc(nil, "one").Bytes(), Limits{}, "", nil, func() error { calls++; return gaveUp }); err != nil || calls != 0 {
+	if _, err := OpenStop(doc(nil, "one").Bytes(), Limits{}, "", nil, func() error { calls++; return gaveUp }); err != gaveUp || calls != 1 {
 		t.Errorf("a file with its cross-reference data: %v, asked %d times", err, calls)
 	}
 }

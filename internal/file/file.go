@@ -448,7 +448,6 @@ func (f *File) forget() {
 	f.rec.mu.Lock()
 	f.rec.built.Store(false)
 	f.rec.index, f.rec.used = nil, nil
-	f.rec.objs.Clear()
 	f.rec.mu.Unlock()
 	f.stms.mu.Lock()
 	f.stms.stms, f.stms.order, f.stms.bytes, f.stms.recs = nil, nil, 0, nil
@@ -1005,6 +1004,8 @@ type faults struct {
 	// skipped: the places in its arrays and dictionaries where bytes
 	// that are no part of a value were read past (syntax.Parser.Skipped).
 	skipped int
+	// empty: it has no value, as "12 0 obj endobj", and is read as null.
+	empty bool
 	// short: in a file read by scanning, a string, an array or a
 	// dictionary of it is not closed where the next object begins, and
 	// it was read as far as there (parseBounded): it does not close
@@ -1241,16 +1242,27 @@ func (f *File) parseWhileXRef(offset int64, want int64) (_ syntax.Value, num int
 // keywordAt returns where the keyword obj of the header at offset is,
 // as the parser reads the header there.
 func (f *File) keywordAt(offset int64) (int64, bool) {
-	p := syntax.NewParser(f.data, int(offset), f.limits.MaxNesting)
-	for range 2 {
-		if v, err := p.Object(); err != nil || v.Kind != syntax.Int {
-			return 0, false
-		}
-	}
-	if kw, err := p.Object(); err != nil || kw.Kind != syntax.Keyword || !kw.Equal("obj") {
-		return 0, false
-	}
-	return int64(p.Pos()) - 3, true
+	_, _, pos, ok := f.parseHeader(f.data, offset)
+	return int64(pos) - 3, ok
+}
+
+// longHeader is how far the header of an object, "12 0 obj", is read with
+// the white space and the comments before and in it: a string or a comment
+// of a million bytes was read to its end for each entry that led into it.
+// An object whose header ends further on is found by a scan of the file.
+const longHeader = 4 << 10
+
+// parseHeader reads the header of an object at offset, within data, and
+// returns where it ends; ok is false when there is none.
+func (f *File) parseHeader(data []byte, offset int64) (num, gen int64, pos int, ok bool) {
+	near := data[:min(int64(len(data)), offset+longHeader)]
+	p := syntax.NewParser(near, int(offset), f.limits.MaxNesting)
+	n, err1 := p.Object()
+	g, err2 := p.Object()
+	kw, err3 := p.Object()
+	ok = err1 == nil && err2 == nil && err3 == nil && n.Kind == syntax.Int && g.Kind == syntax.Int &&
+		kw.Kind == syntax.Keyword && kw.Equal("obj") && (p.Pos() < len(near) || len(near) == len(data))
+	return n.N, g.N, p.Pos(), ok
 }
 
 // longObject is how far an object of a file read by its cross-reference
@@ -1309,37 +1321,36 @@ func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num
 	if offset < 0 || offset >= int64(len(f.data)) {
 		return syntax.Value{}, 0, faults{}, 0, 0, fmt.Errorf("offset %d is outside the file", offset)
 	}
-	p := syntax.NewParser(f.data[:end], int(offset), f.limits.MaxNesting)
+	num, gen, pos, ok := f.parseHeader(f.data[:end], offset)
+	p := syntax.NewParser(f.data[:end], pos, f.limits.MaxNesting)
 	if f.rebuilt || f.rec.scanned.Load() {
 		defer func() { f.rec.scan.parsed.Add(int64(p.Pos()) - offset) }()
 	}
-	n, err1 := p.Object()
-	gen, err2 := p.Object()
-	kw, err3 := p.Object()
-	if err1 != nil || err2 != nil || err3 != nil || n.Kind != syntax.Int || gen.Kind != syntax.Int ||
-		kw.Kind != syntax.Keyword || !kw.Equal("obj") {
-		return syntax.Value{}, 0, faults{}, p.Pos(), 0, fmt.Errorf("no object at offset %d", offset)
+	if !ok {
+		return syntax.Value{}, 0, faults{}, pos, 0, fmt.Errorf("no object at offset %d", offset)
 	}
-	if want >= 0 && n.N != want {
-		return syntax.Value{}, 0, faults{}, p.Pos(), 0, fmt.Errorf("offset %d holds object %d, not %d", offset, n.N, want)
+	if want >= 0 && num != want {
+		return syntax.Value{}, 0, faults{}, pos, 0, fmt.Errorf("offset %d holds object %d, not %d", offset, num, want)
 	}
-	keyword = p.Pos() - 3
+	keyword = pos - 3
 	p.Limit(f.maxElems())
 	p.Skipped, p.Unclosed = 0, false
 	v, err := p.Object()
-	num, found, pos = n.N, faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed}, p.Pos()
+	found, pos = faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed}, p.Pos()
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
+		found.empty = true
 		return syntax.Value{}, num, found, pos, keyword, nil // "N G obj endobj" and the like: null
 	}
 	if err != nil {
 		return syntax.Value{}, num, found, pos, keyword, err
 	}
 	if v.Kind == syntax.Keyword {
+		found.empty = true
 		return syntax.Value{}, num, found, pos, keyword, nil // endobj directly: null
 	}
 	if v.Kind == syntax.Dict {
 		if start, ok := syntax.StreamData(f.data, p.Pos()); ok {
-			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(n.N), Gen: generation(gen.N)}
+			v = syntax.Value{Kind: syntax.Stream, List: v.List, N: int64(start), Obj: uint32(num), Gen: generation(gen)}
 		}
 	}
 	return v, num, found, pos, keyword, nil
@@ -1349,6 +1360,14 @@ func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num
 // the specification says. An object that cannot be read is null too, and
 // the reason is recorded as a warning.
 func (f *File) Object(num int64) syntax.Value { return f.object(num, 0) }
+
+// Empty reports whether the file has object num with nothing in it, as
+// "12 0 obj endobj": it is read as null, as one that the file does not
+// have is.
+func (f *File) Empty(num int64) bool {
+	s, err := f.parseObject(num, 0)
+	return err == nil && s.empty
+}
 
 // objCell keeps an object as it was read (slot), and counts the times it
 // was parsed.
@@ -1369,8 +1388,7 @@ const keepAfter = 4
 // estimated size, 16 MiB by default. With what is kept as any object
 // is (ObjCacheBytes, and the object that passes it), the parsed objects
 // of a file weigh five times ObjCacheBytes at most, and one object
-// (weigh: the bytes of strings are not in it, nor values nested more
-// than 64 deep). An object parsed for the keepAfter-th time that would
+// (objSlot.weigh). An object parsed for the keepAfter-th time that would
 // pass it is kept as any other, and parsed again when it is let go, as
 // before keepAfter: that takes a file whose objects needed again and
 // again weigh more than 16 MiB parsed. The nodes of a number tree that
@@ -1397,9 +1415,10 @@ func (f *File) pin(w int64) bool {
 // found wrong with it, which each view that reads it notes again (nil
 // for nothing).
 type objSlot struct {
-	v    syntax.Value
-	stm  int64
-	note *Record
+	v     syntax.Value
+	stm   int64
+	note  *Record
+	empty bool // the object is there and has no value (Empty)
 }
 
 func (f *File) object(num int64, depth int) syntax.Value {
@@ -1409,7 +1428,7 @@ func (f *File) object(num int64, depth int) syntax.Value {
 // slot returns object num as it is kept, or as it is parsed now, which f
 // does not note yet (read); nil for one that f cannot read.
 func (f *File) slot(num int64, depth int) *objSlot {
-	if num <= 0 || depth > 8 {
+	if num <= 0 || depth > 8 || f.stoppedNow() {
 		return nil
 	}
 	var cell *objCell
@@ -1424,10 +1443,17 @@ func (f *File) slot(num int64, depth int) *objSlot {
 			cell = &f.objs[num]
 		}
 	} else if _, ok := f.far[num]; !ok {
-		// Beyond what the cross-reference data covers.
-		// Not kept here; and null when the reading was given up.
-		s, _, _ := f.recovered(num, depth)
-		return s
+		// Beyond what the cross-reference data covers: an object that
+		// only a scan of the file finds, or none, which is not kept.
+		c, known := f.farCells.Load(num)
+		if !known {
+			s, ok, _ := f.recovered(num, depth)
+			if ok && f.objs != nil {
+				f.farCells.LoadOrStore(num, &objCell{})
+			}
+			return s
+		}
+		cell, far = c.(*objCell), true
 	} else if f.objs != nil {
 		c, _ := f.farCells.LoadOrStore(num, &objCell{})
 		cell, far = c.(*objCell), true
@@ -1460,7 +1486,7 @@ func (f *File) slot(num int64, depth int) *objSlot {
 	// as often as what is kept is, is parsed keepAfter times at most,
 	// however many pages there are.
 	if cell.parses.Add(1) >= keepAfter {
-		if w := weigh(&s.v, 0); f.pin(w) {
+		if w := s.weigh(); f.pin(w) {
 			if !cell.slot.CompareAndSwap(nil, s) {
 				f.pinned.Add(-w) // another reader kept it first
 			}
@@ -1478,7 +1504,7 @@ func (f *File) slot(num int64, depth int) *objSlot {
 		// several for each, and they are not needed once the page is read.
 		// When the budget is used up everything is let go; what is still
 		// wanted is parsed again.
-		if f.kept.Add(weigh(&s.v, 0)) > f.limits.ObjCacheBytes && f.letGo.CompareAndSwap(false, true) {
+		if f.kept.Add(s.weigh()) > f.limits.ObjCacheBytes && f.letGo.CompareAndSwap(false, true) {
 			f.filledMu.Lock()
 			nums := f.filled
 			f.filled = make([]int64, 0, len(nums))
@@ -1522,7 +1548,7 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 		}
 	case entryCompressed:
 		s.v, what, err = f.fromObjStm(e.off, num, int(e.idx), depth)
-		if errors.Is(err, errObjStmSpent) {
+		if errors.Is(err, errObjStmSpent) || isGivenUp(err) {
 			return nil, err
 		}
 		s.stm = e.off
@@ -1542,7 +1568,7 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 				// The object stream the table names was read for it.
 				n.stms = []int64{s.stm}
 			}
-			return &objSlot{v: rs.v, stm: rs.stm, note: n}, nil
+			return &objSlot{v: rs.v, stm: rs.stm, note: n, empty: rs.empty}, nil
 		}
 	}
 	if err != nil {
@@ -1555,6 +1581,7 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 		s.note = &Record{warns: warns}
 		what.note(s.note, num)
 	}
+	s.empty = what.empty
 	return s, nil
 }
 
@@ -1597,23 +1624,29 @@ func (f *File) stmObj(key int64) int64 {
 	return key
 }
 
-// weigh estimates the memory a parsed object takes.
-func weigh(v *syntax.Value, depth int) int64 {
-	return values(v, depth) * int64(unsafe.Sizeof(*v))
+// weigh estimates the memory an object that is kept takes: its values, the
+// bytes of its names and strings, copies or not (one written with an escape
+// is), and what was found wrong with it.
+func (s *objSlot) weigh() int64 {
+	values, data := count(&s.v)
+	if s.note != nil {
+		data += 512
+	}
+	return values*int64(unsafe.Sizeof(s.v)) + data
 }
 
-// values counts the values an object is made of.
-func values(v *syntax.Value, depth int) int64 {
-	n := int64(1 + len(v.List))
-	if depth > 64 {
-		return n
-	}
+// count counts the values of an object, at any depth (it is nested no
+// deeper than Limits.MaxNesting), and the bytes of its names and strings.
+func count(v *syntax.Value) (values, data int64) {
+	values, data = 1, int64(len(v.Data))
 	for i := range v.List {
+		n, b := int64(1), int64(len(v.List[i].Data))
 		if len(v.List[i].List) > 0 {
-			n += values(&v.List[i], depth+1) - 1
+			n, b = count(&v.List[i])
 		}
+		values, data = values+n, data+b
 	}
-	return n
+	return values, data
 }
 
 // decryptObject decrypts the strings of an object read from the file

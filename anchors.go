@@ -68,9 +68,14 @@ func (d *destinations) named(part int) []named {
 	if d == nil {
 		return nil
 	}
-	d.namedOnce.Do(func() {
+	d.namedOnce.Do(func() bool {
+		d.byPart = nil
 		d.namedRec = d.f.Record(func(f *file.File) { d.on(f).readNamed() })
+		return !d.f.GaveUp()
 	})
+	if d.f.GaveUp() {
+		return nil // another reader may be reading them now
+	}
 	d.f.Use(d.namedRec)
 	return d.byPart[part]
 }
@@ -78,6 +83,12 @@ func (d *destinations) named(part int) []named {
 func (d *destinations) readNamed() {
 	f := d.f
 	seen := map[string]bool{}
+	var taken int
+	defer func() {
+		if !f.GaveUp() {
+			d.rm.add(taken)
+		}
+	}()
 	// controls is the number of control characters removed from the
 	// name, counted when the name is kept.
 	add := func(name string, controls int64, dest syntax.Value) {
@@ -97,7 +108,7 @@ func (d *destinations) readNamed() {
 			d.byPart = map[int][]named{}
 		}
 		d.byPart[at.part] = append(d.byPart[at.part], named{name: name, x: at.x, y: at.y})
-		d.rm.add(int(controls))
+		taken += int(controls)
 	}
 	walkTree(f, d.tree, "Names", func(key, val syntax.Value) bool {
 		var rm removed

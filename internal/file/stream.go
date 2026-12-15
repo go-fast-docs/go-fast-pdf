@@ -691,6 +691,9 @@ func (f *File) loadObjStm(key int64, depth int, get func(*File) syntax.Value) (*
 		n, _ = v.resolve(stm.Get("N"), depth+1).Integer()
 		first, _ = v.resolve(stm.Get("First"), depth+1).Integer()
 	})
+	if f.GaveUp() {
+		return nil, nil, errNotRead
+	}
 	if rec == nil {
 		rec = &stmRec{obj: obj, size: int64(len(data)), fx: fx}
 		if err == ErrTruncated {
@@ -813,10 +816,32 @@ func (s *objStm) object(f *File, num int64, idx int) (_ syntax.Value, found faul
 	p.Limit(f.maxElems())
 	v, err := p.Object()
 	found.cut, found.skipped = p.Cut, p.Skipped
+	detach(&v)
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
+		found.empty = true
 		return syntax.Value{}, found, nil
 	}
 	return v, found, err
+}
+
+// detach gives an object that was just parsed from an object stream names and
+// strings of its own, also the empty ones: kept, it does not keep the stream.
+func detach(v *syntax.Value) {
+	_, n := count(v)
+	move(v, make([]byte, 0, n))
+}
+
+func move(v *syntax.Value, own []byte) []byte {
+	if v.Data != nil {
+		own = append(own, v.Data...)
+		v.Data = own[len(own)-len(v.Data) : len(own) : len(own)]
+	}
+	for i := range v.List {
+		if e := &v.List[i]; e.Data != nil || len(e.List) > 0 {
+			own = move(e, own)
+		}
+	}
+	return own
 }
 
 // movedInStm is the warning of objects that their object stream has at

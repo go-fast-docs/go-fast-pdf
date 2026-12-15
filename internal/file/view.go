@@ -116,10 +116,17 @@ func (f *File) Over() bool { return f.log != nil && f.log.full }
 // Record reads with fn through a view of its own, and returns what the
 // reading used and found, for Use: nil for nothing. It is how what is
 // read once and kept for many pages is read: its result is the same
-// whoever reads it.
+// whoever reads it. What was read is kept only if the reading was not
+// given up (GaveUp): f has given up with it.
 func (f *File) Record(fn func(*File)) *Record {
 	v := f.View()
+	if f.log != nil {
+		v.log.stop = f.log.stop
+	}
 	fn(v)
+	if v.log.gaveUp && f.log != nil {
+		f.log.gaveUp = true
+	}
 	return v.log.record()
 }
 
