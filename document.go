@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -824,11 +826,44 @@ type attachment struct {
 	at, n int64
 }
 
+// childKey is a private key of the caller's (Options.Keys) as a child
+// extractor is given it: a panic of its methods is raised again as a
+// childKeyPanic, which child knows for the caller's.
+type childKey struct{ k crypto.Decrypter }
+
+// childKeyPanic is the value of a panic of a childKey: value is what the
+// key raised.
+type childKeyPanic struct{ value any }
+
+func (c childKey) Public() crypto.PublicKey {
+	defer markKeyPanic()
+	return c.k.Public()
+}
+
+func (c childKey) Decrypt(r io.Reader, msg []byte, opts crypto.DecrypterOpts) ([]byte, error) {
+	defer markKeyPanic()
+	return c.k.Decrypt(r, msg, opts)
+}
+
+// markKeyPanic, deferred in a method of a childKey, marks a panic of it.
+func markKeyPanic() {
+	if r := recover(); r != nil {
+		panic(childKeyPanic{r})
+	}
+}
+
 // child makes the child document of one attached file. The file's data
 // is decoded only when there is a child extractor to give it to.
 func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Document) {
 	defer func() {
 		if r := recover(); r != nil {
+			if k, ok := r.(childKeyPanic); ok {
+				// A private key of the caller's panicked while the child
+				// was opened with it (Options.Keys): no defect of either
+				// document, and handed on as the key raised it, as for
+				// the document itself (openBytes).
+				panic(k.value)
+			}
 			// A panic in reading the file or in extracting it: the child
 			// is listed as one that failed (internalError).
 			doc = gofastcore.New("")
@@ -874,6 +909,18 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 	}
 
 	opts := &st.f.opts
+	if len(opts.Keys) > 0 {
+		// The child extractor is given the caller's keys marked, so that
+		// a panic of one of them that comes back out of the child
+		// extractor is known here for the caller's. (A child extractor
+		// that recovers panics itself keeps what it made of one.)
+		marked := *opts
+		marked.Keys = make([]crypto.Decrypter, len(opts.Keys))
+		for i, k := range opts.Keys {
+			marked.Keys[i] = childKey{k}
+		}
+		opts = &marked
+	}
 	if why := f.UnopenedAttached(stream); why != nil {
 		// The file encrypts its attached files, and no password or key
 		// opened it. The file is listed, as an embedded document that

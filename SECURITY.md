@@ -37,7 +37,8 @@ The library
     XPS document): the file is refused with `ErrMalformed`, and the error says "internal error". A panic of
     a private key that the caller gave to open a file (`Options.Keys`: a `crypto.Decrypter` can be a token
     or a service) is not one of the library and nothing wrong with the file: it reaches the caller with the
-    value the key raised.
+    value the key raised, also where the key was given to the extractor of an attached file and panicked
+    there.
 
   Outside them runs what reads only blocks already made: the comparison of pages for running headers and
   footers, headings and lists. The fuzz targets fail on "internal error", in a warning or in the error of
