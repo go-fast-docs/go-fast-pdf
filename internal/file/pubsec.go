@@ -217,17 +217,25 @@ func openEnvelopes(recipients [][]byte, keys []crypto.Decrypter) (seed []byte, w
 	if len(keys) == 0 {
 		return nil, 0, fmt.Errorf("%w: the file is encrypted for a certificate", gofastcore.ErrKeyRequired)
 	}
-	var unsupported error
+	// An envelope that is malformed, or of what is not supported, does
+	// not stop the others from being tried; when none opens, that is the
+	// error.
+	var malformed, unsupported error
 	for _, r := range recipients {
 		for i, key := range keys {
 			seed, err := openEnvelope(r, key)
 			switch {
 			case err == nil:
 				return seed, i, nil
+			case errors.Is(err, gofastcore.ErrMalformed):
+				malformed = err
 			case errors.Is(err, gofastcore.ErrUnsupported):
 				unsupported = err
 			}
 		}
+	}
+	if malformed != nil {
+		return nil, 0, malformed
 	}
 	if unsupported != nil {
 		return nil, 0, unsupported
@@ -431,14 +439,18 @@ func oaepOptions(params asn1.RawValue) (*rsa.OAEPOptions, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: RSA-OAEP parameters", gofastcore.ErrMalformed)
 	}
+	// A hash that is given and names no algorithm is a fault of the
+	// file, said before the key is asked: a key that is no
+	// *rsa.PrivateKey may ask the hash for what it computes, and hash 0
+	// panics there, in the caller's key.
 	hashOf := func(der []byte) (crypto.Hash, error) {
 		alg, err := sequence(der)
 		if err != nil || len(alg) == 0 {
-			return 0, err
+			return 0, fmt.Errorf("%w: RSA-OAEP parameters name no hash algorithm", gofastcore.ErrMalformed)
 		}
 		var oid asn1.ObjectIdentifier
 		if _, err := asn1.Unmarshal(alg[0].FullBytes, &oid); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w: RSA-OAEP parameters name no hash algorithm", gofastcore.ErrMalformed)
 		}
 		switch {
 		case oid.Equal(oidSHA1):
