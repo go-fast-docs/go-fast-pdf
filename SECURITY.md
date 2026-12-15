@@ -156,7 +156,9 @@ hostile file gains by it too: one of 100 MB may have 1.87 GB (1.75 GiB) decoded,
 dearest content tried, pages of text in tables with ruled lines, all drawn from one stream of 39 KB, takes
 1.37, 2.74 and 5.14 seconds of processor time for 32, 64 and 128 MiB decoded, so about 70 seconds for 1.87 GB if it goes
 on so (about 40 for 1 GiB), shared by the cores. The dearest pictures tried, CCITT fax 8 pixels wide that
-changes colour at every pixel, take 33 seconds for 1 GiB, with `ImagesData` alone, and the cores do not share it. A service that reads files from strangers sets both limits
+changes colour at every pixel, take 33 seconds for 1 GiB, with `ImagesData` alone, and the cores do not share it. The PNG data made of the pictures is
+held in the document and can be somewhat more than the limit: pictures 8 pixels wide of 1 bit, filled with noise,
+hold 82 MB under a limit of 64 MiB. A service that reads files from strangers sets both limits
 itself, beside the deadline.
 
 Limits of `gofastcore.Limits`, set through `Options.Limits`:
@@ -243,8 +245,9 @@ handed on: at most three for each worker, each of at most 16 MiB of text.
 its size and identifier. A file can draw one small image a hundred thousand times on every page with a
 few bytes of content for each. So every block takes 128 bytes from `MaxTextBytes` beyond its text, about
 what a block takes written down (the documents of 3,150 real files write 157 bytes a block). Under a
-limit of 256 MiB, the default for a small file, a document has at most two million blocks, and it holds at most about five times the
-limit in memory (an image block was measured at 662 bytes). The largest real document met so far, 21
+limit of 256 MiB, the default for a small file, a document has at most two million blocks, and it holds about five times the
+limit in memory (an image block was measured at 662 bytes), and with `ImagesData`, whose blocks hold the data of
+small inline pictures too, up to 16 times. The largest real document met so far, 21
 pages that draw 271,808 images, takes an eighth of 256 MiB. The default grows with the size of the file
 (8 bytes for each of its bytes), so a service that reads files from strangers sets `MaxTextBytes` itself.
 
