@@ -334,7 +334,11 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
 - **Dates** - a date of the document information, the metadata packet or an XPS document's core properties
   that is not a date that can be read is kept as written in `Metadata.Extra`, under the name of its entry
   in lower case (`creationdate`, `moddate`; `createdate`, `modifydate`; `created`, `modified`), with
-  `input.repaired`
+  `input.repaired`. When an XPS document was last printed (`cp:lastPrinted`) is in
+  `Metadata.Extra["printed"]`, go-fast-rtf's key for it, as the file writes it (`2026-03-01T09:21:44Z`);
+  one that is not a date that can be read is there as written too, with the same warning. The core
+  properties' `dc:identifier` is in `Metadata.Extra["identifier"]`, go-fast-html's key for an e-book's;
+  their `cp:version` is not read
 - **Trees repaired are said** - page labels out of the order of the pages are read for the pages they
   name; a page tree that leads back to itself, lists a page again or has a `/Count` that is not its
   pages, and an outline that leads back to an entry, are read as written: each says so with
@@ -419,7 +423,32 @@ command take one as they take a PDF file. What a file is, is told by its content
   that what is left lists, and of those the parts it holds; an archive cut before the part that lists
   its documents, which writers often store last, or one without it, has for its documents the
   FixedDocument parts it holds (by their content type, or named `.fdoc`), read in the order it stores
-  them, and says so (`input.stream_damaged`); one with none that lists a page is refused. A package without
+  them, and says so (`input.stream_damaged`); one with none that lists a page is refused. A package whose
+  list of documents is read to its end and leads to no fixed document that it holds (empty, naming none,
+  or naming only parts that are not there), or is of another kind, has the FixedDocument parts it holds
+  for its documents in the same way, and says so (`input.repaired`). A package whose
+  relationships (`_rels/.rels`) do not lead to the part that lists its documents (an archive cut before
+  them, which writers often store last too, a package without them, or relationships that break off or name
+  no fixed representation) is read by that part all the same, found by its content type, else by its name
+  (`.fdseq`), else by the FixedDocument parts as above, and says which (`input.repaired`); its core
+  properties, which the relationships name too, are found the same way, by their content type, else by
+  their name (`.psmdcp`), and read, the document saying how they were found (when several parts have the
+  type or the name, nothing says which holds them: none is read, and that is said), and it is OpenXPS when
+  the first list read declares that namespace. Relationships that are whole, name no fixed representation
+  and no part of an XPS document, and name the main part of a document of another kind (an Office
+  document, a Visio drawing, a 3MF model, a NuGet package's manifest), by the type of a relationship or by
+  the content type of the part they lead to, say what the package is: it is not read by the names of its
+  parts. A relationship of any other type (core or extended properties, a thumbnail, signatures, a type
+  that nothing knows) says nothing of what the package is. Relationship types are compared in small
+  letters, without white space or a slash after them and with http for https; a fixed representation
+  named so is read, and that is said (`input.repaired`). A part that lists documents or pages
+  and has the root element of one, in the namespace of XPS, says that the package is an XPS document: with
+  no page it is a malformed one, and a list that breaks off is the error, with its place. A zip archive in which no document is found that way, and that is
+  no PDF file either, is refused as a zip archive that holds no XPS document (`ErrUnsupported`;
+  `ErrMalformed` when the archive is cut short), not as a PDF file, the message saying what is the case
+  (no relationships part, relationships that name no fixed representation, the main part of another kind
+  of document, a part that the relationships lead to with the content type of one, or parts named as those of a
+  document that lead to no page). A package without
   a table of content types is read by what leads to its parts and by their names, and says so
   (`input.repaired`, as go-fast-ooxml does). A list of documents
   or of pages that breaks off gives what it names before the break, and the sound documents are read; a
@@ -429,7 +458,10 @@ command take one as they take a PDF file. What a file is, is told by its content
   declaration in any part, the table of content types and the relationships included, is passed over,
   nothing it declares read (`input.repaired` says so); text in a font
   the package lacks is still read (`xps.font_unreadable`); an encrypted package (rights management)
-  is refused with what it is
+  is refused with what it is, and so is a package with an encrypted zip member that the document is not
+  read without, its table of content types, its relationships or a list of its documents or pages
+  (`ErrUnsupported`, as go-fast-ooxml refuses an Office package with one; zip encryption is not read); a
+  page that is an encrypted member is a part that failed, and the other pages are read
 - **Not read** - print tickets and thumbnails (printer settings, and a picture of a page); the signer,
   date and place of a signature definition; digital signatures; `.dwfx` and OpenXPS 3D. Neither XPS nor
   OpenXPS has audio, video or a model of its own, so an XPS document raises no `input.unread_content`

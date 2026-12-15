@@ -3,6 +3,7 @@ package xps
 import (
 	"hash/maphash"
 	"strings"
+	"sync/atomic"
 
 	"github.com/go-fast-docs/go-fast-core/opc"
 	"github.com/go-fast-docs/go-fast-core/xmlscan"
@@ -86,7 +87,11 @@ type Grid struct{ Rows, Cols int32 }
 // the story fragments break off, and relsDamaged when the relationships
 // of the page do before they name them; a cut by the limit on
 // decompressed bytes is neither, but marks the page spent (scan).
-func (d *Document) marks(name string, s *xmlscan.Scanner, info *PageInfo) (m *Marks, damaged, relsDamaged bool) {
+//
+// stop, when it is not nil, is looked at as the fragments are read: once
+// it holds true they are read no further and the page has none, as it is
+// then abandoned (extract.Options.Stop).
+func (d *Document) marks(name string, s *xmlscan.Scanner, info *PageInfo, stop *atomic.Bool) (m *Marks, damaged, relsDamaged bool) {
 	if d.noFragments {
 		return nil, false, false // no part of the package is one: most have none
 	}
@@ -132,7 +137,7 @@ func (d *Document) marks(name string, s *xmlscan.Scanner, info *PageInfo) (m *Ma
 		return nil, !limitCut(err), relsDamaged
 	}
 	defer closer.Close()
-	f := fragments{s: s, part: part, doctypes: &info.Doctypes, m: &Marks{Names: map[string]int32{}}}
+	f := fragments{s: s, part: part, doctypes: &info.Doctypes, m: &Marks{Names: map[string]int32{}}, stop: stop}
 	for {
 		k := f.next()
 		if k == xmlscan.EOF {
@@ -153,6 +158,9 @@ func (d *Document) marks(name string, s *xmlscan.Scanner, info *PageInfo) (m *Ma
 		f.kind = kind
 		f.children(scope{cell: -1}, 0)
 	}
+	if f.stopped {
+		return nil, false, relsDamaged
+	}
 	info.MarksCut, info.CellsCut = f.marksCut, f.cellsCut
 	err = s.Err()
 	damaged = err != nil && !limitCut(err)
@@ -169,7 +177,7 @@ type fragments struct {
 	// part is the name of the part, and doctypes where the document type
 	// declarations passed over in it are noted (next).
 	part     string
-	doctypes *[]Place
+	doctypes *Doctypes
 	m        *Marks
 	kind     uint8
 	// What has been numbered so far.
@@ -185,7 +193,19 @@ type fragments struct {
 	marksCut, cellsCut int
 	cutNames           map[uint64]bool
 	seed               maphash.Seed
+	// stop is looked at every stopEvery tokens (next); stopped is set
+	// once it held true, and the part then reads as ended. tokens counts
+	// the tokens read.
+	stop    *atomic.Bool
+	stopped bool
+	tokens  int
+	// placed counts the cells that grids looked at.
+	placed int
 }
+
+// stopEvery is how many tokens of story fragments are read between two
+// looks at whether the page was called off.
+const stopEvery = 1024
 
 // scope is what an element is in.
 type scope struct {
@@ -333,35 +353,35 @@ func (f *fragments) rowGroup(in scope, depth int, rows *int32) {
 
 // grids places the cells of each table in its grid, as an HTML table is
 // laid out: each cell takes the first column of its row that no cell
-// above it still covers.
+// above it still covers. The cells are looked at once: those of a table
+// are together, row by row, and the tables in their order (a table in a
+// cell is no table of its own), so a cell of another table begins that
+// table.
 func (f *fragments) grids() {
 	m := f.m
-	for t := range m.Tables {
-		// The cells of the table are together, row by row.
-		var covered []int32 // by column: the row up to which it is covered
-		row := int32(-1)
-		col := int32(0)
-		for i := range m.Cells {
-			c := &m.Cells[i]
-			if int(c.Table) != t {
-				continue
-			}
-			if r := f.cellRow[i]; r != row {
-				row, col = r, 0
-			}
-			for int(col) < len(covered) && covered[col] >= row {
-				col++
-			}
-			c.Row, c.Col = row, col
-			for k := col; k < col+c.Cols; k++ {
-				for int(k) >= len(covered) {
-					covered = append(covered, -1)
-				}
-				covered[k] = row + c.Rows - 1
-			}
-			col += c.Cols
-			m.Tables[t].Rows = max(m.Tables[t].Rows, row+1)
-			m.Tables[t].Cols = max(m.Tables[t].Cols, col)
+	var covered []int32 // by column: the row up to which it is covered
+	table, row, col := int32(-1), int32(-1), int32(0)
+	for i := range m.Cells {
+		f.placed++
+		c := &m.Cells[i]
+		if c.Table != table {
+			table, covered, row, col = c.Table, covered[:0], -1, 0
 		}
+		if r := f.cellRow[i]; r != row {
+			row, col = r, 0
+		}
+		for int(col) < len(covered) && covered[col] >= row {
+			col++
+		}
+		c.Row, c.Col = row, col
+		for k := col; k < col+c.Cols; k++ {
+			for int(k) >= len(covered) {
+				covered = append(covered, -1)
+			}
+			covered[k] = row + c.Rows - 1
+		}
+		col += c.Cols
+		m.Tables[table].Rows = max(m.Tables[table].Rows, row+1)
+		m.Tables[table].Cols = max(m.Tables[table].Cols, col)
 	}
 }

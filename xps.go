@@ -44,11 +44,21 @@ const WarnFontUnreadable = xps.WarnFontUnreadable
 
 var compoundSignature = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 
+// noFixedError is the error of a zip archive in which no XPS document is
+// found. Such an input is still read as a PDF file, which may have a zip
+// archive around it or before it; when it is none either, this is its
+// error, and not what a PDF file lacks.
+type noFixedError struct{ err error }
+
+func (e *noFixedError) Error() string { return e.err.Error() }
+func (e *noFixedError) Unwrap() error { return e.err }
+
 // openFixed opens data when it is an XPS or OpenXPS document. It returns
-// nil and no error for anything else, which is then read as a PDF file;
-// and an error for an XPS document that cannot be read, or for the
-// envelope that holds an encrypted package, which an XPS document under
-// rights management is in.
+// nil and no error for what is no zip archive, which is then read as a
+// PDF file; a noFixedError for a zip archive that holds no XPS document
+// (OpenBytes); and another error for an XPS document that cannot be
+// read, or for the envelope that holds an encrypted package, which an
+// XPS document under rights management is in.
 func openFixed(data []byte, budget int64) (*xps.Document, error) {
 	switch {
 	case bytes.HasPrefix(data, compoundSignature):
@@ -65,15 +75,45 @@ func openFixed(data []byte, budget int64) (*xps.Document, error) {
 		return nil, nil
 	case bytes.HasPrefix(data, []byte("PK")):
 		d, err := xps.Open(bytes.NewReader(data), int64(len(data)), xps.Limits{MaxDecodedBytes: budget})
-		if errors.Is(err, xps.ErrNotXPS) {
+		switch {
+		case errors.Is(err, xps.ErrNotXPS):
 			return nil, nil
-		}
-		if err != nil {
+		case errors.Is(err, xps.ErrNoDocument):
+			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that holds no XPS document: %s",
+				gofastcore.ErrUnsupported, noDocument(err))}
+		case errors.Is(err, xps.ErrNothingLeft):
+			return nil, &noFixedError{fmt.Errorf("gofastpdf: %w: the input is a zip archive that is cut short or damaged, and what is left of it holds no XPS document: no relationships that name a fixed representation, no part that lists documents and no fixed document",
+				gofastcore.ErrMalformed)}
+		case err != nil:
 			return nil, fmt.Errorf("gofastpdf: %w", err)
 		}
 		return d, nil
 	}
 	return nil, nil
+}
+
+// noDocument says what is the case in a zip archive that holds no XPS
+// document (xps.ErrNoDocument): what its relationships are, and what
+// was looked for in their place.
+func noDocument(err error) string {
+	var e *xps.NoDocumentError
+	errors.As(err, &e)
+	if e == nil {
+		e = &xps.NoDocumentError{Rels: xps.RelsSilent}
+	}
+	rels := map[string]string{
+		xps.RelsMissing:   "it has no relationships part (_rels/.rels)",
+		xps.RelsSilent:    "its relationships (_rels/.rels) name no fixed representation",
+		xps.RelsOther:     "its relationships (_rels/.rels) name no fixed representation, and name the main part of a document of another kind",
+		xps.RelsElsewhere: "its relationships (_rels/.rels) name no fixed representation, and lead to a part that it holds with the content type of the main part of a document of another kind; what it has that is named or typed as a list of documents or as a fixed document is not read in the place of that",
+	}[e.Rels]
+	switch {
+	case e.Rels == xps.RelsOther, e.Rels == xps.RelsElsewhere:
+		return rels
+	case e.NoPage:
+		return rels + ", and what it has that is named or typed as a list of documents or as a fixed document leads to no page"
+	}
+	return rels + ", and it has no part that lists documents and no fixed document"
 }
 
 // Format returns the name of the file's format, as Source.Format has
@@ -148,8 +188,18 @@ func (f *File) describeFixed() {
 		md.Keywords = []string{k}
 	}
 	md.Created, md.Modified = f.fixedDate(md, p.Created, "created"), f.fixedDate(md, p.Modified, "modified")
+	// When the document was last printed is kept as the file writes it,
+	// under the key go-fast-rtf gives an RTF file's \printim, and the
+	// identifier under the key go-fast-html gives an e-book's
+	// dc:identifier, as go-fast-ooxml keeps an Office document's. A
+	// value that is not a date that can be read is kept as written too,
+	// and the document says so, as of the other dates (fixedWarnings).
+	printed := strings.TrimSpace(val(p.LastPrinted))
+	if printed != "" && packageTime(p.LastPrinted).IsZero() {
+		f.fixedBadDates = append(f.fixedBadDates, "printed")
+	}
 	for _, e := range [][2]string{{"description", p.Description}, {"last_modified_by", p.LastModifiedBy}, {"revision", p.Revision},
-		{"category", p.Category}, {"content_status", p.ContentStatus}} {
+		{"category", p.Category}, {"content_status", p.ContentStatus}, {"printed", printed}, {"identifier", p.Identifier}} {
 		if v := val(e[1]); v != "" {
 			if md.Extra == nil {
 				md.Extra = map[string]string{}
@@ -246,10 +296,15 @@ func (f *File) fixedDate(md *gofastcore.Metadata, s, key string) time.Time {
 	return time.Time{}
 }
 
+// doctypeCounts counts the document type declarations with an internal
+// subset passed over in the parts of an XPS document, by part: those of
+// a part that several pages share count once (xps.Doctypes).
+type doctypeCounts = xps.Doctypes
+
 // fixedWarnings returns the warnings of an XPS document as a whole.
 // doctypes are the document type declarations passed over in the parts
 // read for its pages.
-func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofastcore.Warning {
+func (f *File) fixedWarnings(outside xps.Externals, doctypes doctypeCounts) []gofastcore.Warning {
 	var ws []gofastcore.Warning
 	add := func(severity gofastcore.Severity, code, message string) {
 		ws = append(ws, gofastcore.Warning{Code: code, Severity: severity, Message: cleanString(message)})
@@ -268,6 +323,38 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 	if !pkg.Typed() {
 		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo,
 			"the package has no table of content types ([Content_Types].xml); its parts were read by the relationships and references that lead to them and by their names")
+	}
+	// A fixed representation named by a type written otherwise than the
+	// format has it.
+	if f.x.LooseType {
+		ws = repaired(ws, "the relationships of the package (_rels/.rels) name the fixed representation by a type written otherwise than the format has it (in other letters, with https, or with white space or a slash after it); it was read as that type")
+	}
+	// A package whose relationships do not lead to the part that lists
+	// its documents: how that part was found, or that there is none.
+	if by := f.x.StartBy; by != "" {
+		why := map[string]string{
+			xps.RelsMissing: "the package has no relationships part (_rels/.rels), which names the part that lists its documents",
+			xps.RelsUnread:  "the relationships of the package (_rels/.rels), which name the part that lists its documents, cannot be read to their end and name no such part before the damage",
+			xps.RelsSilent:  "the relationships of the package (_rels/.rels) name no part that lists its documents (no fixed representation)",
+		}[f.x.Rels]
+		how := map[string]string{
+			xps.StartByType: "that part was found by its content type",
+			xps.StartByName: "that part was found by its name (.fdseq)",
+			xps.StartNone:   "the archive has no part of that content type or named .fdseq either",
+		}[by]
+		// The core properties, which the relationships name too: found
+		// as that part was, when the package has them.
+		switch f.x.CoreBy {
+		case xps.CoreByType:
+			how += "; the core properties were found by their content type"
+		case xps.CoreByName:
+			how += "; the core properties were found by their name (.psmdcp)"
+		case xps.CoreSeveral:
+			how += fmt.Sprintf("; %d parts have the content type or the name of the core properties, and nothing says which of them holds them: they are not read", f.x.CoreSeveral)
+		}
+		ws = repaired(ws, why+"; "+how)
+	} else if f.x.Rels == xps.RelsUnread {
+		damage("the relationships of the package (_rels/.rels) cannot be read to their end; what they name after the damage is not read")
 	}
 	if n := pkg.Ambiguous(); n > 0 {
 		add(gofastcore.SeverityWarning, gofastcore.WarnInputAmbiguous,
@@ -324,7 +411,11 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 			gofastcore.DecodeLimitMessage("the core properties of the document are read as far as the limit goes; the properties after that are not read"))
 	}
 	for _, key := range f.fixedBadDates {
-		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo, dateMessage("the dcterms:"+key+" of the core properties", key))
+		what := "the dcterms:" + key + " of the core properties"
+		if key == "printed" {
+			what = "the cp:lastPrinted of the core properties"
+		}
+		ws = merged(ws, gofastcore.WarnInputRepaired, gofastcore.SeverityInfo, dateMessage(what, key))
 	}
 	if n := f.fixedPropsCut; n == 1 {
 		add(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf("1 core property is longer than %d bytes and is cut there", xps.MaxPropertyBytes))
@@ -367,22 +458,14 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 	// belong to no page, in the document's one input.repaired warning
 	// (core's rule: a shared code once per document).
 	all := maps.Clone(doctypes)
-	for _, p := range f.x.Doctypes() {
-		all.add(place{part: p.Part, obj: p.Offset}, struct{}{})
-	}
+	all.Merge(f.x.Doctypes())
 	// Those the package passed over in the parts it reads itself, its
 	// table of content types and relationships, each part once: a part
 	// the reader read too (one a made-up package names as a page) counts
 	// with the most either reading counted.
-	n := len(all)
+	n := all.Total()
 	for part, k := range f.x.PackageDoctypes() {
-		own := 0
-		for p := range all {
-			if p.part == part {
-				own++
-			}
-		}
-		n += max(k-own, 0)
+		n += max(k-all[part].N, 0)
 	}
 	if msg := xmlscan.InternalSubsetMessage(n); msg != "" {
 		ws = repaired(ws, msg)
@@ -402,6 +485,17 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 		damage(
 			"the part that lists the documents of the sequence cannot be read to its end; the documents it names after the damage are not read")
 	}
+	if f.x.SequenceUnused {
+		why := "leads to no fixed document that the package holds"
+		if f.x.SequenceOther {
+			why = "is not a FixedDocumentSequence"
+		}
+		if n := len(f.x.Docs); n == 1 {
+			ws = repaired(ws, "the part that lists the documents of the sequence "+why+"; the 1 fixed document found in the archive is read in its place")
+		} else {
+			ws = repaired(ws, fmt.Sprintf("the part that lists the documents of the sequence %s; the %d fixed documents found in the archive are read in its place, in the order it stores them", why, n))
+		}
+	}
 	if f.x.SequenceMissing {
 		if n := len(f.x.Docs); n == 1 {
 			damage(
@@ -418,7 +512,7 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 		damage(
 			fmt.Sprintf("the lists of pages of %d fixed documents cannot be read to their end; the pages they name after the damage are not read", n))
 	}
-	if n := f.x.DocsCut; n > 0 && f.x.SequenceMissing {
+	if n := f.x.DocsCut; n > 0 && (f.x.SequenceMissing || f.x.SequenceUnused) {
 		add(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("the archive holds %d fixed documents more than the %d that are read; their pages are not read", n, len(f.x.Docs)))
 	} else if n > 0 {
@@ -436,8 +530,14 @@ func (f *File) fixedWarnings(external []places, doctypes doctypePlaces) []gofast
 		add(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			fmt.Sprintf("the document names %d pages more than the %d that are read", n, len(f.x.Pages)))
 	}
-	if msg, ok := externalMessage(external...); ok {
-		add(gofastcore.SeverityWarning, gofastcore.WarnInputExternalReference, msg)
+	// The elements that name a resource outside the package, each once:
+	// counted by part, and not kept (xps.Externals).
+	if n := outside.Total(); n > 0 {
+		detail := kindNames[placeXPS][0]
+		if n > 1 {
+			detail = kindNames[placeXPS][1]
+		}
+		add(gofastcore.SeverityWarning, gofastcore.WarnInputExternalReference, gofastcore.ExternalReferenceMessage(n, detail))
 	}
 	if w, ok := f.controls.warning("the strings of the document: its properties and outline"); ok {
 		ws = append(ws, w)
@@ -585,12 +685,8 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				out.images = append(out.images, imageRef{block: int32(k), part: c.Images[i].Name})
 			}
 		}}, res, &xs.w, info, true)
-	for _, p := range info.External {
-		out.external.add(place{part: p.Part, obj: p.Offset}, placeXPS)
-	}
-	for _, p := range info.Doctypes {
-		out.doctypes.add(place{part: p.Part, obj: p.Offset}, struct{}{})
-	}
+	out.outside.Merge(info.External)
+	out.doctypes.Merge(info.Doctypes)
 	out.fonts, out.asks, out.answers = info.Fonts, info.Asks, w.answers
 	// What the bounds on the links, the names and the structure of the
 	// page left out, where the links and the names are used: the links

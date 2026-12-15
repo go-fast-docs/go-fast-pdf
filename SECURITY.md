@@ -45,7 +45,9 @@ The library
   opening, so the recovers hide nothing from them; `FuzzOpen` and `FuzzRebuild` of `internal/file` call
   the opening with no recover around it.
 - **stops.** Every loop over something a file decides is bounded, and the context is honoured: between
-  pages, every 1,024 operators inside a page, before each content stream and form of a page is decoded,
+  pages, every 1,024 operators inside a page (inside one operator where one can be long: every 8,192 bytes of a
+  string of a composite font, and every 4,096 codes where a string's codes are gone through one by one; and every
+  1,024 tokens of the story fragments of an XPS page), before each content stream and form of a page is decoded,
   and, in `Extract` and `ExtractFile`, every 64 objects and before each object stream decoded while a file
   whose cross-reference data is unusable is scanned for its objects (`Open`, which takes no context, is not
   stopped there). The same holds while a file is scanned for an object that its cross-reference data gets
@@ -292,7 +294,10 @@ file holds for one, with these particulars.
   of the glyphs as far as the program says it has them, the two subtables of the cmap it looks characters
   up in as far as their own counts reach (a subtable of format 12 that says it has more than 1,114,112
   groups, one for each character, more than one can have, is read to that many, with `input.repaired`),
-  and the character of each glyph.
+  and the character of each glyph. The parts of a glyph made of other glyphs are followed nine deep
+  (the glyph and eight levels of parts) and no further, however long the chain a program writes: a
+  glyph is read 9 times at most to hash the outlines of a program, and once when all its parts are
+  followed.
 - **Bounds on the fonts of a document**: 4,096 font parts, 4,096 faces, and 256 MiB of the programs and
   of what their faces keep, all together; a part the package does not have takes no room. Of one page,
   4,096 fonts named (past them, `limit.exceeded` with the number of elements set in them), and 64 names of

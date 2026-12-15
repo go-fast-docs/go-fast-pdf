@@ -443,3 +443,10 @@ func Collection(programs ...[]byte) []byte {
 	}
 	return out
 }
+
+// OutsidePage is a page of n paths, each filled with an image named
+// source, and one line of text, "Text.".
+func OutsidePage(n int, source string) string {
+	brush := `<Path Data="M 0,0 L 9,0 L 9,9 Z"><Path.Fill><ImageBrush ImageSource="` + source + `" Viewbox="0,0,1,1" Viewport="0,0,1,1"/></Path.Fill></Path>`
+	return Page(XPS, 816, 1056, strings.Repeat(brush, n)+Glyphs(96, 120, 16, "Text.", ""))
+}

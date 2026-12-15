@@ -29,6 +29,7 @@
 package font
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -232,6 +233,97 @@ func (f *Font) Append(dst, s []byte) ([]byte, Shown) {
 			sh.Advance += float64(f.dw)
 		} else {
 			sh.Advance += float64(f.cidWidth(cid))
+		}
+	}
+	return charset.LettersIn(dst, start), sh
+}
+
+// StopEvery is how many bytes of a string of a composite font are read
+// between two looks at whether the string was called off (AppendUntil):
+// 2,048 to 8,192 codes, of four bytes to one.
+const StopEvery = 8192
+
+// AppendUntil is Append that can be called off, for a string longer than
+// StopEvery bytes of a composite font, each code of which is looked up
+// in the font's CMaps: stop is looked at every StopEvery bytes, and once
+// it holds true the rest of the string is not read and *stopped is set.
+// One string can hold millions of codes. For any other string, or with a
+// nil stop, it is Append.
+//
+// It repeats the loop of Append over the codes, and must be kept the
+// same (TestAppendUntilIsAppend): Append is called for every code of
+// every string where the codes are gone through one by one, and what it
+// is handed and hands back is counted in registers. A field more in
+// Shown to say that the string was called off cost 0.8 percent of the
+// instructions of reading a PDF file, and two parameters more 0.5
+// percent; called as one function from Append, the loop would cost a
+// call more for each code.
+func (f *Font) AppendUntil(dst, s []byte, stop *atomic.Bool, stopped *bool) ([]byte, Shown) {
+	if stop == nil || !f.Composite || f.placed || len(s) <= StopEvery {
+		return f.Append(dst, s)
+	}
+	var sh Shown
+	start := len(dst)
+	for len(s) > 0 {
+		if stop.Load() {
+			*stopped = true
+			break
+		}
+		// The stretch read before stop is looked at again.
+		until := max(len(s)-StopEvery, 0)
+		for len(s) > until {
+			code, n := f.space.next(s)
+			s = s[n:]
+			sh.Glyphs++
+			if n == 1 && code == ' ' {
+				sh.Spaces++
+			}
+			cid, cidOK := code, f.cidsOK
+			if f.cids != nil {
+				cid, cidOK = f.cids.cidOf(code, n)
+			}
+			// The text: by the ToUnicode CMap, the code itself where it is
+			// Unicode, the CID's character in its collection, the glyph's in
+			// the TrueType program.
+			ok := false
+			if f.toUni != nil {
+				if f.tt == nil {
+					dst, ok = f.toUni.appendText(dst, code, n)
+				} else {
+					before := len(dst)
+					dst, ok = f.toUni.appendText(dst, code, n)
+					if ok && len(dst) == before+1 && dst[before] == 0 {
+						// U+0000, which Firefox writes for a glyph it has no
+						// text for: the program's glyph may have some.
+						dst, ok = dst[:before], false
+					}
+				}
+			}
+			if !ok && f.unicode != 0 {
+				dst, ok = appendUnicode(dst, code, n, f.unicode)
+			}
+			if !ok && cidOK && f.coll != nil && cid > 0 {
+				before := len(dst)
+				if dst, ok = f.coll.appendText(dst, cid, 2); ok && string(dst[before:]) == replacement {
+					dst, ok = dst[:before], false
+				}
+			}
+			if !ok && cidOK && f.tt != nil {
+				sh.Program = true
+				var outline bool
+				if dst, ok, outline = f.tt.appendText(dst, cid); outline {
+					sh.ByOutline++
+				}
+			}
+			if !ok {
+				dst = append(dst, replacement...)
+				sh.Unmapped++
+			}
+			if f.noCIDs {
+				sh.Advance += float64(f.dw)
+			} else {
+				sh.Advance += float64(f.cidWidth(cid))
+			}
 		}
 	}
 	return charset.LettersIn(dst, start), sh
@@ -602,8 +694,10 @@ func parseInto(font *Font, f *file.File, dict syntax.Value, obj int64) {
 	if tu.Kind == syntax.Stream {
 		data, err := f.Decode(tu, nil, 0)
 		font.decoded += int64(len(data))
+		written := false
 		if err == nil || len(data) > 0 {
 			c := parseCMap(data)
+			written = c.written
 			font.repaired(f, c.damage.Message("the ToUnicode CMap of "+font.name()))
 			font.cuts.Spaces += c.spacesCut
 			if len(c.entries) > 0 {
@@ -612,6 +706,7 @@ func parseInto(font *Font, f *file.File, dict syntax.Value, obj int64) {
 				font.cuts.Texts, font.cuts.TextBytes, font.cuts.Map = c.cutTexts, c.cutBytes, c.truncated
 			}
 		}
+		font.toUnicodeUnread(f, len(data), err, written)
 	}
 
 	font.Bold = bold(f, dict, font.BaseFont)
@@ -641,6 +736,60 @@ func quoteName(name string) string {
 		}
 		return utf8.RuneError
 	}, strings.ToValidUTF8(name, string(utf8.RuneError)))
+}
+
+// toUnicodeUnread says, of the font's ToUnicode stream, that it was not
+// read as a whole CMap: it decoded to read bytes with the error err, and
+// written says whether what was decoded has a keyword of a CMap. A
+// stream cut at the limit for one stream is limit.exceeded; one that is
+// damaged, or decodes and holds no CMap, is input.stream_damaged. What
+// was decoded is read as far as it goes, and a code it gives no text
+// is read as one of a font without the stream: its text is not changed
+// by saying so. A CMap that maps nothing is a CMap, and is not said.
+func (font *Font) toUnicodeUnread(f *file.File, read int, err error, written bool) {
+	if err == nil && written {
+		return // the name is put together only when something is said
+	}
+	what := "the ToUnicode CMap of " + font.name()
+	switch {
+	case err == file.ErrTruncated:
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
+			"%s decodes to more than the limit of %d bytes on one stream; it was cut there: its first %d bytes are read, and a code whose text it gives after them is read as if it gave none",
+			what, f.Limits().MaxStreamBytes, read))
+	case err != nil && read > 0:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			what+" is damaged: what could be decoded before the damage was read, and a code whose text it gives after that is read as if it gave none")
+	case err != nil:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			what+" could not be decoded, and the text of the font is read without it: "+err.Error())
+	case !written:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			"the ToUnicode stream of "+font.name()+" holds no CMap, and the text of the font is read without it")
+	}
+}
+
+// encodingUnread says, of the font's encoding CMap stream, that it was
+// not decoded as a whole, as toUnicodeUnread does of the ToUnicode
+// stream: one cut at the limit for one stream is limit.exceeded, one
+// that is damaged input.stream_damaged, and what was decoded is read as
+// far as it goes. Of a stream of which nothing could be decoded it
+// returns the error, to be said with how the codes of the font were
+// read without it; "" otherwise. The error was dropped: such a font was
+// read as one with two-byte codes, with nothing said.
+func (font *Font) encodingUnread(f *file.File, read int, err error) (undecoded string) {
+	what := "the encoding CMap of " + font.name()
+	switch {
+	case err == file.ErrTruncated:
+		f.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, fmt.Sprintf(
+			"%s decodes to more than the limit of %d bytes on one stream; it was cut there: its first %d bytes are read, and a code that it maps after them is read as one it does not map",
+			what, f.Limits().MaxStreamBytes, read))
+	case err != nil && read > 0:
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			what+" is damaged: what could be decoded before the damage was read, and a code that it maps after that is read as one it does not map")
+	case err != nil:
+		return err.Error()
+	}
+	return ""
 }
 
 // repaired says msg, unless it is "", with input.repaired: a part of the
@@ -1060,7 +1209,7 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 	// unknown names the CMap that the encoding is or uses when this
 	// library does not know it, for the warning that says how its codes
 	// were read.
-	unknown := ""
+	unknown, undecoded := "", ""
 	collection := ""
 	switch enc := f.Resolve(dict.Get("Encoding")); enc.Kind {
 	case syntax.Name:
@@ -1092,6 +1241,7 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 	case syntax.Stream:
 		data, err := f.Decode(enc, nil, 0)
 		font.decoded += int64(len(data))
+		undecoded = font.encodingUnread(f, len(data), err)
 		if err == nil || len(data) > 0 {
 			c := parseCMap(data)
 			font.repaired(f, c.damage.Message("the encoding CMap of "+font.name()))
@@ -1156,6 +1306,10 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 	}
 	if unknown != "" {
 		font.repaired(f, font.name()+" "+unknown+"; its codes were read "+how)
+	}
+	if undecoded != "" {
+		f.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged,
+			"the encoding CMap of "+font.name()+" could not be decoded, and its codes were read "+how+": "+undecoded)
 	}
 
 	// Advances are in the descendant CIDFont.

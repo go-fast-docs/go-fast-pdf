@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -123,9 +124,11 @@ func TestXPSFormats(t *testing.T) {
 	if got := (&gofastpdf.Extractor{}).Formats(); strings.Join(got, " ") != "pdf xps oxps" {
 		t.Errorf("formats: %v", got)
 	}
-	// A zip archive that is no XPS document is not read as one.
+	// A zip archive that is no XPS document is not read as one, and is
+	// refused as what it is (TestZipThatHoldsNoXPSDocument): it was
+	// refused as a PDF file without its startxref, ErrMalformed.
 	other := xpstest.New().Add("word/document.xml", []byte("<a/>")).Bytes()
-	if _, err := gofastpdf.Extract(context.Background(), bytes.NewReader(other), int64(len(other)), nil); !errors.Is(err, gofastcore.ErrMalformed) {
+	if _, err := gofastpdf.Extract(context.Background(), bytes.NewReader(other), int64(len(other)), nil); !errors.Is(err, gofastcore.ErrUnsupported) {
 		t.Errorf("another zip archive: %v", err)
 	}
 }
@@ -493,21 +496,27 @@ func TestXPSDepthHostile(t *testing.T) {
 			}
 			data := pkg.Bytes()
 			body, inner = "", ""
-			runtime.GC()
 			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
 			var doc *gofastcore.Document
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				doc = xpsExtract(t, nil, data)
-			}()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Minute):
-				t.Fatalf("not read in 2 minutes")
-			}
-			runtime.ReadMemStats(&after)
+			// With the collector off, which then cannot change what is
+			// allocated (a collection empties the pools); a memory limit
+			// stands in for it should the reading go far past the
+			// ceiling.
+			measured(func() {
+				defer debug.SetMemoryLimit(debug.SetMemoryLimit(256 << 20))
+				runtime.ReadMemStats(&before)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					doc = xpsExtract(t, nil, data)
+				}()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Minute):
+					t.Fatalf("not read in 2 minutes")
+				}
+				runtime.ReadMemStats(&after)
+			})
 			// All that the reading allocated, garbage too, bounds what it
 			// held at once: under what keeping some 24 bytes for each
 			// level open would take at these depths.

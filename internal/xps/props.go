@@ -32,6 +32,10 @@ type Properties struct {
 	Created, Modified                           string
 	Description, LastModifiedBy, Revision       string
 	Category, ContentStatus                     string
+	// LastPrinted is cp:lastPrinted, when the document was last printed,
+	// and Identifier is dc:identifier. cp:version is not read, as
+	// go-fast-ooxml does not read an Office document's.
+	LastPrinted, Identifier string
 	// Cut is the number of values longer than is kept.
 	Cut int
 	// Damaged is set when the part cannot be read to its end, and
@@ -87,6 +91,10 @@ func (d *Document) Properties() (p Properties, ok bool) {
 			dst = &p.Category
 		case space == spCore && local == "contentStatus":
 			dst = &p.ContentStatus
+		case space == spCore && local == "lastPrinted":
+			dst = &p.LastPrinted
+		case space == spDC && local == "identifier":
+			dst = &p.Identifier
 		default:
 			skip(&s)
 			continue
