@@ -1036,7 +1036,7 @@ func (in *interp) run(p *file.Page) {
 			// give: what the page shows there is not read, and that is
 			// said at the level of a stream that cannot be decoded.
 			in.warn(gofastcore.SeverityWarning, "pdf.content_stream_unreadable", fmt.Sprintf(
-				"a content stream of the page, object %d, could not be read: it is %s and not a stream", ref.N, stm.Kind))
+				"a content stream of the page, object %d, could not be read: the object is not a stream (%s)", ref.N, stm.Kind))
 			continue
 		}
 		// Each stream gets a buffer of its own: operands read from one
