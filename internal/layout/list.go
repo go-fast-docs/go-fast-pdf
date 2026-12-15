@@ -17,6 +17,16 @@ import (
 // sets it between words, and a line can start with it ("— which"); nor
 // an asterisk, which more often marks a note than an item. A line whose
 // text after the marker has a tab is a row of a table, not an item.
+//
+// A number or a letter at the start of a line need not count: lines of
+// prose break before one ("the House v. | Smith", "Id. at | 72."), and a
+// telephone number starts with one in brackets. What makes it a marker is
+// the list it is in. It is one when the page has the next or the one
+// before it, in the same form (Markers.Counts). By itself it is one only
+// before a letter (Markers.Item), and only where a list starts, with the
+// first of its markers after a sentence that has ended, or where its line
+// would start a paragraph without it (paragraphs): else the line runs on
+// from the line above.
 
 // bullets are the characters that mark the items of a list without
 // counting them.
@@ -24,7 +34,8 @@ const bullets = "•◦▪▫‣⁃∙·●○■□◆◇►▸▹▶➢➤✓�
 
 // ListMarker returns the marker a text starts with, the text after it,
 // and whether the marker counts (a number or a letter). ok is false when
-// the text does not start with one, or nothing follows it.
+// the text does not start with one, or nothing follows it. Whether one
+// that counts is the marker of an item is for the page to say: Markers.
 func ListMarker(text string) (marker, rest string, ordered, ok bool) {
 	start, end, at, ordered, ok := splitMarker(text, false)
 	if !ok {
@@ -201,4 +212,120 @@ func clause(s string) bool {
 		}
 	}
 	return digits > 0 && (parts >= 3 || parts == 2 && dot)
+}
+
+// Markers is the set of the markers of a page that count, each a bit: for
+// each of the three forms a marker is written in, "(3)", "3)" and "3.",
+// the numbers, the small letters, the capitals and the small Roman
+// numbers. Bits next to each other are markers that follow each other,
+// and between two kinds is at least one that no marker has.
+type Markers struct {
+	set [3 * markersOfForm / 64]uint64
+}
+
+// Where the kinds start among the bits of a form: the numbers have 0 to
+// 999, and a Roman number of five letters is at most 50.
+const (
+	numbersAt     = 1
+	smallAt       = 1002
+	capitalsAt    = 1030
+	romansAt      = 1058
+	markersOfForm = 1152
+)
+
+// markerBits returns the bits of a marker that counts, as ListMarker
+// gives it: one, or two for a small letter that is a Roman number as
+// well; 0 for none. A number of several levels has none.
+func markerBits(marker string) (bits [2]int) {
+	form := 2 * markersOfForm
+	switch {
+	case marker[0] == '(':
+		form = 0
+	case marker[len(marker)-1] == ')':
+		form = markersOfForm
+	}
+	s := strings.Trim(marker, "().")
+	switch c := s[0]; {
+	case c >= '0' && c <= '9':
+		n := 0
+		for i := 0; i < len(s); i++ {
+			if s[i] == '.' {
+				return bits // several levels
+			}
+			n = 10*n + int(s[i]-'0')
+		}
+		bits[0] = form + numbersAt + n
+	case c >= 'A' && c <= 'Z':
+		bits[0] = form + capitalsAt + int(c-'A')
+	default:
+		if len(s) == 1 {
+			bits[0] = form + smallAt + int(c-'a')
+		}
+		if strings.Trim(s, "ivx") == "" {
+			bits[1] = form + romansAt + roman(s)
+		}
+	}
+	return bits
+}
+
+// roman returns the value of a Roman number of the letters i, v and x.
+func roman(s string) int {
+	value := func(c byte) int {
+		switch c {
+		case 'i':
+			return 1
+		case 'v':
+			return 5
+		}
+		return 10
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if v := value(s[i]); i+1 < len(s) && value(s[i+1]) > v {
+			n -= v
+		} else {
+			n += v
+		}
+	}
+	return n
+}
+
+// Add adds a marker that counts, as ListMarker gives it.
+func (m *Markers) Add(marker string) {
+	for _, at := range markerBits(marker) {
+		if at > 0 {
+			m.set[at/64] |= 1 << (at % 64)
+		}
+	}
+}
+
+// Counts reports whether a marker of the set follows marker or comes
+// before it, in the same form: the two count the items of a list. A
+// number of several levels ("4.2.1") says by itself where it stands.
+func (m *Markers) Counts(marker string) bool {
+	bits := markerBits(marker)
+	for _, at := range bits {
+		if at > 0 && (m.set[(at-1)/64]>>((at-1)%64)&1 != 0 || m.set[(at+1)/64]>>((at+1)%64)&1 != 0) {
+			return true
+		}
+	}
+	return bits == [2]int{}
+}
+
+// Item reports whether marker, which counts, can be the marker of an item
+// with the text rest: one by itself only before a letter, as a dash is,
+// not before a number ("(515) 281-8373").
+func (m *Markers) Item(marker, rest string) bool {
+	r, _ := utf8.DecodeRuneInString(rest)
+	return unicode.IsLetter(r) || m.Counts(marker)
+}
+
+// firstMarker reports whether a marker that counts is the first of a
+// list.
+func firstMarker(marker string) bool {
+	switch strings.Trim(marker, "().") {
+	case "1", "a", "A", "i":
+		return true
+	}
+	return false
 }

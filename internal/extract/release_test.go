@@ -39,13 +39,17 @@ func TestPoolKeepsNothingOfTheDocument(t *testing.T) {
 			}
 		}
 	}
-	read()
-	runtime.GC()
-	select {
-	case <-freed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the document's bytes are kept after one collection")
-	}
+	// The collection after the reading is the only one: another, while the
+	// document is read, would empty the pool and hide what it keeps.
+	collectorOff(func() {
+		read()
+		runtime.GC()
+		select {
+		case <-freed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("the document's bytes are kept after one collection")
+		}
+	})
 }
 
 // Options.Annot is given each annotation of the page once, in the order

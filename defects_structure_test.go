@@ -384,10 +384,13 @@ func TestP1AllocationsPerPage(t *testing.T) {
 	const pages, budget = 50, 200
 	path := pdftest.TempFile(t, benchPages(pages))
 	pdftest.Defect(t, "P1", func() error {
-		allocs := testing.AllocsPerRun(3, func() {
-			if _, err := extractFile(path, extractOpts{}); err != nil {
-				panic(err)
-			}
+		var allocs float64
+		measured(func() {
+			allocs = testing.AllocsPerRun(3, func() {
+				if _, err := extractFile(path, extractOpts{}); err != nil {
+					panic(err)
+				}
+			})
 		})
 		perPage := allocs / pages
 		t.Logf("%.0f allocations per page", perPage)

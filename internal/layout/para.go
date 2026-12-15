@@ -172,24 +172,50 @@ func (b *builder) paragraphs(first int, display gofastcore.Display) {
 		}
 	}
 
-	// Which lines start a list item.
+	// Which lines start a list item. Those with a marker that counts wait
+	// for the markers of the other lines.
+	var markers Markers
 	for li := range lines {
 		ln := &lines[li]
 		raw := b.text[ln.tlo:ln.thi]
-		ln.item, ln.gap = false, false
+		ln.item, ln.alone, ln.gap = false, false, false
 		if !mayStartItem(raw) {
 			continue
 		}
-		_, _, _, _, ok := splitMarker(raw, false)
+		start, end, _, ordered, ok := splitMarker(raw, false)
 		// A tab after the marker would make it a row: what tab the line
 		// has is the space after its marker.
 		ln.item, ln.gap = ok, ok && ln.tab
+		if ordered {
+			markers.Add(string(raw[start:end]))
+			ln.alone = true
+		}
+	}
+	for li := range lines {
+		ln := &lines[li]
+		if !ln.alone {
+			continue
+		}
+		raw := b.text[ln.tlo:ln.thi]
+		start, end, at, _, _ := splitMarker(raw, false)
+		marker := string(raw[start:end])
+		switch {
+		case markers.Counts(marker):
+			ln.alone = false
+		case !markers.Item(marker, string(raw[at:min(len(raw), at+utf8.UTFMax)])):
+			ln.item, ln.alone, ln.gap = false, false, false
+		case firstMarker(marker) && b.pred[li] >= 0:
+			// A list starts here where the sentence before it has ended.
+			up := &lines[b.pred[li]]
+			ln.alone = !endsSentence(b.text[up.tlo:up.thi])
+		}
 	}
 
 	// Decide, from top to bottom, which of these pairs are one
 	// paragraph. Two lines under one line are two columns under a
 	// heading: neither continues it. A line that starts a list item
-	// starts a paragraph.
+	// starts a paragraph; one whose marker is the only one of its list on
+	// the page is an item only where it would start one anyway.
 	for _, li := range order {
 		ln := &lines[li]
 		ln.pred, ln.start = -1, true
@@ -285,9 +311,9 @@ func (b *builder) paragraphs(first int, display gofastcore.Display) {
 		if apart && b.opts.ParaBreaksOnly && ln.li <= 0 && up.li <= 0 {
 			apart = endsSentence(b.text[up.tlo:up.thi])
 		}
-		if !ln.item && !apart && b.continues(upC, lnC, before, lines, leading, right) &&
+		if (!ln.item || ln.alone) && !apart && b.continues(upC, lnC, before, lines, leading, right) &&
 			(upC.tab || !EndsEntry(b.text[up.tlo:up.thi])) {
-			ln.pred, ln.start = p, false
+			ln.pred, ln.start, ln.item = p, false, false
 		}
 	}
 

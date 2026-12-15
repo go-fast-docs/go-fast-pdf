@@ -1,6 +1,10 @@
 package layout
 
-import "testing"
+import (
+	"runtime"
+	"runtime/debug"
+	"testing"
+)
 
 func TestEndsEntry(t *testing.T) {
 	for _, c := range []struct {
@@ -64,6 +68,9 @@ func TestEndsEntry(t *testing.T) {
 	for _, s := range []string{"\xff", "....\xff", "....\xc2\xb7\x80", "\x80\x80\x80....1", "....\xe2\x80\xa61", "\xd9....\xd9\xa1"} {
 		EndsEntry(s)
 	}
+	// With the collector off, which then cannot add to the count.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	if n := testing.AllocsPerRun(100, func() {
 		EndsEntry("مقدمة ........ ١٢")
 		EndsEntry("The committee met on Tuesday to review the budget")

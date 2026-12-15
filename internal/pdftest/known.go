@@ -100,14 +100,20 @@ const (
 //
 // What is counted is the memory the Go runtime has from the system and
 // has not given back: the heap with what is free in it, stacks, and the
-// runtime's own structures.
+// runtime's own structures. What the process no longer uses must not be
+// what takes it over the ceiling, whatever GOGC it was started with: the
+// collector is made to run when half of the ceiling is taken. The half is
+// then the ceiling of what a collection finds in use, which with the
+// ordinary GOGC grows to twice that before the next.
 func GuardMemory(ceiling uint64) {
-	samples := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	debug.SetMemoryLimit(int64(ceiling / 2))
+	samples := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}, {Name: "/gc/heap/live:bytes"}}
 	go func() {
 		for {
 			metrics.Read(samples)
-			if held := samples[0].Value.Uint64() - samples[1].Value.Uint64(); held > ceiling {
-				fmt.Fprintf(os.Stderr, "the child holds %d MiB, more than its ceiling of %d MiB\n", held>>20, ceiling>>20)
+			held, live := samples[0].Value.Uint64()-samples[1].Value.Uint64(), samples[2].Value.Uint64()
+			if held > ceiling || live > ceiling/2 {
+				fmt.Fprintf(os.Stderr, "the child holds %d MiB, %d of them in use: more than its ceiling of %d MiB, or half of it in use\n", held>>20, live>>20, ceiling>>20)
 				os.Exit(exitOverMemory)
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -264,10 +270,14 @@ func childFailure(out []byte, err error) string {
 }
 
 // AllocBytes returns the number of heap bytes allocated while fn runs. It
-// is meaningful only when nothing else allocates concurrently.
+// is meaningful only when nothing else allocates concurrently. The
+// collector is held off while fn runs: a collection empties the pools
+// that keep buffers, and what is then allocated again depends on when it
+// ran.
 func AllocBytes(fn func()) uint64 {
 	var before, after runtime.MemStats
 	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	runtime.ReadMemStats(&before)
 	fn()
 	runtime.ReadMemStats(&after)

@@ -1,6 +1,8 @@
 package charset
 
 import (
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"testing"
@@ -173,6 +175,9 @@ func TestLetters(t *testing.T) {
 			t.Errorf("LettersIn(%q) = %q, want %q", c.in, b[len(kept):], c.want)
 		}
 	}
+	// With the collector off, which then cannot add to the count.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	if n := testing.AllocsPerRun(100, func() { Letters("no ligature here, only caf\xc3\xa9") }); n != 0 {
 		t.Errorf("text without a ligature: %v allocations", n)
 	}

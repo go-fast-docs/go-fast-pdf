@@ -86,12 +86,18 @@ func TestActionChainsAreWalkedOnce(t *testing.T) {
 			data := b.Bytes()
 			err := pdftest.Isolated(t, "actions/"+c.name, 30*time.Second, func() error {
 				pdftest.GuardMemory(512 << 20)
-				start := time.Now()
-				doc, err := extractAll(data)
+				var doc *gofastcore.Document
+				var err error
+				var d time.Duration
+				measured(func() {
+					start := time.Now()
+					doc, err = extractAll(data)
+					d = time.Since(start)
+				})
 				if err != nil {
 					return err
 				}
-				if d := time.Since(start); d > 5*time.Second {
+				if d > 5*time.Second {
 					return fmt.Errorf("reading took %v", d)
 				}
 				if got := macros(doc); len(got) != 1 || got[0] != "app.alert(1)" {
@@ -193,12 +199,18 @@ func TestSharedFieldKidsAreWalkedOnce(t *testing.T) {
 			}
 			err := pdftest.Isolated(t, fmt.Sprint("fields/shared-kids/", fields), 60*time.Second, func() error {
 				pdftest.GuardMemory(512 << 20)
-				start := time.Now()
-				doc, err := extractAll(data)
+				var doc *gofastcore.Document
+				var err error
+				var d time.Duration
+				measured(func() {
+					start := time.Now()
+					doc, err = extractAll(data)
+					d = time.Since(start)
+				})
 				if err != nil {
 					return err
 				}
-				if d := time.Since(start); d > 10*time.Second {
+				if d > 10*time.Second {
 					return fmt.Errorf("reading took %v", d)
 				}
 				if got := limitMessages(doc); fmt.Sprint(got) != fmt.Sprint(want) {

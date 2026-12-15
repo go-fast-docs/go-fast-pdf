@@ -54,12 +54,14 @@ func TestListItems(t *testing.T) {
 				set("F1", 10, 90, 664, "spring to settle the rest.") +
 				// A bracket in a string of the file is escaped.
 				set("F1", 10, 90, 652, "a\\) Lettered under the second") +
-				set("F1", 10, 72, 640, "(3) The third in brackets"),
+				set("F1", 10, 72, 640, "(3) The third in brackets") +
+				set("F1", 10, 72, 628, "(4) The fourth in brackets"),
 			[]string{
 				`L1 true "1." "The committee met on Tuesday to review the budget for next year."`,
 				`L1 true "2." "A second meeting will be held in the spring to settle the rest."`,
 				`L2 true "a)" "Lettered under the second"`,
 				`L1 true "(3)" "The third in brackets"`,
+				`L1 true "(4)" "The fourth in brackets"`,
 			}},
 		{"not items: a decimal number, a year, an initial, a dash in prose",
 			set("F1", 10, 72, 700, "3.5 million people live there.") +
@@ -94,5 +96,60 @@ func TestListItems(t *testing.T) {
 	doc := mustExtract(t, synthDoc{Font: fontCourier, Pages: []synthPage{{Content: content}}}.bytes(), nil)
 	if md := doc.Markdown(); !strings.Contains(md, "Bread") || !strings.Contains(md, "Milk") || strings.Count(md, "•")+strings.Count(md, "- ") < 2 {
 		t.Errorf("markdown %q", md)
+	}
+}
+
+// A number or a letter at the start of a line is a marker only in a list:
+// when the page has the next or the one before it, when a list starts with
+// it after a sentence, or when its line starts a paragraph by itself; and
+// alone only before a letter.
+func TestMarkerOnlyInAList(t *testing.T) {
+	line := func(y int, text string) string { return set("F1", 10, 72, y, text) }
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{"a telephone number under an address",
+			line(700, "109 State Street") + line(688, "Montpelier, VT 05609") + line(676, "\\(802\\) 828-3181"),
+			[]string{`paragraph "109 State Street Montpelier, VT 05609 (802) 828-3181"`}},
+		{"telephone numbers by themselves",
+			line(700, "\\(515\\) 281-8373") + line(650, "\\(802\\) 828-3181"),
+			[]string{`paragraph "(515) 281-8373"`, `paragraph "(802) 828-3181"`}},
+		{"lines that break before the number of a page, a versus, an enumeration in the text",
+			line(700, "The court read the two rules together. Id. at") +
+				line(688, "72. It then turned to the question left by Foley") +
+				line(676, "v. Brown, and asked of the conduct whether it was") +
+				line(664, "\\(2\\) severe, and how often it had been repeated."),
+			[]string{`paragraph "The court read the two rules together. Id. at 72. It then turned to the question left by Foley v. Brown, and asked of the conduct whether it was (2) severe, and how often it had been repeated."`}},
+		{"a list: each marker has the next or the one before it, whatever follows",
+			line(700, "The figures of the years before this one, as the") +
+				line(688, "7. 2010 was the first of them, and the report has") +
+				line(676, "8. 2011 was the second, with the figures of which"),
+			[]string{
+				`paragraph "The figures of the years before this one, as the"`,
+				`L1 true "7." "2010 was the first of them, and the report has"`,
+				`L1 true "8." "2011 was the second, with the figures of which"`,
+			}},
+		{"a list that starts after a sentence and has one item on the page",
+			line(700, "The contractor shall do each of the following: ") +
+				line(688, "\\(a\\) give notice in writing to the owner of the"),
+			[]string{
+				`paragraph "The contractor shall do each of the following:"`,
+				`L1 true "(a)" "give notice in writing to the owner of the"`,
+			}},
+		{"an item by itself that starts a paragraph",
+			para(700, "Before the item") + line(640, "c. Conversations between the two of them"),
+			[]string{
+				`paragraph "Before the item and some more words of the body that go on for a second line of the same paragraph and end on a third line here."`,
+				`L1 true "c." "Conversations between the two of them"`,
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := mustExtract(t, synthDoc{Font: fontCourier, Pages: []synthPage{{Content: tc.content}}}.bytes(), nil)
+			if got := itemsOf(doc); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Errorf("blocks:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+		})
 	}
 }
