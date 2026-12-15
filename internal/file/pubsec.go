@@ -272,7 +272,9 @@ func callers() {
 }
 
 // openEnvelope opens one envelope (a CMS ContentInfo of EnvelopedData)
-// with a key. It returns errNotOpened when the key is not for it.
+// with a key. It returns errNotOpened when the key is not for it, and
+// what is wrong with a recipient of it when there is one that could not
+// be tried and no other opens it.
 func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 	pub, ok := publicOf(key).(*rsa.PublicKey)
 	if !ok {
@@ -309,6 +311,11 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 	}
 	content := env[at+1]
 
+	// A recipient whose algorithm is malformed or not supported does not
+	// stop those after it from being tried: when the key opens none,
+	// that is the error, a malformed one first, as of the envelopes
+	// (openEnvelopes).
+	notOpened := errNotOpened
 	for _, ri := range infos {
 		// Key transport is a SEQUENCE; the other kinds of recipient are
 		// context-tagged and need what a crypto.Decrypter cannot do.
@@ -343,7 +350,10 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 			}
 			o, err := oaepOptions(params)
 			if err != nil {
-				return nil, err
+				if notOpened == errNotOpened || errors.Is(err, gofastcore.ErrMalformed) {
+					notOpened = err
+				}
+				continue
 			}
 			opts = o
 		default:
@@ -361,7 +371,7 @@ func openEnvelope(der []byte, key crypto.Decrypter) ([]byte, error) {
 			return seed, nil
 		}
 	}
-	return nil, errNotOpened
+	return nil, notOpened
 }
 
 // decryptContent decrypts the content of an envelope (EncryptedContent-
