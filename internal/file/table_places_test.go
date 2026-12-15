@@ -160,3 +160,22 @@ func TestObjectsByTableCostTheSizeOfTheFile(t *testing.T) {
 		}
 	}
 }
+
+// The places that the message of an object cut at a place of the table
+// names are places of the input: bytes before the %PDF- header count.
+func TestPlacesOfACutObjectAreOfTheInput(t *testing.T) {
+	body := "10 0 obj\n<< /A (text 11 0 obj more) /B (x) >> endobj\n"
+	for _, before := range []string{"", strings.Repeat("#", 100)} {
+		data := append([]byte(before), tableFile(body, map[int]int{10: 0, 11: 21})...)
+		f, err := Open(data, Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Object(10)
+		at := bytes.Index(data, []byte(body))
+		want := fmt.Sprintf("object 10 at byte %d, was read as far as byte %d)", at, at+21)
+		if ws := warned(f, saidTableShort); len(ws) != 1 || !strings.HasSuffix(ws[0].Message, want) {
+			t.Errorf("%d bytes before the header: said %v; want %q", len(before), f.Warnings(), want)
+		}
+	}
+}

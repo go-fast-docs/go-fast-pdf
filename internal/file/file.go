@@ -140,23 +140,8 @@ type core struct {
 	far     map[int64]entry
 	set     int
 	trailer syntax.Value
-	objs    []objCell
-	// farCells are the cells of the objects of far, made as they are
-	// read: such an object is kept once it is parsed for the
-	// keepAfter-th time, and not before.
-	farCells sync.Map // object number -> *objCell
-	// pinned is the estimated size of the objects kept for the rest of
-	// the reading (keepAfter): pinTimes times ObjCacheBytes at most.
-	pinned atomic.Int64
-	// kept is the estimated size of what objs holds, and letGo is set
-	// while it is being emptied. filled are the numbers of the objects
-	// held, so that emptying it clears those and not every slot of a
-	// file of many objects.
-	kept     atomic.Int64
-	letGo    atomic.Bool
-	filledMu sync.Mutex
-	filled   []int64
-	enc      *decrypter
+	objCache
+	enc *decrypter
 	// stop, while a file is opened, says whether the reading was given
 	// up (OpenStop): it is asked while the file is scanned.
 	stop func() error
@@ -214,6 +199,40 @@ type core struct {
 	// Cache holds values derived from the file by other packages, such as
 	// parsed fonts, keyed by them.
 	Cache sync.Map
+}
+
+// objCache is what is kept of the objects read, all of it: what is kept
+// of them and counted for them goes here, so that resetObjects, which
+// makes the whole of it afresh, cannot leave a part behind.
+type objCache struct {
+	objs []objCell
+	// farCells are the cells of the objects of far, made as they are
+	// read: such an object is kept once it is parsed for the
+	// keepAfter-th time, and not before.
+	farCells sync.Map // object number -> *objCell
+	// pinned is the estimated size of the objects kept for the rest of
+	// the reading (keepAfter): pinTimes times ObjCacheBytes at most.
+	pinned atomic.Int64
+	// kept is the estimated size of what objs holds, and letGo is set
+	// while it is being emptied. filled are the numbers of the objects
+	// held, so that emptying it clears those and not every slot of a
+	// file of many objects.
+	kept     atomic.Int64
+	letGo    atomic.Bool
+	filledMu sync.Mutex
+	filled   []int64
+}
+
+// resetObjects lets go of every object read and makes room for those of
+// the cross-reference data as it is now. It is for the opening of the
+// file, which one goroutine does, and is called whenever what an object
+// is can have changed: the cross-reference data is complete, or is made
+// of a scan, or the encryption is set up.
+func (f *File) resetObjects() {
+	f.objCache = objCache{
+		objs:   make([]objCell, len(f.xref)),
+		filled: make([]int64, 0, min(len(f.xref), 256)),
+	}
 }
 
 func malformed(format string, args ...any) error {
@@ -396,8 +415,7 @@ func (f *File) load() error {
 		return err
 	}
 	f.settle()
-	f.objs = make([]objCell, len(f.xref))
-	f.filled = make([]int64, 0, min(len(f.xref), 256))
+	f.resetObjects()
 	if err := f.setupEncryption(); err != nil {
 		return err
 	}
@@ -437,8 +455,7 @@ func (f *File) forget() {
 	f.stms.mu.Unlock()
 	// The objects kept: the encryption dictionary is read again as it
 	// was, since its strings are not encrypted (decrypt).
-	f.objs = make([]objCell, len(f.xref))
-	f.filled = f.filled[:0]
+	f.resetObjects()
 	// What the object streams read so were charged.
 	f.left.Store(math.MaxInt64)
 	if f.limits.MaxDecodedBytes > 0 {
@@ -999,8 +1016,9 @@ type faults struct {
 	// not in it (limit.exceeded).
 	lost bool
 	// at and end: for an object that cross-reference data leads to and
-	// that is short, where it begins and the place of that data where it
-	// was cut (parseByTable); 0 and 0 for one found by scanning.
+	// that is short, where in the input it begins and the place of that
+	// data where it was cut (parseByTable); 0 and 0 for one found by
+	// scanning.
 	at, end int64
 }
 
@@ -1167,7 +1185,7 @@ func (f *File) parseByTable(offset int64, want int64) (syntax.Value, int64, faul
 	if end >= len(f.data) {
 		found.short = false // the end of the file is no bound
 	} else if found.short {
-		found.at, found.end = offset, int64(end)
+		found.at, found.end = f.base+offset, f.base+int64(end)
 	}
 	return v, num, found, err
 }
@@ -1350,11 +1368,12 @@ const keepAfter = 4
 // pinTimes bounds what is kept so: pinTimes times ObjCacheBytes of
 // estimated size, 16 MiB by default. With what is kept as any object
 // is (ObjCacheBytes, and the object that passes it), the parsed objects
-// of a file take five times ObjCacheBytes at most, and one object. An
-// object parsed for the keepAfter-th time that would pass it is kept as
-// any other, and parsed again when it is let go, as before keepAfter:
-// that takes a file whose objects needed again and again weigh more
-// than 16 MiB parsed.
+// of a file weigh five times ObjCacheBytes at most, and one object
+// (weigh: the bytes of strings are not in it, nor values nested more
+// than 64 deep). An object parsed for the keepAfter-th time that would
+// pass it is kept as any other, and parsed again when it is let go, as
+// before keepAfter: that takes a file whose objects needed again and
+// again weigh more than 16 MiB parsed.
 const pinTimes = 4
 
 // pin reserves w bytes of what may be kept for the rest of the reading,
@@ -1569,14 +1588,6 @@ func (f *File) stmObj(key int64) int64 {
 		return rec.obj
 	}
 	return key
-}
-
-// resetFilled forgets the objects held, for slots made afresh.
-func (f *File) resetFilled() {
-	f.filledMu.Lock()
-	f.filled = f.filled[:0]
-	f.filledMu.Unlock()
-	f.kept.Store(0)
 }
 
 // weigh estimates the memory a parsed object takes.
