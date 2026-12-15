@@ -189,7 +189,9 @@ func (f *File) arrayOf(num, at int64) syntax.Value {
 	if err != nil {
 		return syntax.Value{}
 	}
-	if e.kind == entryOffset {
+	if e.kind == entryCompressed {
+		detach(&v)
+	} else {
 		v, _ = f.decrypt(v, num, e.gen, e.off)
 	}
 	return v

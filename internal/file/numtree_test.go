@@ -317,26 +317,66 @@ func TestLongLeafIsParsedOnce(t *testing.T) {
 	}
 }
 
-// Nothing is kept of a node whose reading was given up.
+// Nothing is kept of a node whose reading was given up, whenever that was:
+// the tree gives every array whole after it, to the readers that were not.
+// The leaf is found by a scan, or is in an object stream.
 func TestNumberTreeGivenUp(t *testing.T) {
-	var leaves strings.Builder
-	fmt.Fprintf(&leaves, "900 0 obj\n%s\nendobj\n", leaf(0))
-	data := bytes.Replace(besideTheTable(300, false), []byte("xref\n0 5"), append([]byte(leaves.String()), "xref\n0 5"...), 1)
-	at := bytes.LastIndex(data, []byte("\nxref")) + 1
-	data = append(data[:bytes.LastIndex(data, []byte("startxref"))], fmt.Sprintf("startxref\n%d\n%%%%EOF\n", at)...)
-	f := open(t, data)
-	tree := NumberTree{Root: syntax.Value{Kind: syntax.Ref, N: 900}}
-	v := f.View()
-	v.StopBy(stopFunc(func() error { return errors.New("given up") }))
-	if got := tree.Find(v, 3); !got.IsNull() || !v.GaveUp() {
-		t.Fatalf("given up %v, and the array is %s", v.GaveUp(), brief(got))
-	}
-	if n := len(tree.long) + tree.plain.len(); n != 0 {
-		t.Errorf("%d nodes are kept of a reading that was given up", n)
-	}
-	for range 2 {
-		if got := tree.Find(f.View(), 3); len(got.List) != 600 {
-			t.Errorf("the array is %s after a reading that was given up", brief(got))
+	scanned := bytes.Replace(besideTheTable(300, false), []byte("xref\n0 5"), fmt.Appendf(nil, "900 0 obj\n%s\nendobj\nxref\n0 5", leaf(0)), 1)
+	at := bytes.LastIndex(scanned, []byte("\nxref")) + 1
+	scanned = fmt.Appendf(scanned[:bytes.LastIndex(scanned, []byte("startxref"))], "startxref\n%d\n%%%%EOF\n", at)
+	b := doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT ET")
+	b.Update() // an object stream of its own for the tree
+	addNumberTree(b, nil)
+	for root, data := range map[int64][]byte{900: scanned, 10: b.Bytes()} {
+		given := 0
+		for after := range 12 {
+			f := open(t, data)
+			tree := NumberTree{Root: syntax.Value{Kind: syntax.Ref, N: root}}
+			v, calls := f.View(), 0
+			v.StopBy(stopFunc(func() error {
+				if calls++; calls > after {
+					return errors.New("given up")
+				}
+				return nil
+			}))
+			got := tree.Find(v, 3)
+			if v.GaveUp() {
+				given++
+			} else if len(got.List) != 600 {
+				t.Errorf("object %d, not given up: the array is %s", root, brief(got))
+			}
+			if n := len(tree.long) + tree.plain.len(); after == 0 && n != 0 {
+				t.Errorf("object %d: %d nodes are kept of a reading that was given up at once", root, n)
+			}
+			for range 2 {
+				if got := tree.Find(f.View(), 3); len(got.List) != 600 {
+					t.Errorf("object %d, given up after %d: the array is %s for the next reader", root, after, brief(got))
+				}
+			}
 		}
+		if given < 2 {
+			t.Errorf("object %d: given up %d times: the test shows nothing", root, given)
+		}
+	}
+}
+
+// An array that is read by itself from an object stream has strings of its
+// own, as the objects of the stream have: it does not keep the stream.
+func TestNumberTreeArrayKeepsNoStream(t *testing.T) {
+	b := doc(func(b *pdftest.Builder) { b.ObjStm = true }, "BT ET")
+	addNumberTree(b, map[int]string{11: leafOf("[0 9]", "0 "+longArray(1, 5000)+" 1 [(said) << /AF /Name >> ()]")})
+	f := open(t, b.Bytes())
+	tree := NumberTree{Root: syntax.Value{Kind: syntax.Ref, N: 10}}
+	tree.Find(f, 0)
+	v := tree.Find(f, 1) // the leaf is kept without its arrays
+	want := fmt.Sprint(v)
+	if len(tree.long) != 1 || len(v.List) != 3 {
+		t.Fatalf("%d long nodes, and the array is %s", len(tree.long), brief(v))
+	}
+	for _, s := range f.stms.stms {
+		clear(s.data)
+	}
+	if got := fmt.Sprint(v); got != want {
+		t.Errorf("the array is %s once the stream is cleared; want %s", got, want)
 	}
 }
