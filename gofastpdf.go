@@ -168,8 +168,9 @@ func internalError(r any) string {
 }
 
 // panicHook, when set by a test, is called where a panic is recovered
-// from: "page", "image", "describe", "child"; and at "layout", before a
-// page that was read is laid out.
+// from: "page", "image", "describe", "child"; at "layout", before a
+// page that was read is laid out; and for each "name" and each "link" that
+// is compared with the blocks and the links of a page.
 var panicHook func(where string)
 
 // Warning codes that only this library uses. Each states a fact about
@@ -557,7 +558,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						if stopped(stop) {
 							return // each image is compared with every link
 						}
-						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs)
+						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs, stop)
 					}
 					out.images = append(out.images, imageRef{block: int32(k), obj: c.Images[i].Obj, inline: c.Images[i].Inline,
 						dict: c.Images[i].Dict, data: c.Images[i].Data})

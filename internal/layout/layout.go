@@ -256,6 +256,7 @@ type builder struct {
 	out    []byte
 	hyph   []int32 // the hyphens at line ends in out
 	stats  Stats
+	steps  int // of the search for tables since it last looked at Options.Stop
 	// The words of a block and their atoms, for its spans.
 	atomBuf   []atom
 	placedBuf []placed

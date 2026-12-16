@@ -131,3 +131,111 @@ func TestPageCalledOffInItsLayout(t *testing.T) {
 		}
 	}
 }
+
+// A deadline ends the search for the blocks that named destinations are at,
+// and for the link of an image among the annotations of its Link element, at
+// the next name and the next annotation. The page is thrown away, and the
+// next reading of the same File is whole.
+func TestCalledOffAmongNamesAndLinks(t *testing.T) {
+	const n = 20
+	var names, kids strings.Builder
+	for i := range n {
+		fmt.Fprintf(&names, "/n%d [4 0 R /XYZ 72 %d 0] ", i, 730-30*i)
+		kids.WriteString("12 0 R ")
+	}
+	b := pdftest.New()
+	b.Root = b.Add("<< /Type /Catalog /Pages 2 0 R /Dests << " + names.String() + ">> /MarkInfo << /Marked true >> /StructTreeRoot 10 0 R >>")
+	b.Add("<< /Type /Pages /Kids [4 0 R] /Count 1 >>")
+	b.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	b.Add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Im 6 0 R >> >> /Contents 5 0 R /StructParents 0 /Annots [13 0 R] >>")
+	var text strings.Builder
+	for i := range n {
+		fmt.Fprintf(&text, "BT /F1 12 Tf 72 %d Td (place %d) Tj ET ", 720-30*i, i)
+	}
+	b.Add(pdftest.Stream("", text.String()+"/Figure << /MCID 0 >> BDC q 50 0 0 50 400 100 cm /Im Do Q EMC"))
+	b.Add(pdftest.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80"))
+	for range 3 {
+		b.Add("null")
+	}
+	b.Add("<< /Type /StructTreeRoot /K 11 0 R /ParentTree << /Nums [0 [11 0 R]] >> >>")
+	// The link of the image is the last that its element names.
+	b.Add("<< /S /Link /P 10 0 R /Pg 4 0 R /K [0 " + kids.String() + "14 0 R] >>")
+	b.Add("<< /Type /OBJR /Obj 4 0 R >>")
+	b.Add("<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /A << /S /URI /URI (https://example.org/) >> >>")
+	b.Add("<< /Type /OBJR /Obj 13 0 R >>")
+	data := b.Bytes()
+
+	t.Cleanup(func() { panicHook = nil })
+	for _, workers := range []int{1, 4} {
+		for where, all := range map[string]int{"name": n, "link": n + 1} {
+			asked := 0
+			panicHook = func(at string) {
+				if at == where {
+					asked++
+				}
+			}
+			opts := &gofastcore.Options{Spans: true, Workers: workers}
+			f, err := OpenBytes(data, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			whole, err := f.Document(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := whole.Parts[0].Blocks[len(whole.Parts[0].Blocks)-1]
+			if asked != all || whole.Parts[0].Blocks[0].Loc.Anchor == "" || last.Image == nil || last.Image.Href == "" {
+				t.Fatalf("%s: %d asked, want %d; or a block without its name or its link", where, asked, all)
+			}
+			for _, at := range []int{1, 7, all} {
+				if where == "link" {
+					// Told directly: a context tells a page from another goroutine.
+					var stop atomic.Bool
+					asked = 0
+					panicHook = func(s string) {
+						if s == where {
+							if asked++; asked == at {
+								stop.Store(true)
+							}
+						}
+					}
+					if out := f.readPage(0, want{stop: &stop, structure: f.describe().structure, dests: f.describe().dests}, nil); len(out.part.Blocks) > 0 || len(out.images) > 0 || asked != at {
+						t.Errorf("ended at annotation %d: %d asked, a page of %d blocks", at, asked, len(out.part.Blocks))
+					}
+				}
+				for _, parts := range []bool{false, true} {
+					ctx, cancel := context.WithCancel(context.Background())
+					asked = 0
+					panicHook = func(s string) {
+						if s != where {
+							return
+						}
+						if asked++; asked == at {
+							cancel()
+						}
+					}
+					var doc *gofastcore.Document
+					given, err := 0, error(nil)
+					if parts {
+						for _, e := range f.Parts(ctx) {
+							if err = e; e == nil {
+								given++
+							}
+						}
+					} else {
+						doc, err = f.Document(ctx)
+					}
+					cancel()
+					if !errors.Is(err, context.Canceled) || doc != nil || given > 0 || where == "name" && asked != at {
+						t.Errorf("%s, %d workers, parts %v, ended at %d: %d asked, %d parts and a document %v are given, error %v", where, workers, parts, at, asked, given, doc != nil, err)
+					}
+				}
+			}
+			panicHook = nil
+			again, err := f.Document(context.Background())
+			if err != nil || !reflect.DeepEqual(again, whole) {
+				t.Errorf("%s: the next reading is not whole: %v", where, err)
+			}
+		}
+	}
+}

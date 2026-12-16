@@ -74,6 +74,9 @@ func (b *builder) bands(rows []trow) []ruleBand {
 		return false
 	}
 	for _, h := range hs {
+		if b.ended(len(hs)) {
+			return nil
+		}
 		if h.hi-h.lo >= bandRuleMin && !inGrid(h) {
 			rules = append(rules, h)
 		}
@@ -138,10 +141,10 @@ func (b *builder) bandTables(out []ruleBand, rows []trow, group []arule) []ruleB
 	first := 0     // the rule over the first slab of cur
 	flush := func(next int) {
 		if len(cur) >= bandMinRows {
-			if g := bandGutters(cur); len(g) > 0 {
+			if g := b.bandGutters(cur); len(g) > 0 {
 				t := ruleBand{rows: cur, g: g}
 				if b.slabsAreRows(cur, ends, g) {
-					t.grid = bandGrid(cur, ends, g, group[first:first+len(ends)+1])
+					t.grid = b.bandGrid(cur, ends, g, group[first:first+len(ends)+1])
 				}
 				out = append(out, t)
 			}
@@ -160,6 +163,9 @@ func (b *builder) bandTables(out []ruleBand, rows []trow, group []arule) []ruleB
 			r := rows[at]
 			var in []seg
 			for _, sg := range r.segs {
+				if ln := &b.lines[sg.line]; b.ended(int(ln.hi - ln.lo)) {
+					return out
+				}
 				// A segment is the table's when its middle is between
 				// the ends of the rules. Text is not measured to the
 				// point, and a cell at the edge can reach past the rule a
@@ -233,6 +239,9 @@ func (b *builder) slabsAreRows(rows []trow, ends []int, g []gutter) bool {
 			for i, r := range slab {
 				text := ""
 				for _, s := range r.segs {
+					if b.ended(cols) {
+						return false
+					}
 					if colOf((s.u0+s.u1)/2) == c {
 						if text != "" {
 							text += " "
@@ -278,9 +287,10 @@ func (b *builder) slabsAreRows(rows []trow, ends []int, g []gutter) bool {
 // gutter, in the slabs where no text reaches over it. Where text does,
 // the cells on its two sides are one, as with a rule left out of a grid
 // that is drawn. The level rules reach as far as the text does.
-func bandGrid(rows []trow, ends []int, g []gutter, rules []arule) grid {
-	lo, hi := rules[0].lo, rules[0].hi
+func (b *builder) bandGrid(rows []trow, ends []int, g []gutter, rules []arule) grid {
+	lo, hi, n := rules[0].lo, rules[0].hi, 0
 	for _, r := range rows {
+		n += len(r.segs)
 		for _, s := range r.segs {
 			lo, hi = min(lo, s.u0-1), max(hi, s.u1+1)
 		}
@@ -290,6 +300,9 @@ func bandGrid(rows []trow, ends []int, g []gutter, rules []arule) grid {
 		out.hs = append(out.hs, arule{r.at, lo, hi})
 	}
 	for _, x := range g {
+		if b.ended(n) {
+			return grid{}
+		}
 		mid := (x.u0 + x.u1) / 2
 		from := 0
 		for k, end := range ends {
@@ -327,7 +340,7 @@ func (b *builder) lineWithin(li int32, lo, hi float64) bool {
 // next holds a cell over several columns, as a header often does; such
 // rows, a fifth of them at most, are found first, by the stretches that
 // the others leave white, and do not count.
-func bandGutters(rows []trow) []gutter {
+func (b *builder) bandGutters(rows []trow) []gutter {
 	allow := len(rows) / 5
 	if allow == 0 {
 		return gutters(rows, nil, 0)
@@ -337,6 +350,9 @@ func bandGutters(rows []trow) []gutter {
 	n := 0
 	for i, r := range rows {
 		for _, s := range r.segs {
+			if b.ended(len(wide)) {
+				return nil
+			}
 			for _, x := range wide {
 				// Over an end of the gutter, not inside it: text inside
 				// is a column that few rows have text in.

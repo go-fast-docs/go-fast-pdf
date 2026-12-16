@@ -1103,7 +1103,7 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 		last, stopped := 0, false
 		// Each page is compared with the pages around it before it is
 		// handed on (furniture.go).
-		win := furnitureWindow{titles: titlesByPage(f.describe().outline), dests: f.namedDests()}
+		win := furnitureWindow{ctx: ctx, titles: titlesByPage(f.describe().outline), dests: f.namedDests()}
 		emit := func(out *pageOut) bool {
 			// What the handle says of the file follows the parts it has
 			// handed out, not the pages that wait to be compared.
@@ -1141,7 +1141,9 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 			return keep && win.push(out, emit) && !cut
 		})
 		if err == nil && !stopped {
-			win.flush(emit)
+			if win.flush(emit); win.ended {
+				err = ctx.Err()
+			}
 		}
 		if !stopped && err == nil && limit == nil && !f.pagesCut() {
 			// What the file holds and shows on no page comes last.
@@ -1247,8 +1249,8 @@ func (p *Page) read(w want) (pageOut, error) {
 	notes(&out.part, out.styles, out.marks, &s)
 	lists(&out.part, out.styles, out.items)
 	headings(&out.part, out.styles, &s, titlesByPage(f.describe().outline)[out.part.Number])
-	nameAnchors(&out.part, f.namedDests().named(out.part.Number))
-	nameAnchors(&out.part, out.anchors)
+	nameAnchors(context.Background(), &out.part, f.namedDests().named(out.part.Number))
+	nameAnchors(context.Background(), &out.part, out.anchors)
 	labelPlaces(&out.part, out.label)
 	st.charge(&out.part, out.textCut)
 	f.note(&out)
@@ -1288,7 +1290,7 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	last, cut := 0, 0
 	// Each page is compared with the pages around it before it is put
 	// in the document (furniture.go).
-	win := furnitureWindow{titles: titlesByPage(f.describe().outline), dests: f.namedDests()}
+	win := furnitureWindow{ctx: ctx, titles: titlesByPage(f.describe().outline), dests: f.namedDests()}
 	// What a page says of the file is taken when the page is put in the
 	// document, not before: a page that waits to be compared and is not
 	// put in it, past where the limit on text ends the document, adds

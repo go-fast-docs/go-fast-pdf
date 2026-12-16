@@ -77,6 +77,31 @@ func (b *builder) cellLinks(n int, words func(k int, fn func(w gofastcore.Rect))
 // stopped reports whether the page was called off (Options.Stop).
 func (b *builder) stopped() bool { return b.opts.Stop != nil && b.opts.Stop.Load() }
 
+// ended is stopped for the loops of the search for tables, asked before each
+// n steps: it looks once in stopEvery of them, which take well under a
+// millisecond, so that a page of small tables does not pay for it.
+func (b *builder) ended(n int) bool {
+	b.steps += n
+	return b.steps > stopEvery && b.lookStopped()
+}
+
+func (b *builder) lookStopped() bool {
+	if stopHook != nil {
+		stopHook()
+	}
+	if b.stopped() {
+		return true // and at the next question: steps stays
+	}
+	b.steps = 0
+	return false
+}
+
+// stopEvery and stopHook, called at each look, are variables for the tests.
+var (
+	stopEvery = 1 << 15
+	stopHook  func()
+)
+
 // segWords gives fn the box of each word of segment s.
 func (b *builder) segWords(s seg, fn func(w gofastcore.Rect)) {
 	ln := b.lines[s.line]

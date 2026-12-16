@@ -200,12 +200,12 @@ func (b *builder) findTables(first int) (taken []line, blocks []int32) {
 			rows = keep
 		}
 	}
-	for i := 0; i < len(rows); {
+	for i := 0; i < len(rows) && !b.ended(1); {
 		if len(rows[i].segs) < 2 {
 			i++
 			continue
 		}
-		j, g := tableRegion(rows, i)
+		j, g := b.tableRegion(rows, i)
 		if period := add(rows[i:j], g, true); period > 0 {
 			// Tables set side by side: each is weighed by itself, and a
 			// line with text in two of them is two lines.
@@ -213,7 +213,7 @@ func (b *builder) findTables(first int) (taken []line, blocks []int32) {
 			// by itself has no gutter and is no table.
 			b.cutAcross(rows[i:j], g, period)
 			lines = b.lines[first:]
-			for m := 0; period > 1 && m < (len(g)+1)/period; m++ {
+			for m := 0; period > 1 && m < (len(g)+1)/period && !b.ended(len(rows)*len(g)); m++ {
 				part, pg := sideBySidePart(rows[i:j], g, period, m)
 				add(part, pg, false)
 			}
@@ -413,7 +413,7 @@ type gutter struct{ u0, u1 float64 }
 // one before or set at another size, at the second row in a row that
 // crosses, or when more than a fifth of its rows cross; rows that cross
 // at its end are not its own.
-func tableRegion(rows []trow, i int) (int, []gutter) {
+func (b *builder) tableRegion(rows []trow, i int) (int, []gutter) {
 	r := &rows[i]
 	var g []gutter
 	for k := 1; k < len(r.segs); k++ {
@@ -426,7 +426,7 @@ func tableRegion(rows []trow, i int) (int, []gutter) {
 	}
 	j, crossing, before := i+1, 0, false
 	next := make([]gutter, len(g))
-	for ; j < len(rows); j++ {
+	for ; j < len(rows) && !b.ended(len(g)); j++ {
 		a, c := &rows[j-1], &rows[j]
 		if c.v-a.v > rowPitchMax*max(a.size, c.size) || c.size > 1.35*a.size || a.size > 1.35*c.size {
 			break
@@ -435,7 +435,7 @@ func tableRegion(rows []trow, i int) (int, []gutter) {
 		// still wide enough, or crossed.
 		crossed := false
 		copy(next, g)
-		for x := range next {
+		for x := 0; x < len(next) && !b.ended(len(c.segs)); x++ {
 			for _, s := range c.segs {
 				gx := &next[x]
 				if s.u1 <= gx.u0 || s.u0 >= gx.u1 {
@@ -464,15 +464,18 @@ func tableRegion(rows []trow, i int) (int, []gutter) {
 		}
 		before = crossed
 	}
-	for j > i+1 && crosses(rows[j-1], g) {
+	for j > i+1 && b.crosses(rows[j-1], g) {
 		j--
 	}
 	return j, g
 }
 
 // crosses reports whether a segment of a row reaches over a gutter.
-func crosses(r trow, g []gutter) bool {
+func (b *builder) crosses(r trow, g []gutter) bool {
 	for _, s := range r.segs {
+		if b.ended(len(g)) {
+			return false
+		}
 		for _, x := range g {
 			if s.u0 < x.u1 && s.u1 > x.u0 {
 				return true
@@ -709,6 +712,9 @@ func (b *builder) makeTable(rows []trow, g []gutter, split, banded bool) (blk, i
 			if t == "" {
 				continue
 			}
+			if b.ended(len(r) - x) {
+				return blk{}, 0, false
+			}
 			n++
 			same := 0
 			for _, u := range r[x:] {
@@ -925,6 +931,9 @@ func (b *builder) acrossCells(grid []tgrow) bool {
 	for _, r := range grid {
 		for k := 1; k < len(r.cells); k++ {
 			for _, s := range r.cells[k].segs {
+				if b.ended(k) {
+					return false
+				}
 				for j := range k {
 					for _, t := range r.cells[j].segs {
 						if t.line == s.line {
@@ -1060,7 +1069,7 @@ func (b *builder) cutAcross(rows []trow, g []gutter, period int) {
 			}
 			return cmp.Compare(r.segs[x].lo, r.segs[y].lo)
 		})
-		for n := 1; n < len(order); n++ {
+		for n := 1; n < len(order) && !b.ended(len(g)+len(order)); n++ {
 			x, y := order[n], order[n-1]
 			if orig[x] != orig[y] {
 				continue

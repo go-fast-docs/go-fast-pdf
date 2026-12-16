@@ -1,6 +1,7 @@
 package gofastpdf
 
 import (
+	"context"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -196,6 +197,7 @@ type furnitureWindow struct {
 	behind  [][]mark // the marks of the pages handed on, the last furnitureReach of them
 	last    lastBody
 	done    bool // a page was refused; nothing more is handed on
+	ended   bool // ctx ended in the search for what is named on a page
 	// cut is set once a page that the limit on text cut before it was
 	// laid out (pageOut.textCut) is pushed: the document ends with it.
 	// The pages after it still wait here, so that it is handed on when
@@ -213,6 +215,8 @@ type furnitureWindow struct {
 	// words are the words of the pages so far, for the hyphens at the
 	// ends of lines.
 	words wordSet
+	// ctx ends the search for the blocks that they name.
+	ctx context.Context
 	// dests gives the named destinations of a page, for its anchors.
 	dests *destinations
 
@@ -368,8 +372,10 @@ func (w *furnitureWindow) next(emit func(*pageOut) bool) bool {
 	headings(part, out.styles, &w.sizes, w.titles[part.Number])
 	// The names of places on the page, once its headers and footers are
 	// known: a name does not go on those.
-	nameAnchors(part, w.dests.named(part.Number))
-	nameAnchors(part, out.anchors)
+	if !nameAnchors(w.ctx, part, w.dests.named(part.Number)) || !nameAnchors(w.ctx, part, out.anchors) {
+		w.done, w.ended = true, true // the page is not handed on
+		return false
+	}
 
 	if len(w.behind) == furnitureReach {
 		copy(w.behind, w.behind[1:])
