@@ -116,7 +116,8 @@ func TestTableRowsCost(t *testing.T) {
 
 func TestTableDetailsCost(t *testing.T) {
 	limittest.CheckDetails(t, "a tagged table", func(r limittest.Rows, limit int64) ([]*gofastcore.Table, error) {
-		per := 1024 / r.Cells
+		// Few links on a page: each cell is compared with each of them.
+		per := 256 / r.Cells
 		return readTables(sharedTable(r.Count/per, per, r.Cells, r.Text, true), limit)
 	})
 }
