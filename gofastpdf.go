@@ -593,7 +593,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 		out.attachments = append(out.attachments, attachment{spec: fs})
 	}
 	cutDoc(f, boundAttachments, int64(cut), 0)
-	tables.fill(lay.Blocks, &lay)
+	tables.fill(lay.Blocks, &lay, w.textLimit)
 	part.Blocks = lay.Blocks
 	part.Warnings = append(part.Warnings, res.Warnings...)
 	// The headings that the structure tree names.

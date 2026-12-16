@@ -1,6 +1,7 @@
 package gofastpdf
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -415,19 +416,32 @@ func (pt *pageTables) agrees(t int32, lay *layout.Result) bool {
 // fill makes the blocks of kind table that the layout made into tables:
 // the rows of each that have content on the page, and the columns of
 // the whole table.
-func (pt *pageTables) fill(blocks []gofastcore.Block, lay *layout.Result) {
+//
+// limit is the limit on the text of a page (want.textLimit). A page that
+// passes it is cut before the block that does not fit (state.charge), so
+// once the tables alone pass it, the one that does is made without its
+// cells, and none after it: no reader gets them.
+func (pt *pageTables) fill(blocks []gofastcore.Block, lay *layout.Result, limit int64) {
 	if pt == nil {
 		return
 	}
 	j := 0
 	for k := range blocks {
 		b := &blocks[k]
+		if limit < 0 {
+			return
+		}
+		if b.Table != nil {
+			limit -= int64(blockBytes(b)) // found by rules or alignment: it has its grid
+		}
 		if b.Kind != gofastcore.KindTable || b.Table != nil || j >= len(lay.Tables) {
-			continue // a table found by alignment has its grid
+			continue
 		}
 		t := lay.Tables[j]
 		j++
-		if !pt.table(b, t, lay.CellText, lay.CellBox, lay.CellHref) {
+		if pt.table(b, t, lay.CellText, lay.CellBox, lay.CellHref, limit) {
+			limit -= int64(blockBytes(b))
+		} else {
 			// No grid to give: the text of its cells, row by row, as a
 			// paragraph, and a cell that links somewhere a span over its
 			// text. (The grids that the tree and XPS story fragments give
@@ -455,8 +469,10 @@ func (pt *pageTables) fill(blocks []gofastcore.Block, lay *layout.Result) {
 // table makes block b the table t of the page from the text of its
 // cells, and where they link to (hrefs, nil for nowhere: a cell's link
 // is at its top left, and of two cells in one place the first's). It
-// reports false when there is no grid to give.
-func (pt *pageTables) table(b *gofastcore.Block, t int32, text []string, boxes []gofastcore.Rect, hrefs []string) bool {
+// reports false when there is no grid to give. A table whose rows and
+// cells alone take more than limit has them, for blockBytes to count, but
+// one row for all and nothing in it: the page is cut before it.
+func (pt *pageTables) table(b *gofastcore.Block, t int32, text []string, boxes []gofastcore.Rect, hrefs []string, limit int64) bool {
 	g := pt.grids[t]
 	lo, hi := g.rows, int32(-1)
 	for c, tc := range pt.cellTable {
@@ -469,6 +485,10 @@ func (pt *pageTables) table(b *gofastcore.Block, t int32, text []string, boxes [
 	hi = min(hi, g.rows-1)
 	if hi < lo || int64(hi-lo+1)*int64(g.cols) > maxTableCells {
 		return false
+	}
+	if int64(hi-lo+1)*(gofastcore.RowCost+gofastcore.CellCost*int64(g.cols)) > limit {
+		b.Table = &gofastcore.Table{Rows: slices.Repeat([][]string{make([]string, g.cols)}, int(hi-lo+1))}
+		return true
 	}
 	rows := make([][]string, hi-lo+1)
 	for r := range rows {
