@@ -524,6 +524,9 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				// Tables that the page does not bear out are its text again.
 				lay = layout.Build(layout.Page{M: m, Width: width, Height: height}, c, lopts)
 			}
+			if lay.BigGrid {
+				limits.Add(boundTableCells, 1, 0)
+			}
 			images = len(c.Images)
 			for k, i := range lay.Images {
 				if i >= 0 {
@@ -590,7 +593,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 		out.attachments = append(out.attachments, attachment{spec: fs})
 	}
 	cutDoc(f, boundAttachments, int64(cut), 0)
-	tables.fill(lay.Blocks, &lay)
+	tables.fill(lay.Blocks, &lay, w.textLimit)
 	part.Blocks = lay.Blocks
 	part.Warnings = append(part.Warnings, res.Warnings...)
 	// The headings that the structure tree names.

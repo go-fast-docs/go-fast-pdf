@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"iter"
 	"slices"
 )
 
@@ -53,11 +54,19 @@ type ruleBand struct {
 	grid grid
 }
 
-// bands returns the tables that the level rules of the page mark among
-// rows, which are those of text set upright.
-func (b *builder) bands(rows []trow) []ruleBand {
+// bands gives the tables that the level rules of the page mark among
+// rows, which are those of text set upright. Rules of each width can be
+// around the same rows, and each such table has a copy of them: no more
+// than those of one width are held.
+func (b *builder) bands(rows []trow) iter.Seq[ruleBand] {
+	return func(yield func(ruleBand) bool) {
+		b.eachBand(rows, yield)
+	}
+}
+
+func (b *builder) eachBand(rows []trow, yield func(ruleBand) bool) {
 	if len(b.c.Rules) < 2 || len(rows) < bandMinRows {
-		return nil
+		return
 	}
 	hs, _ := b.displayRules()
 	rules := hs[:0:0]
@@ -75,14 +84,14 @@ func (b *builder) bands(rows []trow) []ruleBand {
 	}
 	for _, h := range hs {
 		if b.ended(len(hs)) {
-			return nil
+			return
 		}
 		if h.hi-h.lo >= bandRuleMin && !inGrid(h) {
 			rules = append(rules, h)
 		}
 	}
 	if len(rules) < 2 || len(rules) > maxBandRules {
-		return nil
+		return
 	}
 	// Those of one width together, from the top.
 	slices.SortFunc(rules, func(a, c arule) int {
@@ -98,7 +107,6 @@ func (b *builder) bands(rows []trow) []ruleBand {
 		}
 		return 0
 	})
-	var out []ruleBand
 	done := make([]bool, len(rules))
 	for i := range rules {
 		if done[i] {
@@ -123,14 +131,17 @@ func (b *builder) bands(rows []trow) []ruleBand {
 			}
 			return 0
 		})
-		out = b.bandTables(out, rows, group)
+		for _, t := range b.bandTables(rows, group) {
+			if !yield(t) {
+				return
+			}
+		}
 	}
-	return out
 }
 
-// bandTables adds the tables between the rules of group, which have one
+// bandTables returns the tables between the rules of group, which have one
 // width and are in order from the top.
-func (b *builder) bandTables(out []ruleBand, rows []trow, group []arule) []ruleBand {
+func (b *builder) bandTables(rows []trow, group []arule) (out []ruleBand) {
 	lo, hi := group[0].lo-ruleSnap, group[0].hi+ruleSnap
 	over := bandOver * (hi - lo)
 	// The rows of each slab, with the segments that are between the
@@ -300,7 +311,11 @@ func (b *builder) bandGrid(rows []trow, ends []int, g []gutter, rules []arule) g
 		out.hs = append(out.hs, arule{r.at, lo, hi})
 	}
 	for _, x := range g {
-		if b.ended(n) {
+		// An upright rule for each gutter in each slab. With so many, the
+		// rows of text between the gutters are a grid above the bound too:
+		// makeTable refuses it, and the page says so. The rules themselves
+		// could be a smaller one, for those that are close are one (places).
+		if b.ended(n) || int64(len(out.vs)) > tableCells {
 			return grid{}
 		}
 		mid := (x.u0 + x.u1) / 2

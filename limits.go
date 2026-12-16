@@ -80,8 +80,10 @@ var (
 	boundPageLabel = &file.Bound{Key: "page labels", Message: func(_, bytes int64) string {
 		return fmt.Sprintf("the page's label is longer than %d bytes and is not given as the page label of the blocks on the page (%d bytes)", maxPageLabelBytes, bytes)
 	}}
-	boundTableCells = &file.Bound{Key: "table cells", Message: func(n, _ int64) string {
-		return fmt.Sprintf("tables whose grid has more than %d cells (rows times columns) are not given as tables; the text of their cells is paragraphs (%d tables)", maxTableCells, n)
+	// Without a count: the file can declare a grid where the page has one of
+	// another size.
+	boundTableCells = &file.Bound{Key: "table cells", Message: func(_, _ int64) string {
+		return fmt.Sprintf("a grid of more than %d cells (rows times columns) is not given as a table; its text is laid out as the rest of the page is", maxTableCells)
 	}}
 	// Of a page of an XPS document.
 	boundXPSLinks = &file.Bound{Key: "links", Message: func(n, _ int64) string {

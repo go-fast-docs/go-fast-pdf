@@ -125,9 +125,9 @@ The library
   one stream, is read to its end before the context is looked at again: with an object of 8.4 million values that is after 0.6 seconds.
   The search for tables looks at the context too, once in 32,768 steps. Without a deadline its time grows with the
   square of the columns, with the cube where level rules are drawn between the rows, and for tables drawn with
-  upright rules with the square of the rows: 8 rows of 60,000 columns, a file of 31 KB, take 39 seconds, 8 rows of
-  2,000 columns with a rule under each, 1.8 KB, 12.8, and 100,000 rows of text in 3 columns between two rules, 21
-  KB, 50. So does the choice of the block that a named destination is at, with `Spans` (120,000 names and 60,000
+  upright rules with the square of the rows: 8 rows of 32,000 columns, a file of 17 KB, take 11 seconds, 8 rows of
+  2,000 columns with a rule under each, 1.8 KB, 12, and 32,000 rows of text in 3 columns between two rules, 7 KB,
+  5. So does the choice of the block that a named destination is at, with `Spans` (120,000 names and 60,000
   pictures on one page, 318 KB: 12 seconds), and of the link of a picture in a `Link` element (500,000 annotations
   in the element and 60,000 links on the page, 7 KB: 6 seconds). With a deadline of 1 second each of these files is
   given up within 0.2 seconds of it. What is done once for each piece of text of a page does not look at it: a page
@@ -142,16 +142,29 @@ The library
   GB at the peak, with 1 worker or with 24. An object has at most `MaxDecodedBytes` divided by 64 bytes of
   values, 16.8 million by default, which would take about 4 GB (not measured: twice the one above). A service
   that reads files from strangers sets `MaxDecodedBytes` lower: at 64 MiB an object has 1 million values at most.
-- **bounds its memory** by the limits below, with two exceptions. Each is a number that a caller can lower. The
+- **bounds its memory** by the limits below, with one exception. Each is a number that a caller can lower. The
   objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings, and the one of more than
   65,536 values parsed last is kept beside them until the next one takes its place or the file is closed: a file
   of 3.3 KB, 100 objects that lead to one string of 1 MiB, holds 1.1 MiB after it is read once, and 19 MiB
-  after six readings. One exception is a name tree that is not in order, or does not have a name that is
+  after six readings. The exception is a name tree that is not in order, or does not have a name that is
   looked for: it is read whole, once, and the destinations in it are kept as the file gives them, outside these
   limits. 60 nodes that open in front of one
   array of 30,000 numbers, a file of 1.2 KB, take about 160 MiB at the peak, and 90 MiB are held for as long as the
-  file is open. The other is the search for tables: on a page of very many columns and rows it can take more
-  memory than the limits say. A caller that reads untrusted files should bound the memory of the process from outside.
+  file is open.
+
+  While a page is laid out, each piece of its text takes memory, 0.9 to 2.5 KB in the files tried: 296 MiB for 128,000
+  pieces in columns side by side, a file of 9 KB, and so about 1.3 GB for the 524,288 that are read of a page. The
+  upright rules of tables cut such pieces, at up to 524,288 places more, and each part takes about 1 KB: 83 MiB for
+  80,000 parts, and so about 0.5 GB more (both extrapolated, not measured). To that the search for tables adds up to
+  about 25 MiB for a grid just under its bound, however few pieces are in it, one grid at a time, and each table it
+  finds holds 16 bytes for each cell, 4 MiB at the most, beside what its pieces take: 8 tables of 500 rows and 500
+  columns, a file of 34 KB, take 45 MiB, 3 KB for each piece with the tables counted in. The tables that the file
+  declares on a page are made until they alone pass `MaxTextBytes`, where the page is cut. One cell that says what it
+  spans is enough for a table, so a small file reaches that, and what they hold is more than what is counted: 218 MiB
+  under a limit of 128 MiB for tables of 500 rows and 500 columns, a file of 138 KB, and 221 under one of 64 for
+  tables of 1,024 rows and one column, 525 KB. At the default limit that is about 450 and 900 MiB (extrapolated, not
+  measured). All of this is for each page that is read at the same time. A caller that reads untrusted files should
+  bound the memory of the process from outside.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 
 It does **not**
@@ -240,7 +253,7 @@ Bounds that are fixed:
 | Names (attached files, form fields, authors, keys of the document information) | 1,024 bytes |
 | Names that are anchors (named destinations, identifiers of structure elements, an XPS document's link targets) | 512 bytes; a longer one is no anchor, and is counted |
 | Of the structure tree, on one page | 65,536 marked-content identifiers; 65,536 bytes of a figure's description |
-| The grid of a table of the structure tree (or of an XPS document's story fragments) | 262,144 cells, rows times columns; 1,024 rows or columns spanned by one cell. A larger table is its text, as paragraphs |
+| The grid of a table | 262,144 cells, rows times columns; the rows are lines of text for a table that is found by how its text lines up, or by rules between its columns alone. In the structure tree, and in an XPS document's story fragments, 1,024 rows or columns spanned by one cell. A larger grid is not given as a table, also where it is mostly empty and would be none: its text is laid out as the rest of the page is, with `limit.exceeded` |
 | Codespace ranges of one CMap | 256; those past them are counted with `limit.exceeded` |
 | Elements of the arrays of one operator, text of one code in a ToUnicode map, an inline image's dictionary, a link's address | 1,048,576; 4,096 bytes (the text is cut there, not dropped); 65,536 bytes; 4,096 bytes |
 | Warnings of one file | 8 of each code, in the order of their messages, and one more that counts the others |

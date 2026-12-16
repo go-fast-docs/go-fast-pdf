@@ -72,7 +72,7 @@ func TestTableSearchOfAPageCalledOff(t *testing.T) {
 		{"numbers in columns", rows(0, 5, n, 4.5, number),
 			map[string]int{"findTables": 1, "tableRegion": 4 * n, "crosses": n, "makeTable": 5 * n}},
 		{"columns of prose, each row a line", rows(0, 8, n, 9, func(int, int) string { return "of the big" }),
-			map[string]int{"findTables": 1, "tableRegion": 7 * n, "cutAcross": 8 * (n - 1)}},
+			map[string]int{"findTables": 1, "tableRegion": 7 * n, "cutAcross": 8*(n-1) + 8*n}},
 		{"pairs side by side", rows(0, 8, n, 9, func(r, k int) string {
 			if k%2 == 1 {
 				return "12"
@@ -81,12 +81,12 @@ func TestTableSearchOfAPageCalledOff(t *testing.T) {
 		}) + rows(8, 11, 2, 9, func(r, k int) string { return []string{"abcdefg", "12"}[k] }),
 			map[string]int{"findTables": n / 2}},
 		{"rules between the rows", rules(0, 1, 2, 3, 4, 5, 6, 7, 8) + rows(0, 8, n, 4.5, number),
-			map[string]int{"bands": 2, "bandTables": 8 * n, "bandGutters": 8 * n, "bandGrid": n - 1}},
+			map[string]int{"eachBand": 2, "bandTables": 8 * n, "bandGutters": 8 * n, "bandGrid": n - 1}},
 		{"rules around the rows", rules(0, 1, 8) + rows(0, 8, n, 4.5, number),
-			map[string]int{"bands": 2, "bandTables": 8 * n, "slabsAreRows": 7 * n * n}},
+			map[string]int{"eachBand": 2, "bandTables": 8 * n, "slabsAreRows": 7 * n * n}},
 		// Tables drawn with upright rules, by their rows.
 		{"rows of text between two rules", drawn(3, 0, 4, n) + columnsOf(0, n, 1, 3, number),
-			map[string]int{"ruledTable": 1 + n, "splitRows": 2*2 + 3*3*n}},
+			map[string]int{"ruledTable": 1 + n, "splitRows": 2*2 + 2*3 + 3*3*n}},
 		{"entries of several lines", drawn(3, 0, 4, n) + columnsOf(0, n, 4, 1, number) + columnsOf(0, n, 1, 3, func(r, k int) string {
 			if k == 0 {
 				return ""

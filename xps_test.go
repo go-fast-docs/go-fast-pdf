@@ -1546,7 +1546,7 @@ func TestXPSFragments(t *testing.T) {
 			t.Errorf("a table past the bound: %q", xpsBlocks(&doc.Parts[0]))
 		}
 	}
-	if w, ok := warning(doc.Parts[0].Warnings, gofastcore.WarnLimitExceeded); !ok || !strings.Contains(w.Message, "(1 tables)") {
+	if w, ok := warning(doc.Parts[0].Warnings, gofastcore.WarnLimitExceeded); !ok || !strings.Contains(w.Message, "a grid of more than 262144 cells") {
 		t.Errorf("a table past the bound: %+v", doc.Parts[0].Warnings)
 	}
 

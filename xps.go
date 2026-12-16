@@ -658,6 +658,9 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				// Tables that the page does not bear out are its text again.
 				*lay = layout.Build(page, c, lopts)
 			}
+			if lay.BigGrid {
+				limits.Add(boundTableCells, 1, 0)
+			}
 			images = len(c.Images)
 			for k, i := range lay.Images {
 				if i < 0 {
@@ -748,7 +751,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 		out.decoded = math.MaxInt64 / 4
 	}
 	out.lines, out.styles, out.marks = lay.Lines, lay.Styles, lay.Marks
-	tables.fill(lay.Blocks, lay)
+	tables.fill(lay.Blocks, lay, w.textLimit)
 	part.Blocks = lay.Blocks
 	out.items = treeItems(lay.Styles, tags)
 	if m := info.Marks; m != nil {
