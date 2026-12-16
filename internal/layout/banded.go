@@ -311,8 +311,10 @@ func (b *builder) bandGrid(rows []trow, ends []int, g []gutter, rules []arule) g
 		out.hs = append(out.hs, arule{r.at, lo, hi})
 	}
 	for _, x := range g {
-		// An upright rule for each gutter in each slab: so many are in no
-		// grid of a table's size (maxRuledCells).
+		// An upright rule for each gutter in each slab. With so many, the
+		// rows of text between the gutters are a grid above the bound too:
+		// makeTable refuses it, and the page says so. The rules themselves
+		// could be a smaller one, for those that are close are one (places).
 		if b.ended(n) || int64(len(out.vs)) > tableCells {
 			return grid{}
 		}

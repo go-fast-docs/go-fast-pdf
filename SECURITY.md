@@ -152,17 +152,19 @@ The library
   array of 30,000 numbers, a file of 1.2 KB, take about 160 MiB at the peak, and 90 MiB are held for as long as the
   file is open.
 
-  While a page is laid out, each piece of its text takes memory, 0.9 to 2.5 KB in the files tried:
-  296 MiB for 128,000 pieces in columns side by side, a file of 9 KB, and so about 1.3 GB for the 524,288 that a page
-  may have (extrapolated, not measured). To that the search for tables adds up to about 25 MiB for a grid just under
-  its bound, however few pieces are in it, one grid at a time, and each table it finds holds 16 bytes for each cell,
-  4 MiB at the most: 8 tables of 500 rows and 500 columns, a file of 34 KB, take 45 MiB. The tables
-  that the file declares on a page are made until they alone pass `MaxTextBytes`, where the page is cut. One cell that
-  says what it spans is enough for a table, so a small file reaches that, and what they hold is more than what is
-  counted: 218 MiB under a limit of 128 MiB for tables of 500 rows and 500 columns, a file of 138 KB, and 221 under
-  one of 64 for tables of 1,024 rows and one column, 525 KB. At the default limit that is about 450 and 900 MiB
-  (extrapolated, not measured). All of this is for each page that is read at the same time. A caller that reads untrusted
-  files should bound the memory of the process from outside.
+  While a page is laid out, each piece of its text takes memory, 0.9 to 2.5 KB in the files tried: 296 MiB for 128,000
+  pieces in columns side by side, a file of 9 KB, and so about 1.3 GB for the 524,288 that are read of a page. The
+  upright rules of tables cut such pieces, at up to 524,288 places more, and each part takes about 1 KB: 83 MiB for
+  80,000 parts, and so about 0.5 GB more (both extrapolated, not measured). To that the search for tables adds up to
+  about 25 MiB for a grid just under its bound, however few pieces are in it, one grid at a time, and each table it
+  finds holds 16 bytes for each cell, 4 MiB at the most, beside what its pieces take: 8 tables of 500 rows and 500
+  columns, a file of 34 KB, take 45 MiB, 3 KB for each piece with the tables counted in. The tables that the file
+  declares on a page are made until they alone pass `MaxTextBytes`, where the page is cut. One cell that says what it
+  spans is enough for a table, so a small file reaches that, and what they hold is more than what is counted: 218 MiB
+  under a limit of 128 MiB for tables of 500 rows and 500 columns, a file of 138 KB, and 221 under one of 64 for
+  tables of 1,024 rows and one column, 525 KB. At the default limit that is about 450 and 900 MiB (extrapolated, not
+  measured). All of this is for each page that is read at the same time. A caller that reads untrusted files should
+  bound the memory of the process from outside.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 
 It does **not**
