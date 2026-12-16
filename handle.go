@@ -626,6 +626,9 @@ func (st *state) admit(out *pageOut, w want) (keep, cut bool) {
 	w.answers = out.answers
 	out.textTicket.Done()
 	st.f.readPageInto(out, out.part.Number-1, w, nil)
+	if stopped(w.stop) {
+		return false, false // not whole: the context has ended
+	}
 	out.view.Charge()
 	st.budget = -1
 	st.admitted = true
@@ -951,7 +954,10 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			f.settleFonts(&fonts, out, w)
+			f.settleFonts(&fonts, out, w) // may read the page again
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if out.textCut {
 				extract.EndText(&textEnd, out.part.Number)
 			}

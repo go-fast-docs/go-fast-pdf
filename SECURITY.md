@@ -99,7 +99,7 @@ The library
   The header of an object is looked for in the first 4 KiB where the cross-reference data leads to, white space
   and comments included; an object whose header ends further on is found by scanning.
 
-  **Three costs are of time only, are not bounded by the library, and are ended by the deadline of the caller. A
+  **Four costs are of time only, are not bounded by the library, and are ended by the deadline of the caller. A
   service that reads untrusted files must set one**, on the context of `Extract`, `ExtractFile`, `Document` or
   `Parts`:
   - Objects that many pages name and that do not fit what is kept are parsed again and again. Of those with
@@ -114,10 +114,25 @@ The library
     An outline of 100 entries onto a node of 50,000 names whose destinations are written `/XYZ 40 700 0`, a
     file of 918 KB, takes 1.7 seconds. The same node with destinations written `/Fit` fits, and takes 0.06
     seconds, as 20,000 entries onto a node of 20,000 names do (0.05).
+  - Each word of a page is compared with each box of its links, with `Spans`, and each picture also
+    without it: a page of 32,768 cells and as many links, a file of 322 KB, takes 2.9 seconds, and 4,000
+    pictures drawn on a page that names one link of 64 boxes 4,000 times, a file of 1,266 bytes, 2.2. The context
+    is looked at for each word and each picture. No list of what lies over what is kept: it took 16 bytes for
+    each cell and link that lie over one another, 288 MiB for a file of 1 KB.
 
   With a deadline of 100 ms each of these files is given up within 160 ms, and so is every other that was made to
-  test this, within 220 ms, but for the largest objects. One object, and one stream, is read to its end before the
-  context is looked at again: with an object of 8.4 million values that is after 0.6 seconds.
+  test this, within 220 ms, but for the largest objects and the three loops named below. One object, and
+  one stream, is read to its end before the context is looked at again: with an object of 8.4 million values that is after 0.6 seconds.
+  Three loops over the content of a page do not look at it either: a deadline ends the page only after them, and
+  can be passed by as long as they take. All three are in v0.13.0 too.
+  - The search for a table, also without `Spans`, in rows of very many columns: its time grows with the square
+    of the columns. 32 rows of 8,000 columns, a file of 17 KB, take 2.7 seconds; 8 rows of 60,000, a file of 31
+    KB, 39 seconds.
+  - The choice of the block that a named destination is at, with `Spans`: 30,000 names and as many pictures on one
+    page, a file of 82 KB, take 1.7 seconds; 120,000 names and 60,000 pictures, 318 KB, 12 seconds.
+  - The choice of the link of one picture in a `Link` element, also without `Spans`: 120,000 annotations in the
+    element and 60,000 links on the page, a file of 3 KB, take 1.5 seconds; 500,000 and 60,000, 7 KB, 6 seconds.
+
   What describes a document (its outline, destinations, form fields and the like) is read once for a `File`: a
   caller that waits while another goroutine reads it is not stopped by its own deadline until that reading ends,
   so each caller of a `File` that is shared needs a deadline.

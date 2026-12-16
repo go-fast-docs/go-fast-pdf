@@ -614,6 +614,11 @@ func (in *interp) finish() {
 			in.unmapped++
 		}
 		in.opts.Use(&Content{Runs: in.runs, Text: in.text, Gaps: in.gaps, Joins: in.joins, Images: in.images, Breaks: in.breaks, Rules: in.rules, Fills: in.fills, Clusters: in.clusters})
+		if in.opts.Stop != nil && in.opts.Stop.Load() {
+			// Use looks at Stop too: what it made may not be whole.
+			res.Err = ErrStopped
+			return
+		}
 	} else {
 		out := assemble(in.str[:0], in.runs, in.text)
 		in.str = out

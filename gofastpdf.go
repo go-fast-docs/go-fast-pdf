@@ -168,7 +168,8 @@ func internalError(r any) string {
 }
 
 // panicHook, when set by a test, is called where a panic is recovered
-// from: "page", "image", "describe", "child".
+// from: "page", "image", "describe", "child"; and at "layout", before a
+// page that was read is laid out.
 var panicHook func(where string)
 
 // Warning codes that only this library uses. Each states a fact about
@@ -333,6 +334,10 @@ type want struct {
 	answers *xps.Answers
 }
 
+// stopped reports whether a page that is read with stop (want.stop) was
+// called off.
+func stopped(stop *atomic.Bool) bool { return stop != nil && stop.Load() }
+
 // page extracts one page into a part. It never fails: a page that
 // cannot be read is a part with a part.failed warning.
 // workState is what one goroutine that reads the pages of a document
@@ -482,7 +487,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	}
 	// The function that lays the page out takes of w only what it uses:
 	// it is held with what it takes, for each page.
-	lines, structure := w.lines, w.structure
+	lines, structure, stop := w.lines, w.structure, w.stop
 	res := extract.Page(f, p, extract.Options{Words: w.lines, Rules: !e.NoRuledTables, Stop: w.stop, Annot: annot, Worker: exWorker,
 		MaxDecodedBytes: w.limit, Ticket: w.ticket, MaxTextBytes: w.textLimit, TextTicket: w.textTicket, TextEnd: w.textEnd,
 		InlineDicts: opts.Images != gofastcore.ImagesNone, InlineData: opts.Images == gofastcore.ImagesData,
@@ -505,11 +510,14 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 			// Made here, where nothing outside holds it: it stays off the heap.
 			lopts := layout.Options{
 				Worker: layWorker, Images: !noImages || placed != nil, Placed: placed, Lines: lines,
-				Spans: opts.Spans, Links: links, Heading: headingOf, Item: itemOf, Rank: rankOf,
+				Spans: opts.Spans, Links: links, Stop: stop, Heading: headingOf, Item: itemOf, Rank: rankOf,
 				Para: paraOf, ParaBreaksOnly: true,
 				OnPage: e.NoOffPageText,
 			}
 			tables.options(tags, &lopts)
+			if panicHook != nil {
+				panicHook("layout")
+			}
 			lay = layout.Build(layout.Page{M: m, Width: width, Height: height}, c, lopts)
 			if tables.drop(&lay) {
 				// Tables that the page does not bear out are its text again.
@@ -546,6 +554,9 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						if mc := c.Images[i].MCID; ordered != nil && mc >= 0 && int(mc) < len(ordered.elems) {
 							objs = structure.linkAnnots(ordered.elems[mc])
 						}
+						if stopped(stop) {
+							return // each image is compared with every link
+						}
 						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs)
 					}
 					out.images = append(out.images, imageRef{block: int32(k), obj: c.Images[i].Obj, inline: c.Images[i].Inline,
@@ -553,6 +564,9 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				}
 			}
 		}})
+	if res.Err == extract.ErrStopped {
+		lay, out.images = layout.Result{}, nil // not whole
+	}
 	out.lines, out.styles, out.marks = lay.Lines, lay.Styles, lay.Marks
 	out.decoded, out.pdfFonts, out.textCut = res.Decoded, res.Fonts, res.TextCut
 	streamPlaces(&out.external, p.Number, res.External)

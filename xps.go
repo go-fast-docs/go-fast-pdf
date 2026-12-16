@@ -604,7 +604,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 			}
 			lopts := layout.Options{
 				Worker: &ws.lay, Images: !noImages || placed != nil, Placed: placed, Lines: w.lines,
-				Spans: opts.Spans, OnPage: e.NoOffPageText,
+				Spans: opts.Spans, Stop: w.stop, OnPage: e.NoOffPageText,
 			}
 			// The links of the page, where they are as it is displayed:
 			// for spans when they are asked for, and for an image that is
@@ -650,6 +650,9 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				}
 				tables.options(tags, &lopts)
 			}
+			if panicHook != nil {
+				panicHook("layout")
+			}
 			*lay = layout.Build(page, c, lopts)
 			if tables.drop(lay) {
 				// Tables that the page does not bear out are its text again.
@@ -678,6 +681,9 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				}
 				if img := lay.Blocks[k].Image; img != nil {
 					linked = true
+					if stopped(w.stop) {
+						return // each image is compared with every link
+					}
 					if href := imageLink(lay.Blocks[k].Loc.BBox, links); href != "" {
 						img.Href = cleanText(href, &controls)
 					}
@@ -685,6 +691,9 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				out.images = append(out.images, imageRef{block: int32(k), part: c.Images[i].Name})
 			}
 		}}, res, &xs.w, info, true)
+	if res.Err == extract.ErrStopped {
+		*lay, out.images = layout.Result{}, nil // not whole
+	}
 	out.outside.Merge(info.External)
 	out.doctypes.Merge(info.Doctypes)
 	out.fonts, out.asks, out.answers = info.Fonts, info.Asks, w.answers
