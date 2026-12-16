@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"io"
 	"maps"
 	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -691,7 +696,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 						img.Href = cleanText(href, &controls)
 					}
 				}
-				out.images = append(out.images, imageRef{block: int32(k), part: c.Images[i].Name})
+				out.images = append(out.images, imageRef{block: int32(k), part: c.Images[i].Name, turn: turnOf(c.Images[i].Axes, [6]float64{1, 0, 0, -1, 0, 0})})
 			}
 		}}, res, &xs.w, info, true)
 	if res.Err == extract.ErrStopped {
@@ -853,7 +858,8 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 // ID, which is the name of its part, its media type and size, and, when
 // data is asked for, its bytes as the package holds them, on the first
 // block that shows the image.
-func (st *state) fixedImage(part *gofastcore.Part, ref imageRef) {
+func (st *state) fixedImage(out *pageOut, ref imageRef) {
+	part := &out.part
 	x := st.f.x
 	img := part.Blocks[ref.block].Image
 	if img == nil || ref.part == "" {
@@ -861,12 +867,15 @@ func (st *state) fixedImage(part *gofastcore.Part, ref imageRef) {
 		// is known of it but what the page says (fixedPageWarnings).
 		return
 	}
+	var given *givenImage
 	defer func() {
 		if r := recover(); r != nil {
-			img.MIME, img.Data = "", nil
-			if !part.Has(gofastcore.WarnPartFailed) {
-				part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, "an image on the page could not be read: "+internalError(r))
+			if given != nil {
+				given.pic, given.failed = picture{}, internalError(r)
+				return
 			}
+			img.MIME, img.Data = "", nil
+			imageFailed(part, internalError(r))
 		}
 	}()
 	if panicHook != nil {
@@ -874,6 +883,14 @@ func (st *state) fixedImage(part *gofastcore.Part, ref imageRef) {
 	}
 	info := x.Image(ref.part)
 	img.ID, img.MIME, img.Width, img.Height = info.ID, info.MIME, info.Width, info.Height
+	// PNG and JPEG are given as the page shows them, as the images of a
+	// PDF are (state.image); the others as the package holds them.
+	drawing := info.ID + turnNames[ref.turn]
+	shown := info.MIME == mimePNG || info.MIME == mimeJPEG
+	if shown {
+		img.ID = drawing
+		img.Width, img.Height = ref.turn.size(info.Width, info.Height)
+	}
 	// A size that is not read is not given (0, which the JSON leaves
 	// out), and the page says why, each image once.
 	switch info.Unsized {
@@ -881,35 +898,180 @@ func (st *state) fixedImage(part *gofastcore.Part, ref imageRef) {
 		if st.unsizedDamaged == nil {
 			st.unsizedDamaged = map[string]bool{}
 		}
-		st.unsizedDamaged[img.ID] = true
+		st.unsizedDamaged[info.ID] = true
 	case xps.SizeLimit:
-		st.partCuts.AddOnce(boundXPSImageLimit, img.ID, 1, 0)
+		st.partCuts.AddOnce(boundXPSImageLimit, info.ID, 1, 0)
 	case xps.SizeTooFar:
-		st.partCuts.AddOnce(boundXPSImageHeader, img.ID, 1, 0)
+		st.partCuts.AddOnce(boundXPSImageHeader, info.ID, 1, 0)
 	case xps.SizeHeadersCap:
-		st.partCuts.AddOnce(boundXPSImageHeaders, img.ID, 1, 0)
+		st.partCuts.AddOnce(boundXPSImageHeaders, info.ID, 1, 0)
 	}
-	if st.f.opts.Images != gofastcore.ImagesData || st.images[img.ID] {
+	if st.f.opts.Images != gofastcore.ImagesData {
 		return
 	}
-	st.images[img.ID] = true
-	if st.budget <= 0 {
-		st.imagesCut = true
+	if was, ok := st.images[drawing]; ok {
+		out.shown = append(out.shown, shownImage{img: img, given: was})
 		return
 	}
-	data, over, err := x.ImageData(ref.part, st.budget)
+	of := st.storedImage(info.ID)
+	given = &givenImage{of: of}
+	st.images[drawing] = given
+	at := len(out.shown)
+	out.shown = append(out.shown, shownImage{img: img, given: given, first: true})
+	if !shown && info.MIME != "" {
+		// The same data in every position, and it is given once; what the
+		// page does with it is said of each.
+		if ref.turn != 0 {
+			given.pic = picture{mime: info.MIME, stored: "the page turns or mirrors it, and its format is not decoded here: " + info.MIME}
+		}
+		if !of.reads(given) {
+			given.pic.mime, out.shown[at].first = info.MIME, false
+			return
+		}
+	}
+	if st.making.next(given, *st.pictures) {
+		return
+	}
+	room := st.pictures
+	from := room.again(of.took)
+	if *from <= 0 {
+		given.pic, given.bound = picture{}, boundPictureFiles
+		return
+	}
+	data, read, err := x.ImageData(ref.part, *from)
 	switch {
-	case over:
-		st.imagesCut = true
-	case err != nil:
-		if !part.Has(gofastcore.WarnImageUnsupportedEncoding) {
-			part.Warn(gofastcore.SeverityWarning, gofastcore.WarnImageUnsupportedEncoding,
-				"the data of an image on the page is not included: "+printable(err.Error()))
+	case data == nil:
+		// What was read for nothing counts for work while there is any: the
+		// images after it are read for as much as if it were not there.
+		if room.work > 0 {
+			from = &room.work
+		}
+		*from -= read
+		if given.pic = (picture{}); err != nil {
+			given.why = err.Error()
+		} else {
+			given.bound = boundPictureFiles
 		}
 	default:
-		st.budget -= int64(len(data))
-		img.Data = data
+		*from -= read
+		of.took = max(read, 1)
+		if info.MIME == mimeJPEG {
+			uprightEXIF(data)
+		}
+		given.pic.mime, given.pic.data, given.pic.file = info.MIME, data, true
+		// As the package holds it, and said to be of that size.
+		given.pic.width, given.pic.height = info.Width, info.Height
+		if !shown || ref.turn == 0 {
+			st.givePicture(given, nil)
+			return
+		}
+		todo, err := turnFile(given.pic, ref.turn, &room.work)
+		if err != nil {
+			given.pic.stored, given.pic.limit = notTurned+err.Error(), err == errPictureLimit
+		}
+		st.givePicture(given, todo)
 	}
+}
+
+const notTurned = "the page turns or mirrors it, and it is not decoded: "
+
+// turnFile returns what makes of a PNG or JPEG file one of the same
+// format in the position t: the file itself where it proves damaged. What
+// decoding it takes is taken from room: for a JPEG as in a PDF
+// (jpegHeader.cost), for a PNG the bytes of its pixels and its rows.
+func turnFile(file picture, t turn, room *int64) (*making, error) {
+	var need, counts, rows int64 // rows is what the encoder of PNG keeps
+	if file.mime == mimeJPEG {
+		h, ok := readJPEGHeader(file.data)
+		if !ok {
+			return nil, errors.New("a JPEG whose header cannot be read")
+		}
+		// Turned as it is decoded, which takes as much again.
+		made := int64(h.n) * int64(h.width) * int64(h.height)
+		if !h.fits(made, *room) {
+			return nil, errPictureLimit
+		}
+		need, counts = h.cost(made)
+	} else {
+		cfg, err := png.DecodeConfig(bytes.NewReader(file.data))
+		if err != nil {
+			return nil, err
+		}
+		// The bytes of a pixel as it is decoded, at the most: by bit depth
+		// and colour type, which stand after the size (gray and colour get
+		// alpha where one value is declared transparent).
+		size := int64(4)
+		switch depth, colour := file.data[24], file.data[25]; {
+		case colour == 3:
+			size = 1
+		case depth == 16:
+			size = 8
+		}
+		px := int64(cfg.Width) * int64(cfg.Height)
+		// Decoded, the passes of an interlaced one, and turned.
+		counts, need = pictureFloor+size*px+rowBytes(0, cfg.Width, cfg.Height)+rowBytes(t, cfg.Width, cfg.Height), 3*size*px
+		if px > maxImagePixels || max(need, counts) > min(*room, maxPictureBytes) {
+			return nil, errPictureLimit
+		}
+		w, _ := t.size(cfg.Width, cfg.Height)
+		rows = 2 * pngRowsHeld(w)
+	}
+	*room -= counts
+	return &making{held: need + int64(len(file.data)) + rows, run: func(stop *atomic.Bool) (picture, error) {
+		turned, err := turnedFile(file, t, stop)
+		if errors.Is(err, errStopped) {
+			return picture{}, err
+		}
+		if err != nil {
+			file.stored = notTurned + err.Error()
+			return file, nil
+		}
+		var out bytes.Buffer
+		b := turned.Bounds()
+		made := picture{mime: file.mime, width: b.Dx(), height: b.Dy()}
+		if file.mime == mimePNG {
+			err = encodePNG(&pngEncoder, &out, turned, stop)
+			made.data = out.Bytes()
+			return made, err
+		}
+		err = jpeg.Encode(&stopWriter{&out, stop}, turned, &jpeg.Options{Quality: jpegQuality})
+		if made.data = out.Bytes(); err == nil {
+			if h, ok := readJPEGHeader(file.data); ok && h.n != 4 {
+				made.data = withProfile(made.data, file.data) // it has the same colours
+			}
+		}
+		return made, err
+	}}, nil
+}
+
+// turnedFile decodes a PNG or JPEG file into the position t. A JPEG of
+// four inks is made RGB as those of a PDF are (cmyk.go).
+func turnedFile(file picture, t turn, stop *atomic.Bool) (image.Image, error) {
+	if file.mime == mimePNG {
+		img, err := png.Decode(&stopReader{bytes.NewReader(file.data), stop})
+		if err != nil {
+			return nil, err
+		}
+		return t.file(img, stop)
+	}
+	// An end is put after it: a JPEG that has all its pixels and no end is
+	// whole.
+	img, err := jpeg.Decode(io.MultiReader(&stopReader{bytes.NewReader(file.data), stop}, bytes.NewReader([]byte{0xFF, 0xD9})))
+	if err != nil {
+		return nil, err
+	}
+	m, ok := img.(*image.CMYK)
+	if !ok {
+		return t.file(img, stop)
+	}
+	cs := deviceSpace(4)
+	s := samples{width: m.Rect.Dx(), height: m.Rect.Dy(), bpc: 8, n: 4}
+	s.data = packRows(m.Pix, m.Stride, 4*s.width, s.height)
+	made, _, err := raster([][2]float64{{0, 1}, {0, 1}, {0, 1}, {0, 1}}, &s, &cs, false, nil, t, nil, stop)
+	if err != nil {
+		return nil, err
+	}
+	return opaqueImage(made), nil
 }
 
 // fixedTags turns what the story fragments of a page say of its named

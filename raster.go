@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"math"
+	"sync/atomic"
 
 	"github.com/go-fast-docs/go-fast-pdf/internal/ccitt"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
@@ -42,8 +43,9 @@ import (
 // pixels transparent: a soft mask (SMask, an image of gray samples whose
 // values are how opaque each pixel is), a mask image (Mask, a stencil
 // whose 1 samples leave the image out), or ranges of colour (Mask as an
-// array: a pixel whose every sample is in its range is left out). A mask
-// of another size than the image is scaled to it. A mask that cannot be
+// array: a pixel whose every sample is in its range is left out). Of a
+// picture and a mask of two sizes, the one with fewer pixels is brought
+// to the size of the other (layers.go). A mask that cannot be
 // read leaves the image without one.
 //
 // A stencil mask (ImageMask) has no colour of its own: it paints with
@@ -102,18 +104,20 @@ type colourSpace struct {
 	fn          *function.Func
 	alt         *colourSpace
 	fnIn, fnOut []float64
-	// decoded is the bytes decoded for the table and the function, and
-	// cut says that the function was not read for the limit.
+	// decoded is what was decoded for the table and the function, with four
+	// bytes for each colour of the table; and cut is why there is none of
+	// them, where that is a limit: file.ErrTruncated or errFunctionWork.
 	decoded int64
-	cut     bool
+	cut     error
 }
 
 // readColourSpace reads the colour space of an image, its functions by
 // fr. why says what is not delivered, when fam is famNone. The table of
 // an indexed colour space, and the samples and programs of functions,
 // are read only when limit is not 0, up to limit bytes; with a limit of
-// 0 the functions are only checked (function.Reader.Check).
-func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth int, limit int64) (cs colourSpace, why string) {
+// 0 the functions are only checked (function.Reader.Check). What a function
+// takes to make the colours of a table is taken from work.
+func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth int, limit int64, work *int) (cs colourSpace, why string) {
 	if depth > maxColourSpaceDepth {
 		return cs, "a colour space that refers to itself"
 	}
@@ -146,19 +150,20 @@ func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth in
 			return colourSpace{fam: famCMYK, n: 4}, ""
 		}
 		if alt := arg(1).Get("Alternate"); !alt.IsNull() {
-			return readColourSpace(f, fr, alt, depth+1, limit)
+			return readColourSpace(f, fr, alt, depth+1, limit, work)
 		}
 		return cs, fmt.Sprintf("an ICC profile of %d components", n)
 	case "Lab":
 		cs = colourSpace{fam: famLab, n: 3, ab: [4]float64{-100, 100, -100, 100}}
-		for i, x := range f.Resolve(arg(1).Get("Range")).Elems() {
-			if v, ok := f.Resolve(x).Float(); ok && i < 4 && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		list := f.Resolve(arg(1).Get("Range")).Elems()
+		for i, x := range list[:min(len(cs.ab), len(list))] {
+			if v, ok := f.Resolve(x).Float(); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
 				cs.ab[i] = v
 			}
 		}
 		return cs, ""
 	case "Indexed", "I":
-		base, why := readColourSpace(f, fr, arg(1), depth+1, limit)
+		base, why := readColourSpace(f, fr, arg(1), depth+1, limit, work)
 		if base.fam == famNone || base.fam == famIndexed {
 			if why == "" {
 				why = "an indexed colour space on an indexed one"
@@ -179,8 +184,20 @@ func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth in
 		case syntax.String:
 			lookup = table.Data
 		case syntax.Stream:
-			lookup, _ = f.Decode(table, nil, 4*256)
+			var took int64
+			lookup, took, _ = f.DecodeCounted(table, nil, 4*256)
+			// What is read for so little can be long.
+			_, long, _ := f.StreamPlace(table)
+			cs.decoded += max(took, long)
 		}
+		if base.fam == famFunc {
+			takes := (int(hival) + 1) * max(base.fn.Cost(), 1)
+			if takes > *work {
+				return colourSpace{decoded: cs.decoded, cut: errFunctionWork}, errFunctionWork.Error()
+			}
+			*work -= takes
+		}
+		cs.decoded += 4 * (hival + 1)
 		comps := make([]float64, base.n)
 		for i := 0; i <= int(hival); i++ {
 			for c := range comps {
@@ -204,7 +221,7 @@ func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth in
 				return cs, fmt.Sprintf("a colour space of type %s of %d inks", kind, n)
 			}
 		}
-		alt, why := readColourSpace(f, fr, arg(2), depth+1, limit)
+		alt, why := readColourSpace(f, fr, arg(2), depth+1, limit, work)
 		switch alt.fam {
 		case famNone:
 			return cs, why
@@ -222,7 +239,11 @@ func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth in
 			fn, decoded, err = fr.Read(arg(3), limit)
 		}
 		if err != nil {
-			return colourSpace{decoded: decoded, cut: errors.Is(err, file.ErrTruncated)}, fmt.Sprintf("a colour space of type %s: %v", kind, err)
+			cs = colourSpace{decoded: decoded}
+			if errors.Is(err, file.ErrTruncated) {
+				cs.cut = file.ErrTruncated
+			}
+			return cs, fmt.Sprintf("a colour space of type %s: %v", kind, err)
 		}
 		if fn.In() != n || fn.Out() < alt.n {
 			return cs, fmt.Sprintf("a colour space of type %s of %d inks and %d components, its function of %d inputs and %d outputs", kind, n, alt.n, fn.In(), fn.Out())
@@ -233,6 +254,15 @@ func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth in
 		return cs, "an image without a colour space"
 	}
 	return cs, "a colour space of type " + name.NameString()
+}
+
+// labBytes is what making the colours of px pixels counts for beside the
+// bytes made, in Lab: each is three powers, ten times the work of another.
+func (cs *colourSpace) labBytes(px int64) int64 {
+	if cs.fam == famLab {
+		return 12 * px
+	}
+	return 0
 }
 
 // natural maps a component from 0 to 1 onto its range in the colour
@@ -338,6 +368,43 @@ func (s *samples) maxValue() int {
 
 var errNotSamples = errors.New("not samples")
 
+// sampled reports whether readSamples decodes the data of an image whose
+// last filter has this name, into samples; jpg is as for readSamples. A
+// codec that it learns to read is to be added here too: what is said of an
+// image without reading its data goes by it (maskSize).
+func sampled(filter string, jpg bool) bool {
+	switch filter {
+	case "DCTDecode", "DCT":
+		return jpg
+	case "JPXDecode", "JBIG2Decode":
+		return false
+	}
+	return true
+}
+
+// coded reports whether the last filter of an image is a codec, whose data
+// is not its samples yet.
+func coded(filter string) bool {
+	switch filter {
+	case "DCTDecode", "DCT", "JPXDecode", "JBIG2Decode", "CCITTFaxDecode", "CCF":
+		return true
+	}
+	return false
+}
+
+// lastFilter returns the last filter of a stream, or of an image in a
+// content stream.
+func lastFilter(f *file.File, v syntax.Value) syntax.Value {
+	filters := f.Resolve(v.Get("Filter"))
+	if filters.Kind != syntax.Array {
+		return filters
+	}
+	if n := len(filters.List); n > 0 {
+		return f.Resolve(filters.List[n-1])
+	}
+	return syntax.Value{}
+}
+
 // readSamples decodes the samples of an image stream, of n components:
 // its filters, and CCITT fax, whose samples are of 1 bit. JPEG data is
 // decoded too when jpg is set, into 8-bit gray: for a soft mask. limit
@@ -357,7 +424,13 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		return s, 0, boundError{boundImagePixels, fmt.Sprintf("an image of %d by %d pixels is larger than the images whose data is made", w, h)}
 	}
 	s = samples{width: int(w), height: int(h), bpc: int(bpc), n: n}
+	waits := int64(0) // what is decoded, for the memory of the pictures being made
+	if bpc > 0 && bpc <= 16 && !coded(f.Resolve(lastFilter(f, xobj)).NameString()) {
+		waits = min(int64(s.stride())*h, limit)
+		src.reserve(waits)
+	}
 	raw, codec, decoded, err := src.decode(f, limit)
+	src.reserve(int64(len(raw)) - waits)
 	if err != nil {
 		return s, decoded, err
 	}
@@ -377,9 +450,11 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 			return s, decoded, fmt.Errorf("CCITT fax data in a colour space of %d components", n)
 		}
 		s.bpc = 1
-		if need := int64(s.stride()) * h; need > limit-decoded {
+		need := int64(s.stride()) * h
+		if need > limit-decoded {
 			return s, decoded, file.ErrTruncated
 		}
+		src.reserve(need)
 		p := faxParams(f, xobj, int(w))
 		out, rows, err := ccitt.Decode(raw, p, int(h))
 		decoded += int64(len(out))
@@ -391,7 +466,8 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		if !jpg {
 			return s, decoded, errNotSamples
 		}
-		// The JPEG's own size, before anything is made of that size.
+		// The JPEG's own size, before anything is made of that size, and its
+		// scans, each of which goes over all of it (maxJPEGScans).
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
 		if err != nil {
 			return s, decoded, err
@@ -406,15 +482,20 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		// has let them go. Its marker is looked for anywhere: the coded
 		// pixels cannot hold it, and where a comment does too much is asked
 		// for.
-		take := w * h
+		take, scans := w*h, int64(bytes.Count(raw, []byte{0xFF, 0xDA}))
+		if scans > maxJPEGScans {
+			return s, decoded, errPictureLimit
+		}
 		if bytes.Contains(raw, []byte{0xFF, 0xC2}) {
 			take *= 5
 		}
-		if take > limit-decoded {
+		if again := w * h * max(scans-1, 0) / 4; take+again > limit-decoded {
 			return s, decoded, file.ErrTruncated
+		} else {
+			decoded += take + again
 		}
-		decoded += take
-		img, err := jpeg.Decode(bytes.NewReader(raw))
+		src.reserve(take)
+		img, err := jpeg.Decode(&stopReader{bytes.NewReader(raw), src.stop})
 		if err != nil {
 			return s, decoded, err
 		}
@@ -436,9 +517,8 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 	return s, decoded, nil
 }
 
-// faxParams reads the parameters of the CCITTFaxDecode filter, the last
-// of the image's filters.
-func faxParams(f *file.File, xobj syntax.Value, width int) ccitt.Params {
+// lastParms returns the parameters of the last of an image's filters.
+func lastParms(f *file.File, xobj syntax.Value) syntax.Value {
 	parms := f.Resolve(xobj.Get("DecodeParms"))
 	if parms.Kind == syntax.Array {
 		list := parms.List
@@ -447,6 +527,13 @@ func faxParams(f *file.File, xobj syntax.Value, width int) ccitt.Params {
 			parms = f.Resolve(list[n-1])
 		}
 	}
+	return parms
+}
+
+// faxParams reads the parameters of the CCITTFaxDecode filter, the last
+// of the image's filters.
+func faxParams(f *file.File, xobj syntax.Value, width int) ccitt.Params {
+	parms := lastParms(f, xobj)
 	// Rows are decoded at the image's width. The filter's Columns says
 	// the same in any file that can be read, and where it is left out
 	// it means 1728, a fax machine's width, which an image of another
@@ -510,28 +597,37 @@ func pixelBytes(s *samples, cs *colourSpace, stencil, alpha bool) int64 {
 	return 4
 }
 
-// raster makes an image of samples: of the colour space cs, or a
-// stencil mask, with alpha (nil for none) of one byte a pixel. It
-// returns the image and the bytes it took for its pixels, beside the
-// samples (pixelBytes). The work of a colour space's function is taken
-// from work.
-func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stencil bool, alpha []byte, work *int) (image.Image, int64, error) {
-	w, h := s.width, s.height
-	rect := image.Rect(0, 0, w, h)
-	maxv := s.maxValue()
-	// The value of each sample of each component, by a table.
-	natural := func(c int) (float64, float64) {
+// decodeOf is decodeArray for samples of n components of bpc bits, of the
+// colour space cs or a stencil mask.
+func decodeOf(f *file.File, xobj syntax.Value, n, bpc int, cs *colourSpace, stencil bool) [][2]float64 {
+	return decodeArray(f, xobj, n, func(c int) (float64, float64) {
 		switch {
 		case stencil:
 			return 0, 1
 		case cs.fam == famIndexed:
-			return 0, float64(int(1)<<s.bpc - 1)
+			return 0, float64(int(1)<<bpc - 1)
 		case cs.fam == famLab:
 			return cs.natural(c, 0), cs.natural(c, 1)
 		}
 		return 0, 1
-	}
-	dec := decodeArray(f, xobj, s.n, natural)
+	})
+}
+
+// raster makes an image of samples, in the position t: of the colour
+// space cs, or a stencil mask, its samples decoded by dec (decodeOf),
+// with alpha (nil for none) of one byte a
+// pixel, as the samples are. It returns the image and the bytes it took
+// for its pixels, beside the samples (pixelBytes). The work of a colour
+// space's function is taken from work. It looks at nothing of the file,
+// and ends with errStopped at the next row once stop holds true.
+func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha []byte, t turn, work *int, stop *atomic.Bool) (image.Image, int64, error) {
+	w, h := s.width, s.height
+	sw, sh := t.size(w, h)
+	rect := image.Rect(0, 0, sw, sh)
+	// Where pixel x of row y goes: its rows have no bytes between them.
+	first, right, down := t.steps(w, h)
+	maxv := s.maxValue()
+	// The value of each sample of each component, by a table.
 	tables := make([][]float64, s.n)
 	for c := range tables {
 		tables[c] = make([]float64, maxv+1)
@@ -567,11 +663,14 @@ func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stenci
 		if tint == nil && !pixelByPixel {
 			// The samples are the indices: PNG takes their rows as they
 			// are (writeSamplePNG), and no pixels are made.
-			return &sampleImage{s: s, pal: pal}, 0, nil
+			return &sampleImage{s: s, pal: pal, t: t}, 0, nil
 		}
 		img := image.NewPaletted(rect, pal)
 		for y := 0; y < h; y++ {
-			row := img.Pix[y*img.Stride:]
+			if stopped(stop) {
+				return nil, 0, errStopped
+			}
+			at := first + y*down
 			for x := 0; x < w; x++ {
 				v := s.at(x, y, 0)
 				if tint != nil && !tint.made[v] {
@@ -581,7 +680,8 @@ func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stenci
 					}
 					pal[v] = col
 				}
-				row[x] = uint8(v)
+				img.Pix[at] = uint8(v)
+				at += right
 			}
 		}
 		return img, int64(len(img.Pix)), nil
@@ -593,16 +693,21 @@ func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stenci
 			lut[v] = cs.colour([]float64{tables[0][v]}).R
 		}
 		for y := 0; y < h; y++ {
-			row := img.Pix[y*img.Stride:]
+			if stopped(stop) {
+				return nil, 0, errStopped
+			}
+			at := first + y*down
 			if s.bpc == 8 && !pixelByPixel {
 				// A byte a sample: the row as it is, as at reads it.
-				for x, v := range s.data[y*s.stride():][:w] {
-					row[x] = lut[v]
+				for _, v := range s.data[y*s.stride():][:w] {
+					img.Pix[at] = lut[v]
+					at += right
 				}
 				continue
 			}
 			for x := 0; x < w; x++ {
-				row[x] = lut[s.at(x, y, 0)]
+				img.Pix[at] = lut[s.at(x, y, 0)]
+				at += right
 			}
 		}
 		return img, int64(len(img.Pix)), nil
@@ -622,13 +727,18 @@ func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stenci
 		}
 	}
 	if s.bpc == 8 && !pixelByPixel && !stencil && (cs.fam == famGray || cs.fam == famRGB || cs.fam == famCMYK) {
-		deviceRows(img, s, cs.fam, luts, alpha)
+		if !deviceRows(img, s, cs.fam, luts, alpha, t, stop) {
+			return nil, 0, errStopped
+		}
 		return img, int64(len(img.Pix)), nil
 	}
 	for y := 0; y < h; y++ {
-		row := img.Pix[y*img.Stride:]
+		if stopped(stop) {
+			return nil, 0, errStopped
+		}
 		for x := 0; x < w; x++ {
-			p := row[4*x : 4*x+4]
+			at := 4 * (first + y*down + x*right)
+			p := img.Pix[at : at+4]
 			switch {
 			case stencil:
 				g := 255 * (luts[0][s.at(x, y, 0)] >> 7)
@@ -669,43 +779,54 @@ func raster(f *file.File, xobj syntax.Value, s *samples, cs *colourSpace, stenci
 	return img, int64(len(img.Pix)), nil
 }
 
-// deviceRows fills img from samples of 8 bits of a device colour space,
-// a row at a time: the colours of the loop of raster for those spaces,
-// which takes them a sample at a time.
-func deviceRows(img *image.NRGBA, s *samples, fam family, luts [][]uint8, alpha []byte) {
+// deviceRows fills img, the picture in the position t, from samples of 8
+// bits of a device colour space, a row at a time: the colours of the loop
+// of raster for those spaces, which takes them a sample at a time. It
+// returns false where stop ended it.
+func deviceRows(img *image.NRGBA, s *samples, fam family, luts [][]uint8, alpha []byte, t turn, stop *atomic.Bool) bool {
 	w, n, stride := s.width, s.n, s.stride()
+	first, right, down := t.steps(w, s.height)
+	step := 4 * right
 	for y := 0; y < s.height; y++ {
-		row := img.Pix[y*img.Stride:][:4*w]
+		if stopped(stop) {
+			return false
+		}
 		src := s.data[y*stride:][:w*n]
+		start := 4 * (first + y*down)
+		at := start
 		switch fam {
 		case famGray:
-			for x, v := range src {
-				g := luts[0][v]
-				row[4*x], row[4*x+1], row[4*x+2] = g, g, g
+			for _, v := range src {
+				g, p := luts[0][v], img.Pix[at:at+4:at+4]
+				p[0], p[1], p[2], p[3] = g, g, g, 255
+				at += step
 			}
 		case famRGB:
-			for x := 0; x < w; x++ {
-				row[4*x], row[4*x+1], row[4*x+2] = luts[0][src[3*x]], luts[1][src[3*x+1]], luts[2][src[3*x+2]]
+			for ; len(src) >= 3; src = src[3:] {
+				p := img.Pix[at : at+4 : at+4]
+				p[0], p[1], p[2], p[3] = luts[0][src[0]], luts[1][src[1]], luts[2][src[2]], 255
+				at += step
 			}
 		case famCMYK:
-			for x := 0; x < w; x++ {
-				q := src[4*x : 4*x+4]
-				k := 255 - int(luts[3][q[3]])
-				row[4*x] = uint8((255 - int(luts[0][q[0]])) * k / 255)
-				row[4*x+1] = uint8((255 - int(luts[1][q[1]])) * k / 255)
-				row[4*x+2] = uint8((255 - int(luts[2][q[2]])) * k / 255)
+			for ; len(src) >= 4; src = src[4:] {
+				p := img.Pix[at : at+4 : at+4]
+				k := 255 - int(luts[3][src[3]])
+				p[0] = uint8((255 - int(luts[0][src[0]])) * k / 255)
+				p[1] = uint8((255 - int(luts[1][src[1]])) * k / 255)
+				p[2] = uint8((255 - int(luts[2][src[2]])) * k / 255)
+				p[3] = 255
+				at += step
 			}
 		}
-		if alpha == nil {
-			for x := 0; x < w; x++ {
-				row[4*x+3] = 255
-			}
-		} else {
-			for x, a := range alpha[y*w : (y+1)*w] {
-				row[4*x+3] = a
+		if alpha != nil {
+			at = start
+			for _, a := range alpha[y*w : (y+1)*w] {
+				img.Pix[at+3] = a
+				at += step
 			}
 		}
 	}
+	return true
 }
 
 var errFunctionWork error = boundError{boundImageWork, "the colour space's function would take more work over an image than is done for one"}
@@ -797,89 +918,159 @@ func (t *tints) at(s *samples, x, y int) (col color.NRGBA, ok bool) {
 	return col, true
 }
 
-// imageAlpha reads the mask of an image of samples s: how opaque each
-// of its pixels is, nil for an image without a mask or with one that
-// cannot be read. decoded says how many bytes were decoded for it. cut
+// mask is what an image's dictionary leaves out of it, read and not yet
+// laid over it: the samples of a mask, or ranges of colour.
+type mask struct {
+	s      samples  // of one component
+	lut    []uint8  // how opaque each value of s makes a pixel
+	ranges [][2]int // of the samples of a pixel that is left out
+	// limit is set where there is none because reading it would take more
+	// than the bounds on one picture.
+	limit bool
+}
+
+// none reports whether there is no mask.
+func (m *mask) none() bool { return m.lut == nil && m.ranges == nil }
+
+// finer reports whether the mask has more columns or rows than a picture
+// of w by h pixels.
+func (m *mask) finer(w, h int) bool { return m.lut != nil && (m.s.width > w || m.s.height > h) }
+
+// over returns the alpha of an image of samples s, one byte a pixel, nil
+// for no mask. A mask of another size is scaled to it. It looks at nothing
+// of the file, and ends with errStopped at the next row once stop holds
+// true.
+func (m *mask) over(s *samples, stop *atomic.Bool) ([]byte, error) {
+	if m.none() {
+		return nil, nil
+	}
+	w, h := s.width, s.height
+	alpha := make([]byte, w*h)
+	for y := range h {
+		if stopped(stop) {
+			return nil, errStopped
+		}
+		row := alpha[y*w:][:w]
+		if m.lut != nil {
+			my := scaled(y, m.s.height, h)
+			for x := range row {
+				row[x] = m.lut[m.s.at(scaled(x, m.s.width, w), my, 0)]
+			}
+			continue
+		}
+		for x := range row {
+			for c, r := range m.ranges {
+				if v := s.at(x, y, c); v < r[0] || v > r[1] {
+					row[x] = 255
+					break
+				}
+			}
+		}
+	}
+	return alpha, nil
+}
+
+// maskOf returns the mask that the dictionary of an image gives it, which
+// is a stream, a soft mask or a stencil, or an array of ranges of colour;
+// ok is false for none.
+func maskOf(f *file.File, xobj syntax.Value) (m syntax.Value, soft, ok bool) {
+	if m = f.Resolve(xobj.Get("SMask")); m.Kind == syntax.Stream {
+		return m, true, true
+	}
+	m = f.Resolve(xobj.Get("Mask"))
+	return m, false, m.Kind == syntax.Stream || m.Kind == syntax.Array && len(m.List) > 0
+}
+
+// maskSize reports whether an image has a mask that readMask can read, as
+// far as the dictionaries say, and returns its size: 0 for ranges of
+// colour.
+func maskSize(f *file.File, xobj syntax.Value) (w, h int, ok bool) {
+	m, soft, ok := maskOf(f, xobj)
+	if !ok || m.Kind != syntax.Stream {
+		return 0, 0, ok
+	}
+	if !sampled(f.Resolve(lastFilter(f, m)).NameString(), soft) {
+		return 0, 0, false
+	}
+	mw, _ := f.Resolve(m.Get("Width")).Integer()
+	mh, _ := f.Resolve(m.Get("Height")).Integer()
+	if mw <= 0 || mh <= 0 || mw > 1<<20 || mh > 1<<20 {
+		return 0, 0, false
+	}
+	return int(mw), int(mh), true
+}
+
+// readMask reads the mask of an image of n components
+// of bpc bits: none for an image without one, or with one that cannot be read. why says
+// what is not done of the mask, "" for nothing. decoded says how many
+// bytes were decoded for it. cut
 // says that there is a mask and the limit left no room for it: the image
 // is then not to be delivered, for without its mask it would show what
 // the file leaves out.
-func imageAlpha(f *file.File, xobj syntax.Value, s *samples, limit int64) (alpha []byte, decoded int64, cut bool) {
-	w, h := s.width, s.height
-	switch m := f.Resolve(xobj.Get("SMask")); {
-	case m.Kind == syntax.Stream:
-		ms, d, err := readSamples(f, imageSrc{v: m}, 1, true, limit)
-		decoded += d
-		if err != nil || int64(w*h) > limit-decoded {
-			return nil, decoded, err == nil || err == file.ErrTruncated
-		}
-		dec := decodeArray(f, m, 1, func(int) (float64, float64) { return 0, 1 })
-		maxv := ms.maxValue()
-		lut := make([]uint8, maxv+1)
-		for v := range lut {
-			lut[v] = uint8(math.Round(255 * min(max(dec[0][0]+float64(v)*(dec[0][1]-dec[0][0])/float64(maxv), 0), 1)))
-		}
-		alpha = make([]byte, w*h)
-		decoded += int64(len(alpha))
-		for y := 0; y < h; y++ {
-			my := scaled(y, ms.height, h)
-			for x := 0; x < w; x++ {
-				alpha[y*w+x] = lut[ms.at(scaled(x, ms.width, w), my, 0)]
-			}
-		}
-		return alpha, decoded, false
+func readMask(f *file.File, src imageSrc, n, bpc int, limit int64) (out mask, decoded int64, why string, cut bool) {
+	m, soft, ok := maskOf(f, src.v)
+	if !ok {
+		return out, 0, "", false
 	}
-	switch m := f.Resolve(xobj.Get("Mask")); m.Kind {
-	case syntax.Stream:
-		// A stencil: where its sample, decoded, is 1 the image is left
-		// out.
-		ms, d, err := readSamples(f, imageSrc{v: m}, 1, false, limit)
-		decoded += d
-		if err != nil || ms.bpc != 1 || int64(w*h) > limit-decoded {
-			return nil, decoded, err == nil && ms.bpc == 1 || err == file.ErrTruncated
-		}
-		dec := decodeArray(f, m, 1, func(int) (float64, float64) { return 0, 1 })
-		out := [2]uint8{255 * btou8(dec[0][0] < 0.5), 255 * btou8(dec[0][1] < 0.5)}
-		alpha = make([]byte, w*h)
-		decoded += int64(len(alpha))
-		for y := 0; y < h; y++ {
-			my := scaled(y, ms.height, h)
-			for x := 0; x < w; x++ {
-				alpha[y*w+x] = out[ms.at(scaled(x, ms.width, w), my, 0)]
-			}
-		}
-		return alpha, decoded, false
-	case syntax.Array:
+	if m.Kind == syntax.Array {
 		// Ranges of colour: a pixel whose every sample, as written, is
 		// in its range is left out.
 		list := m.List
-		if len(list) < 2*s.n || int64(w*h) > limit {
-			return nil, 0, len(list) >= 2*s.n
+		if len(list) < 2*n {
+			return out, 0, maskReason(fmt.Errorf("%d numbers for the colours of %d components it leaves out", len(list), n)), false
 		}
-		ranges := make([][2]int, s.n)
-		for c := range ranges {
+		out.ranges = make([][2]int, n)
+		for c := range out.ranges {
 			lo, _ := f.Resolve(list[2*c]).Integer()
 			hi, _ := f.Resolve(list[2*c+1]).Integer()
-			if s.bpc == 16 {
+			if bpc == 16 {
 				lo, hi = lo>>8, hi>>8
 			}
-			ranges[c] = [2]int{int(lo), int(hi)}
+			out.ranges[c] = [2]int{int(lo), int(hi)}
 		}
-		alpha = make([]byte, w*h)
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				out := true
-				for c, r := range ranges {
-					if v := s.at(x, y, c); v < r[0] || v > r[1] {
-						out = false
-						break
-					}
-				}
-				alpha[y*w+x] = 255 * btou8(!out)
-			}
-		}
-		return alpha, int64(len(alpha)), false
+		return out, 0, "", false
 	}
-	return nil, 0, false
+	if limit <= 0 {
+		return out, 0, "", true // a limit of 0 is none
+	}
+	ms, decoded, err := readSamples(f, src.maskedBy(m), 1, soft, limit)
+	if err == nil && !soft && ms.bpc != 1 {
+		err = fmt.Errorf("a stencil of %d bits", ms.bpc)
+	}
+	if err != nil {
+		out.limit = err == errPictureLimit
+		return out, decoded, maskReason(err), err == file.ErrTruncated
+	}
+	dec := decodeArray(f, m, 1, func(int) (float64, float64) { return 0, 1 })
+	out.s = ms
+	if !soft {
+		// A stencil: where its sample, decoded, is 1 the image is left
+		// out.
+		out.lut = []uint8{255 * btou8(dec[0][0] < 0.5), 255 * btou8(dec[0][1] < 0.5)}
+		return out, decoded, "", false
+	}
+	maxv := ms.maxValue()
+	out.lut = make([]uint8, maxv+1)
+	for v := range out.lut {
+		out.lut[v] = uint8(math.Round(255 * min(max(dec[0][0]+float64(v)*(dec[0][1]-dec[0][0])/float64(maxv), 0), 1)))
+	}
+	if !f.Resolve(m.Get("Matte")).IsNull() {
+		why = "its colours are mixed with that of a matte, which is not taken out of them"
+	}
+	return out, decoded, why, false
+}
+
+const noMask = "without its mask, which is not read: "
+
+// maskReason is why a mask was not read, "" for no error.
+func maskReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case err == errNotSamples:
+		return noMask + "its encoding is not decoded here"
+	}
+	return noMask + err.Error()
 }
 
 func btou8(v bool) uint8 {

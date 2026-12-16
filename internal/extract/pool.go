@@ -19,6 +19,12 @@ import "sync"
 //
 // A nil *Pool bounds nothing.
 type Pool struct {
+	// Waits and GoesOn, where they are set before the pool is used, are
+	// called when a page begins to wait, with the pool locked, and when it
+	// has ended waiting: whoever bounds how many pages are read at once
+	// can let another go on meanwhile.
+	Waits, GoesOn func()
+
 	mu     sync.Mutex
 	cond   sync.Cond
 	left   int64
@@ -82,8 +88,18 @@ func (t *Ticket) take(n int64, ended func() bool) bool {
 		return true
 	}
 	p := t.p
+	waited := false
+	defer func() {
+		if waited && p.GoesOn != nil {
+			p.GoesOn()
+		}
+	}()
 	p.mu.Lock()
 	for p.left < n && p.head != t.page && !p.closed && (ended == nil || !ended()) {
+		if !waited && p.Waits != nil {
+			p.Waits()
+		}
+		waited = true
 		p.cond.Wait()
 	}
 	if p.closed {

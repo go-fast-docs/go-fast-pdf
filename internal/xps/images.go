@@ -287,13 +287,13 @@ func tiffSize(data []byte) (width, height int) {
 }
 
 // ImageData returns the bytes of an image part, as the package holds
-// them, when they are no more than limit; over is set when they are
-// more. The caller counts them, against the limit of the document in
-// the order of its pages.
-func (d *Document) ImageData(name string, limit int64) (data []byte, over bool, err error) {
+// them, when they are no more than limit: data is nil, with no error, when
+// they are more. read is how many were read, also for nothing. The caller
+// counts them, against the limit of the document in the order of its pages.
+func (d *Document) ImageData(name string, limit int64) (data []byte, read int64, err error) {
 	rc, err := d.pkg.Open(name)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	defer rc.Close()
 	// One byte more than the limit is read, to tell that there is more;
@@ -303,11 +303,12 @@ func (d *Document) ImageData(name string, limit int64) (data []byte, over bool, 
 		most++
 	}
 	data, err = io.ReadAll(io.LimitReader(rc, most))
-	if int64(len(data)) > limit {
-		return nil, true, nil
+	read = int64(len(data))
+	if read > limit {
+		return nil, read, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, read, err
 	}
-	return data, false, nil
+	return data, read, nil
 }

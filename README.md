@@ -308,8 +308,8 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   its place and the rest is returned
 - **Images** - a block for every image, where it stands among the text, with its position and size (an image
   in the cell of a tiling pattern once on a page, at the box of the largest area the pattern fills there); on
-  request JPEG and JPEG 2000 data as it is in the file, and as PNG: samples of any depth in gray, RGB,
-  CMYK, Lab or indexed colours, CCITT fax images and stencil masks, with soft masks and masks as alpha
+  request its data, which is the picture as the page shows it: the right way up, in its colours and with its
+  mask (The data of an image, below)
 - **Forms and annotations** - what a filled form field, a stamp or a note on the page displays is read as
   text of the page; what is written in a comment is a `note` block with its author and date, after the text a
   highlight, underline or strikeout marks (where a tagged PDF's tree puts it) and at the end of the page for
@@ -397,7 +397,8 @@ command take one as they take a PDF file. What a file is, is told by its content
 - **Images** - a block where a path is filled with an image, named by the image's part, with its size in
   pixels as its beginning states it (PNG, JPEG, TIFF; none for JPEG XR, and none, with a warning saying
   why, where that beginning is damaged or a bound leaves it unread); on request its bytes as the package
-  holds them (PNG, JPEG, TIFF, JPEG XR), and what the file says it shows. An image the package does not
+  holds them (PNG, JPEG, TIFF, JPEG XR), but a PNG or JPEG that the page shows turned or mirrored is written
+  again the way the page shows it, and its ID is the part's name with the position after it, as `-r90` (The data of an image, below); and what the file says it shows. An image the package does not
   have, or one outside it, is a block with its place and what the file says it shows, and no ID
   (`input.stream_damaged`, `input.external_reference`). With no image blocks (`--images none`,
   `ImagesNone`), what the file says an image shows is kept where the image stands, as a `note` of type
@@ -518,6 +519,69 @@ which every go-fast library that reads packages shares.
 Coordinates are in points on the page as it is displayed (crop box, rotation and user
 unit applied), with the origin at the top left.
 
+## The data of an image
+
+With `--images data` (`ImagesData`) the first block that shows an image has its data, and the data is the
+picture as the page shows it, however the file stores it.
+
+- **The right way up** - the file places a picture on the page by a matrix, which can turn or mirror it, and
+  the page can be turned as a whole: a scan is often stored upside down and turned over where it is drawn.
+  The data is given as it is seen, in one of eight positions: the right angles, and each mirrored. A picture
+  drawn at another angle is given in the nearest of them.
+- **In its colours** - samples and JPEG are made gray or RGB by the image's `Decode` array and colour space. A JPEG
+  of four inks (CMYK), which other programs show as a negative or not at all, is one of those.
+- **With its mask** - a soft mask, a stencil mask or a range of colours left out is the alpha of a PNG. A mask
+  can have more pixels than its image: in a scan stored in layers the image is a coarse layer of colour, and
+  the mask is the letters. The data then has the pixels of the mask, each in the colour of the pixel of the image it
+  lies in.
+
+| In the file | Given as |
+|---|---|
+| JPEG that is this picture as it is: upright, gray or RGB, with no mask | the file's own bytes, not decoded. Only an orientation in its EXIF data, which a PDF viewer does not follow and other programs do, is set to upright in the copy |
+| Any other JPEG | decoded and written again: JPEG of quality 92, with half the resolution in colour (4:2:0), and the colour profile of the first where the colours are still its own; with a mask PNG |
+| Samples of 1 to 16 bits (gray, RGB, CMYK, Lab, indexed, inks), CCITT fax, stencil masks | PNG |
+| JPEG 2000 | the file's own bytes, always: it is not decoded here |
+| JBIG2 | no data (`image.unsupported_encoding`) |
+
+`width` and `height` are those of the picture as it is shown, with `--images meta` too: of its mask, where
+that has more pixels. So is the `id`:
+`obj-12` is the image of object 12 the way it is stored, `obj-12-r90`, `-r180` and `-r270` are the same turned
+clockwise, `obj-12-m` is mirrored left to right, and `obj-12-m90`, `-m180` and `-m270` mirrored and then turned
+clockwise. An image drawn in two positions is two pictures, and each has its data once in the document; equal
+IDs are equal data. The bounding box is where the picture is on the page, and does not depend on any of this.
+
+What cannot be done is said. A JPEG that is damaged, or that a limit leaves no room for, is given as the file
+holds it (its block then gives the type, the size and the ID it is stored with, which `--images meta` cannot know), and so is a JPEG 2000 image that the page
+turns, masks or gives other colours than its data says; a picture whose mask cannot be read is given without it, one whose mask
+is too fine for the limits with its own pixels, and one whose
+colours are mixed with those of a matte (`/Matte`) keeps them so. The page has the warning
+`image.as_stored` with the number of such images and the reason for the first, and `limit.exceeded`
+where it was a limit.
+
+What is decoded for pictures is counted apart from what the pages take, so that asking for the data never costs a page or its text. It follows
+from the limit on decoded bytes (`--max-decoded-bytes`), and so does the data handed on:
+
+- **Work**: 8 times the limit may be decoded and made for pictures, so 8 GiB and 64 times the size of the file by default, and
+  8 times whatever smaller limit is set. A letter page scanned at 600 dpi in black and white takes 4 MB of it, and one at 300 dpi in colour 59 MB
+  as samples, or 34 MB as a JPEG that is written again: 1,000 pages of the first kind take half of it. Once it is used up, a JPEG is given as the file
+  holds it, and an image of any other kind has no data.
+- **Data**: the data of all images together is at most the limit. The first image past it, in the order of the pages, and all
+  after it have none.
+
+The pages of the images that are cut say so (`limit.exceeded`).
+
+Decoding a JPEG and writing it again takes from 6 (plain gray) to 90 milliseconds (noise with a mask) for a
+million pixels on one core. The pictures are made beside the pages, and both share the workers: no more run
+at a time than `--workers` says. Each is made once however many pages show it, and the result is the same for any number. Most documents have no such JPEG and
+take no longer for it. A report of 2,410 pages, 423 MB, with 38,000 pictures in CMYK, most of them tiny:
+
+| With the data of the images | 1 worker | 4 | 12 | 24 |
+|---|---|---|---|---|
+| Time | 20 s | 7 s | 4 s | 4 s |
+| Peak memory | 1.8 GB | 2.0 GB | 2.4 GB | 2.6 GB |
+
+On one core 7 of the 20 seconds go into the JPEG pictures that are decoded and written again. (At most 12 cores were used, for 24 workers too.)
+
 ## What the file declares
 
 This library extracts everything a file contains and reports what the file itself declares about it. It
@@ -568,7 +632,7 @@ That is a rule of position, which you choose, and not a judgement of this librar
 
 The library is made to be given files from anywhere. Every size that a file decides is bounded: the
 input (1 GiB by default), what its streams decode to (1 GiB and 8 times the size of the file together, 64
-MiB each), the text and the blocks of the document (256 MiB and 8 times the size of the file), pages,
+MiB each; 8 times as much again for the data of images, where that is asked for, of which no more is handed on than the limit), the text and the blocks of the document (256 MiB and 8 times the size of the file), pages,
 objects, nesting, the text and the shapes of one page. Decoded bytes and text
 are counted for a document and the files attached to it together. Fonts, object streams and the pages of the page
 tree count against the limit on decoded bytes, and the pages read side by side decode no more than what is left of
@@ -658,7 +722,8 @@ file can be read from many goroutines, and the result is the same for any number
   read or would take too long, damaged data; the warning `image.unsupported_encoding` says why. CMYK is made RGB without a colour profile,
   and CalRGB is read as RGB, so their colours are near but not as a profile would make them. A sampled function (type 0) that asks for
   cubic interpolation (`/Order 3`), in the function of a Separation or DeviceN colour space, is interpolated linearly, so the colours
-  it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG and JPEG 2000 are handed on without their masks
+  it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG 2000 is handed on as the file holds it: not turned
+  as the page turns it, and without its mask; the warning `image.as_stored` says so (The data of an image, above)
 - **Tagged PDF** - of the structure tree, headings, tables, lists, the descriptions of figures, where its
   paragraphs (P) end and the identifiers of its elements are read, and its order where the white space of
   a page leaves the order open; where white space separates blocks it decides, so a text box that a word
@@ -692,7 +757,7 @@ PDF file → objects and cross-references → content interpreter → layout →
            (internal/file, syntax)         (internal/extract)   (internal/layout)
 ```
 
-1. **Nothing is decoded that is not needed:** image and font streams are not touched during text extraction.
+1. **Nothing is decoded that is not needed:** image and font streams are not touched during text extraction, and a JPEG that is the picture on the page is handed on undecoded.
 2. **Streams are decompressed by a decoder made for a slice in memory** (`go-fast-core/inflate`, written here and moved to go-fast-core for every library), about twice as fast as the standard library's, which has to serve a reader.
 3. **Fonts are parsed once** per document and shared by all pages.
 4. **Pages are independent:** each worker fills one part, and the parts are put together in page order.
@@ -705,7 +770,7 @@ PDF file → objects and cross-references → content interpreter → layout →
 * [x] Paragraphs and reading order
 * [x] What the file declares about how text and images are shown (`hidden`, `no_ink`)
 * [x] AES-256 encryption
-* [x] Image data (JPEG, JPEG 2000, samples of any depth and colour space, CCITT fax, masks)
+* [x] Image data (JPEG, JPEG 2000, samples of any depth and colour space, CCITT fax, masks), the right way up and in the page's colours
 * [x] Page iterator, lines and words, the command-line tool
 * [x] Headings, lists, running headers and footers; bold, italic and links
 * [x] Tagged PDF: headings, tables, lists, the descriptions of figures and the order of the tree

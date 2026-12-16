@@ -62,7 +62,10 @@ func TestWhatAnImageTakes(t *testing.T) {
 		}
 		src := imageSrc{v: fl.Object(1)}
 		kind := testKind(fl, src)
-		want := (c.row + c.pixels) * h
+		want := pictureFloor + (c.row+c.pixels+16)*h // 16 for a row of the PNG
+		if c.space == indexed {
+			want += 2 * 4 // the colours of the table
+		}
 		out, n, err := testData(fl, src, kind, want)
 		if err != nil || len(out) == 0 || n != want {
 			t.Errorf("%s of %d bits: %d bytes taken (%v), want %d", c.space, c.bpc, n, err, want)
@@ -126,8 +129,8 @@ func TestLongScanWithinTheLimit(t *testing.T) {
 				t.Errorf("%d pages and %d pictures, want %d of each; %v", len(doc.Parts), pictures, pages, doc.Warnings)
 			}
 			// The samples themselves do count.
-			if doc := read(pages * samples / 2); !limited(doc) {
-				t.Error("half the bytes of the samples: no limit.exceeded")
+			if doc := read(pages * samples / 2 / pictureWork); !limited(doc) {
+				t.Error("an eighth of half the bytes of the samples: no limit.exceeded")
 			}
 		})
 	}

@@ -38,9 +38,9 @@ func TestImageDataWithTheGreatestLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, limit := range []int64{int64(len(picture)), 1 << 40, math.MaxInt64} {
-		got, over, err := d.ImageData("/Resources/Images/Chart.PNG", limit)
-		if err != nil || over || !bytes.Equal(got, picture) {
-			t.Errorf("limit %d: %d bytes, over %v, %v", limit, len(got), over, err)
+		got, read, err := d.ImageData("/Resources/Images/Chart.PNG", limit)
+		if err != nil || read != int64(len(picture)) || !bytes.Equal(got, picture) {
+			t.Errorf("limit %d: %d bytes of %d read, %v", limit, len(got), read, err)
 		}
 	}
 }

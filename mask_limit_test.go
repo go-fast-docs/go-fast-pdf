@@ -14,11 +14,11 @@ import (
 
 // An image whose mask does not fit the limit on decoded bytes is given
 // without its data, and the page says so. It is never given without its
-// mask: what the mask leaves out would show. The limit is the document's:
-// where a page before has taken most of it, what is left is as little.
+// mask: what the mask leaves out would show. What the pages take of the
+// limit is not taken from the pictures.
 func TestMaskOverTheLimit(t *testing.T) {
 	const w, h = 800, 600
-	const before = 300_000
+	const before = 5_000
 	const flate = "/Filter /FlateDecode "
 	const gray1, gray8 = "/ColorSpace /DeviceGray /BitsPerComponent 1 ", "/ColorSpace /DeviceGray /BitsPerComponent 8 "
 	zeros := func(n int) string { return string(pdftest.Deflate(make([]byte, n))) }
@@ -48,17 +48,22 @@ func TestMaskOverTheLimit(t *testing.T) {
 			b.Add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R >>")
 			b.AddStream(flate, pdftest.Deflate(bytes.Repeat([]byte{' '}, before)))
 			data := b.Bytes()
-			// The page before, the samples of the image and of its mask, the mask as a byte
-			// a pixel, four bytes a pixel for the image with its mask, and
-			// the content of the page.
-			whole := int64(before + c.bytes + c.maskBytes + w*h + 4*w*h + 1000)
+			// The samples of the image and of its mask, the mask as a byte
+			// a pixel, four bytes a pixel for the image with its mask, 16 a
+			// row, four a colour of the table, and what any picture counts
+			// for.
+			whole := int64(pictureFloor + c.bytes + c.maskBytes + w*h + 4*w*h + 16*h)
+			if strings.Contains(c.image, "/Indexed") {
+				whole += 2 * 4
+			}
 			given := false
-			for _, limit := range []int64{
-				int64(before+c.bytes) + 2000, // the image and not its mask
-				int64(before+c.bytes+c.maskBytes) + 2000,
-				int64(before+c.bytes+c.maskBytes+w*h) + 2000,
-				whole - 2000, whole, 0,
+			for _, room := range []int64{
+				int64(c.bytes) + 2000, // the image and not its mask
+				int64(c.bytes+c.maskBytes) + 2000,
+				int64(c.bytes+c.maskBytes+w*h) + 2000,
+				whole - 8, whole + 7, 0,
 			} {
+				limit := room / pictureWork
 				doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)),
 					&gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: limit}})
 				if err != nil {
@@ -66,10 +71,13 @@ func TestMaskOverTheLimit(t *testing.T) {
 				}
 				im := doc.Parts[1].Blocks[0].Image
 				said := strings.Contains(doc.Remarks("-max-decoded-bytes"), "raise -max-decoded-bytes")
+				if len(doc.Parts) != 2 || doc.Parts[1].Has(gofastcore.WarnLimitExceeded) != said {
+					t.Errorf("limit %d: %d pages, and the limit is not said on the page", limit, len(doc.Parts))
+				}
 				if given = len(im.Data) > 0; given == said {
 					t.Errorf("limit %d: data given %v, limit.exceeded %v", limit, given, said)
 				}
-				if want := limit == 0 || limit >= whole; given != want {
+				if want := room == 0 || room >= whole; given != want {
 					t.Errorf("limit %d: data given %v, want %v", limit, given, want)
 				}
 				if !given {

@@ -101,6 +101,7 @@ func (in *interp) fillPattern() {
 			if r := img.Rect; (box[2]-box[0])*(box[3]-box[1]) > r[2]*r[3] { // x, y, width, height
 				fill := matrix{box[2] - box[0], 0, 0, box[3] - box[1], box[0], box[1]}
 				img.Rect, img.Quad = [4]float64{box[0], box[1], box[2] - box[0], box[3] - box[1]}, fill.quad([4]float64{0, 0, 1, 1})
+				img.Axes = in.base.axes(img.inner)
 			}
 		}
 		return
@@ -127,7 +128,13 @@ func (in *interp) fillPattern() {
 	in.patternOffDepth, in.patternNoPaint = in.offDepth, Unpainted(in.gs.fillAlpha)
 	follow := in.followPaths
 	in.followPaths = false
+	// The cell is read in the space of the pattern: its images say which
+	// way up they are in it (Image.inner).
+	ctm := in.gs.ctm
+	in.gs.ctm = identity
 	in.drawForm(pat)
+	in.gs.ctm = ctm
+	in.pathHave = false // a path the cell left is none of the page's
 	in.followPaths = follow
 	in.patternFill = nil
 	// An image that another pattern of the page tiles already (a chart
@@ -139,6 +146,7 @@ func (in *interp) fillPattern() {
 		if at, ok := in.patternImage[img.Obj]; ok && img.Obj != 0 {
 			if r := in.images[at].Rect; img.Rect[2]*img.Rect[3] > r[2]*r[3] {
 				in.images[at].Rect, in.images[at].Quad = img.Rect, img.Quad
+				in.images[at].Axes, in.images[at].inner = img.Axes, img.inner
 			}
 			// One image for both patterns: off, or not painted, only
 			// when it is under each.

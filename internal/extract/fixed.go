@@ -202,8 +202,10 @@ func (x *Fixed) Box(m [6]float64, r [4]float64, width float64) {
 // space that m takes to the page. name says which image it is, to the
 // caller; alt is what the file says the image shows, "" for nothing, and
 // altName the name of the attribute that says it. alpha is the opacity
-// the file declares for it, 1 for opaque, as Font takes it for text.
-func (x *Fixed) Image(m [6]float64, r [4]float64, name, alt, altName string, alpha float32) {
+// the file declares for it, 1 for opaque, as Font takes it for text. axes
+// takes the space the image is in, its rows running along x and its
+// columns along y, to the page: Image.Axes.
+func (x *Fixed) Image(m [6]float64, r [4]float64, axes [6]float64, name, alt, altName string, alpha float32) {
 	in := x.in
 	if len(in.images) >= maxImagesPerPage {
 		in.cut(boundImages, 1, 0)
@@ -215,7 +217,8 @@ func (x *Fixed) Image(m [6]float64, r [4]float64, name, alt, altName string, alp
 		x0, x1 = min(x0, q[i]), max(x1, q[i])
 		y0, y1 = min(y0, q[i+1]), max(y1, q[i+1])
 	}
-	in.images = append(in.images, Image{Name: name, Alt: alt, AltName: altName, NoPaint: Unpainted(alpha), Rect: [4]float64{x0, y0, x1 - x0, y1 - y0}, Quad: q, MCID: -1})
+	in.images = append(in.images, Image{Name: name, Alt: alt, AltName: altName, NoPaint: Unpainted(alpha), Rect: [4]float64{x0, y0, x1 - x0, y1 - y0}, Quad: q, MCID: -1,
+		Axes: [4]float64{axes[0], axes[1], axes[2], axes[3]}})
 }
 
 // Warn adds a warning to the page, once for each code.

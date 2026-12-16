@@ -40,6 +40,12 @@ type Image struct {
 	Rect [4]float64
 	// Quad is the image's four corners on the page.
 	Quad Quad
+	// Axes says which way up the image is drawn: where its rows run to,
+	// from their first pixel to their last, and then where its columns
+	// run to, from its top row down, as two vectors (x, y) in the page's
+	// coordinate space. An image of a pattern's cell has those of the
+	// cell in the area at Rect.
+	Axes [4]float64
 	// Width and Height are the image's size in pixels.
 	Width, Height float64
 	// ColorSpace is the name of the color space, with its slash, when it
@@ -61,6 +67,9 @@ type Image struct {
 	// cell is off or not painted by what the cell itself says, whatever
 	// holds where the pattern fills (fillPattern).
 	innerOff, innerNoPaint bool
+	// inner are the Axes of the image of a pattern's cell in the space of
+	// the pattern, which the area it fills places on the page.
+	inner [4]float64
 	// Alt is the description the file gives of the image where it is
 	// drawn, for a page that is not a content stream (fixed.go); a PDF
 	// gives one in its structure tree, by MCID. AltName is the name the
@@ -339,6 +348,10 @@ type interp struct {
 	pathBox     [4]float64
 	pathHave    bool
 	patternFill *matrix
+	// base is the matrix at the start of the content stream being read,
+	// which the matrix of a pattern it uses goes on from (ISO 32000-1,
+	// 8.7.3.1), whatever cm did since.
+	base matrix
 	// patternOffDepth and patternNoPaint are what holds where the
 	// pattern whose cell is being read fills: offDepth there, and
 	// whether the fill is painted with an opacity of 0.
@@ -355,6 +368,10 @@ type interp struct {
 	cellBuf     []byte    // the content of a cell or form looked through
 	nums        []float64 // the numbers of the array of a TJ
 	lastPattern lastPattern
+	// imageOf is what the images drawn so far say of themselves, by the
+	// number that the page's resources name them with: a dictionary can be
+	// of any size, and an image be drawn any number of times.
+	imageOf map[int64]imageDict
 	// withAF are the XObjects whose associated files were noted.
 	withAF map[uint32]bool
 	// patternsCut are the tiling patterns past maxPatternCells whose
@@ -743,10 +760,12 @@ func (in *interp) reset(f *file.File, p *file.Page, opts Options, res *Result) {
 	in.f, in.opts, in.res = f, opts, res
 	in.qOver, in.mcOver = 0, 0
 	in.pathHave, in.patternFill, in.lastPattern = false, nil, lastPattern{}
+	in.base = identity
 	if in.noImageFile != f {
 		clear(in.noImage)
 		in.noImageFile = f
 	}
+	clear(in.imageOf)
 	clear(in.withAF)
 	clear(in.patternAt)
 	clear(in.patternImage)
@@ -1690,6 +1709,13 @@ func (in *interp) addImage(img Image) {
 	}
 	img.Rect = [4]float64{c[4], c[5], hypot(c[0], c[1]), hypot(c[2], c[3])}
 	img.Quad = c.quad([4]float64{0, 0, 1, 1})
+	// Its first row is at the top of the square: its columns run down.
+	m := in.gs.ctm
+	img.Axes = [4]float64{m[0], m[1], 0 - m[2], 0 - m[3]}
+	if in.patternFill != nil {
+		img.inner = img.Axes // the cell is read in the pattern's space
+		img.Axes = in.base.axes(img.inner)
+	}
 	img.MCID = in.mcid
 	// What the file declares of how it is shown, by the state that says
 	// the same of a run drawn here (text.go).
@@ -1716,7 +1742,13 @@ func Unpainted(alpha float32) bool { return alpha <= 0 }
 // decoded for an image: its size is in its dictionary.
 func (in *interp) drawXObject(rawName []byte) {
 	name := in.decodeName(rawName)
-	xobj := in.f.Resolve(in.named(resXObject, in.xobjectDict(), name))
+	ref := in.named(resXObject, in.xobjectDict(), name)
+	num := file.RefNumber(ref)
+	if d, ok := in.imageOf[num]; ok {
+		in.drawImage(name, d)
+		return
+	}
+	xobj := in.f.Resolve(ref)
 	if !xobj.IsDict() {
 		return
 	}
@@ -1725,26 +1757,47 @@ func (in *interp) drawXObject(rawName []byte) {
 	}
 	switch subtype := in.f.Resolve(xobj.Get("Subtype")); {
 	case subtype.IsName("Image"):
-		img := Image{Name: "/" + string(name), Obj: int64(xobj.Obj)}
-		img.Width = in.f.Resolve(xobj.Get("Width")).Number()
-		img.Height = in.f.Resolve(xobj.Get("Height")).Number()
+		d := imageDict{obj: int64(xobj.Obj)}
+		d.width = in.f.Resolve(xobj.Get("Width")).Number()
+		d.height = in.f.Resolve(xobj.Get("Height")).Number()
 		if cs := in.f.Resolve(xobj.Get("ColorSpace")); cs.Kind == syntax.Name {
-			img.ColorSpace = "/" + cs.NameString()
+			d.space = "/" + cs.NameString()
 		}
 		if xobj.Has("F") {
 			in.outside(xobj, false)
 		}
 		// An XObject of any kind may be optional content itself, as a
 		// form is (drawForm).
-		img.OptionalOff = in.contentOff(xobj.Get("OC"))
-		in.addImage(img)
-		in.painted()
+		d.off = in.contentOff(xobj.Get("OC"))
+		if num != 0 {
+			if in.imageOf == nil {
+				in.imageOf = map[int64]imageDict{}
+			}
+			in.imageOf[num] = d
+		}
+		in.drawImage(name, d)
 	case subtype.IsName("Form"):
 		if xobj.Has("Ref") || xobj.Has("F") {
 			in.outside(xobj, xobj.Has("Ref"))
 		}
 		in.drawForm(xobj)
 	}
+}
+
+// imageDict is what is read of the dictionary of an image XObject where it
+// is drawn.
+type imageDict struct {
+	obj           int64
+	width, height float64
+	space         string
+	off           bool // it is optional content itself, and off
+}
+
+// drawImage records the image of d, drawn by the name that the resources
+// give it, and counts it as painted.
+func (in *interp) drawImage(name []byte, d imageDict) {
+	in.addImage(Image{Name: "/" + string(name), Obj: d.obj, Width: d.width, Height: d.height, ColorSpace: d.space, OptionalOff: d.off})
+	in.painted()
 }
 
 // MaxAssociated bounds the associated files taken from the XObjects of
@@ -1824,6 +1877,10 @@ func (in *interp) drawForm(xobj syntax.Value) {
 		}
 		in.gs.ctm = fm.mul(in.gs.ctm)
 	}
+	base := in.base
+	if in.patternFill == nil { // else that of what the pattern fills
+		in.base = in.gs.ctm
+	}
 	// A transparency group is painted as one thing, with the opacity in
 	// force where it is drawn. Inside it the opacities start afresh.
 	if group := in.f.Resolve(xobj.Get("Group")); group.IsDict() && in.f.Resolve(group.Get("S")).IsName("Transparency") {
@@ -1865,6 +1922,7 @@ func (in *interp) drawForm(xobj syntax.Value) {
 	in.stack = in.stack[:min(len(in.stack), stackDepth)]
 	in.qOver, in.mcOver = qOver, mcOver
 	in.gs, in.tm, in.tlm = saved, savedTm, savedTlm
+	in.base = base
 	in.geomValid = false
 	in.formActive = in.formActive[:len(in.formActive)-1]
 }

@@ -33,6 +33,15 @@ func (m matrix) apply(x, y float64) (float64, float64) {
 	return m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]
 }
 
+// axes returns where m takes two vectors, each an x and a y: what m does
+// but for where it moves them.
+func (m matrix) axes(v [4]float64) [4]float64 {
+	return [4]float64{
+		m[0]*v[0] + m[2]*v[1], m[1]*v[0] + m[3]*v[1],
+		m[0]*v[2] + m[2]*v[3], m[1]*v[2] + m[3]*v[3],
+	}
+}
+
 // Quad is the four corners of a box after a transformation, as x and y
 // pairs: lower left, lower right, upper right, upper left of the box as
 // it was before.

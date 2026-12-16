@@ -819,7 +819,12 @@ func (r *reader) path() {
 		if p.fill.clear() {
 			alpha = 0
 		}
-		r.fx.Image(m, p.geom.box, p.fill.image, string(alt), altName, alpha)
+		// The brush can turn the image too, in the space of the path.
+		axes := m
+		if p.fill.transformed {
+			axes = p.fill.m.mul(m)
+		}
+		r.fx.Image(m, p.geom.box, axes, p.fill.image, string(alt), altName, alpha)
 	}
 }
 

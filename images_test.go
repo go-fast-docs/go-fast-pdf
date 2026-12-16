@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"image/color"
-	"image/jpeg"
 	"image/png"
 	"os"
 	"strings"
@@ -209,7 +207,7 @@ func TestFaxImages(t *testing.T) {
 }
 
 // What is not delivered: the block keeps its size, and the page says
-// why. A JPEG is handed over as it is, its soft mask left out.
+// why.
 func TestImagesNotDelivered(t *testing.T) {
 	for _, c := range []struct{ dict, why string }{
 		{"/Width 1 /Height 1 /ColorSpace [/Separation /Spot /DeviceCMYK << /FunctionType 7 /Domain [0 1] >>] /BitsPerComponent 8", "Separation: a function of type 7"},
@@ -241,19 +239,6 @@ func TestImagesNotDelivered(t *testing.T) {
 		if !strings.Contains(msg, c.why) {
 			t.Errorf("%s: warning %q, want it to say %q", c.dict, msg, c.why)
 		}
-	}
-
-	pic := image.NewGray(image.Rect(0, 0, 4, 4))
-	var jpg bytes.Buffer
-	if err := jpeg.Encode(&jpg, pic, nil); err != nil {
-		t.Fatal(err)
-	}
-	im, _ := imageOf(t, []string{
-		pdftest.Stream("/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /SMask 2 0 R", jpg.String()),
-		pdftest.Stream("/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8", strings.Repeat("\x80", 16)),
-	})
-	if im.MIME != "image/jpeg" || !bytes.Equal(im.Data, jpg.Bytes()) {
-		t.Errorf("a JPEG with a soft mask: %q, %d bytes", im.MIME, len(im.Data))
 	}
 }
 

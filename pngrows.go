@@ -8,7 +8,9 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"math/bits"
 	"sync"
+	"sync/atomic"
 )
 
 // sampleImage is an image of one component of up to 8 bits and no mask
@@ -19,18 +21,108 @@ import (
 type sampleImage struct {
 	s   *samples
 	pal color.Palette
+	t   turn // the position it is shown in
 }
 
 func (m *sampleImage) ColorModel() color.Model { return m.pal }
 
-func (m *sampleImage) Bounds() image.Rectangle { return image.Rect(0, 0, m.s.width, m.s.height) }
+func (m *sampleImage) Bounds() image.Rectangle {
+	w, h := m.t.size(m.s.width, m.s.height)
+	return image.Rect(0, 0, w, h)
+}
 
-func (m *sampleImage) At(x, y int) color.Color { return m.pal[m.s.at(x, y, 0)] }
+func (m *sampleImage) At(x, y int) color.Color { return m.pal[m.ColorIndexAt(x, y)] }
 
-func (m *sampleImage) ColorIndexAt(x, y int) uint8 { return uint8(m.s.at(x, y, 0)) }
+func (m *sampleImage) ColorIndexAt(x, y int) uint8 {
+	x, y = m.t.from(x, y, m.s.width, m.s.height)
+	return uint8(m.s.at(x, y, 0))
+}
+
+// rowsAtOnce is how many rows of a picture are made, and compressed, at a
+// time: where they are columns of the file's, its rows are gone through once
+// for all of them.
+const rowsAtOnce = 8
+
+// fill writes rows of the image shown, from y on, into dst: each of size
+// bytes, of which the first is left as it is, with the samples packed as the
+// file's are. The bits after the last are not cleared.
+func (m *sampleImage) fill(dst []byte, size, y int) {
+	if m.t&turnSwap == 0 {
+		for ; len(dst) > 0; dst, y = dst[size:], y+1 {
+			m.row(dst[1:size], y)
+		}
+		return
+	}
+	// Columns of the file's: the same bits of a byte of each row.
+	s, n := m.s, len(dst)/size
+	_, r := m.t.from(0, y, s.width, s.height)
+	_, end := m.t.from(s.height-1, y, s.width, s.height)
+	at, step := r*s.stride(), s.stride()
+	if end < r {
+		step = -step
+	}
+	var col, shift [rowsAtOnce]int
+	for i := range n {
+		c, _ := m.t.from(0, y+i, s.width, s.height)
+		col[i], shift[i] = c*s.bpc/8, 8-s.bpc-c*s.bpc%8
+	}
+	mask, over := byte(1<<s.bpc-1), 0
+	var acc [rowsAtOnce]byte
+	for x := range s.height {
+		for i := range n {
+			acc[i] = acc[i]<<s.bpc | s.data[at+col[i]]>>(shift[i]&7)&mask
+		}
+		at += step
+		if over = (x + 1) * s.bpc % 8; over == 0 {
+			for i := range n {
+				dst[i*size+1+x*s.bpc/8] = acc[i]
+			}
+		}
+	}
+	if over > 0 {
+		for i := range n {
+			dst[i*size+size-1] = acc[i] << (8 - over)
+		}
+	}
+}
+
+// row is fill for one row of a picture whose rows are the file's.
+func (m *sampleImage) row(dst []byte, y int) {
+	s := m.s
+	if m.t&turnUp != 0 {
+		y = s.height - 1 - y
+	}
+	stride := s.stride()
+	src := s.data[y*stride : (y+1)*stride]
+	if m.t&turnLeft == 0 {
+		copy(dst, src)
+		return
+	}
+	// Backwards: the bytes, and the samples in each. The bits that came
+	// after the last sample are then before the first.
+	for i, b := range src {
+		switch s.bpc {
+		case 1:
+			b = bits.Reverse8(b)
+		case 2:
+			b = b<<6 | b<<2&0x30 | b>>2&0x0C | b>>6
+		case 4:
+			b = b<<4 | b>>4
+		}
+		dst[stride-1-i] = b
+	}
+	if over := 8*stride - s.width*s.bpc; over > 0 {
+		for i := range dst {
+			dst[i] <<= over
+			if i+1 < len(dst) {
+				dst[i] |= dst[i+1] >> (8 - over)
+			}
+		}
+	}
+}
 
 // rows reports whether the samples are rows that writeSamplePNG can
-// write as they are: of the depth at which png.Encoder writes the
+// write without making pixels of them: of the depth at which png.Encoder writes the
 // palette, and all there.
 func (m *sampleImage) rows() bool {
 	s := m.s
@@ -59,14 +151,16 @@ var pngRowsPool sync.Pool
 
 // writeSamplePNG writes m to out as png.Encoder writes it: the header,
 // the palette (and its transparency), the rows of the samples behind a
-// filter byte of none, one write a row, compressed at the default level
-// into IDAT chunks of up to 32 KiB, and the end. m.rows() must be true.
-func writeSamplePNG(out *bytes.Buffer, m *sampleImage) error {
+// filter byte of none, compressed at the default level
+// into IDAT chunks of up to 32 KiB, and the end. m.rows() must be true. It
+// ends with errStopped within rowsAtOnce rows once stop holds true.
+func writeSamplePNG(out *bytes.Buffer, m *sampleImage, stop *atomic.Bool) error {
 	s := m.s
+	w, h := m.t.size(s.width, s.height)
 	out.WriteString("\x89PNG\r\n\x1a\n")
 	var ihdr [13]byte
-	binary.BigEndian.PutUint32(ihdr[0:4], uint32(s.width))
-	binary.BigEndian.PutUint32(ihdr[4:8], uint32(s.height))
+	binary.BigEndian.PutUint32(ihdr[0:4], uint32(w))
+	binary.BigEndian.PutUint32(ihdr[4:8], uint32(h))
 	ihdr[8] = byte(s.bpc)
 	ihdr[9] = 3 // a palette
 	writePNGChunk(out, "IHDR", ihdr[:])
@@ -96,24 +190,35 @@ func writeSamplePNG(out *bytes.Buffer, m *sampleImage) error {
 	}
 	defer func() {
 		b.bw.Reset(nil) // it would keep out, the image's PNG, while it waits
+		if w > widePNG {
+			b.row = nil
+		}
 		pngRowsPool.Put(b)
 	}()
-	stride := s.stride()
-	if cap(b.row) < 1+stride {
-		b.row = make([]byte, 1+stride)
+	size := 1 + (w*s.bpc+7)/8
+	if cap(b.row) < rowsAtOnce*size {
+		b.row = make([]byte, rowsAtOnce*size)
 	}
-	row := b.row[:1+stride]
-	row[0] = 0 // the filter: none
+	rows := b.row[:rowsAtOnce*size]
+	for y := range rowsAtOnce {
+		rows[y*size] = 0 // the filter: none
+	}
 	// The bits after the last pixel of a row are 0, whatever the PDF
 	// has there.
 	pad := byte(0xff)
-	if r := s.width * s.bpc % 8; r != 0 {
+	if r := w * s.bpc % 8; r != 0 {
 		pad = 0xff << (8 - r)
 	}
-	for y := 0; y < s.height; y++ {
-		copy(row[1:], s.data[y*stride:(y+1)*stride])
-		row[stride] &= pad
-		if _, err := b.zw.Write(row); err != nil {
+	for y := 0; y < h; y += rowsAtOnce {
+		if stopped(stop) {
+			return errStopped
+		}
+		rows := rows[:min(rowsAtOnce, h-y)*size]
+		m.fill(rows, size, y)
+		for end := size - 1; end < len(rows); end += size {
+			rows[end] &= pad
+		}
+		if _, err := b.zw.Write(rows); err != nil {
 			return err
 		}
 	}
