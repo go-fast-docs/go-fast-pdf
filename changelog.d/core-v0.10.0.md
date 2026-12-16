@@ -1,3 +1,0 @@
-- **go-fast-core v0.10.0** (was v0.8.1). It brings the default limit on text that grows with the file, `Document.WriteJSON`, and the options named in the line on standard error, each with an entry of its own.
-  - **An XPS document that was cut short can be read where it was refused**: core finds the members of a cut zip whose sizes follow their data in eight bytes each, as .NET writes them. Of the 11 development XPS files, each cut at seven places, 40 of the 77 pieces are read, where 33 were: one file (`tika-test_text.xps`) was refused wherever it was cut, and now gives its page with the same text as the whole file, with `input.repaired`.
-  - Over 2,640 development files, JSON with spans and Markdown, with 1 and with 8 workers, no document differs from the main branch.

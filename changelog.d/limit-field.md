@@ -1,2 +1,0 @@
-- **A page cut at the limit on decoded bytes names the field that raises it.** Its `limit.exceeded` said "its limit on decoded bytes" and named none, so `gofastpdf` did not say that `-max-decoded-bytes` reads more of the file. `Limits.MaxDecodedBytes` is named now where it set the limit that was reached, and not where the page reached the 512 MiB that a page has at most, which no option raises.
-  - New `TestLimitNamesItsField`; `TestDecodeCutKeepsTheTextBefore` also checks the remark.
