@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"math/rand/v2"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -45,11 +46,13 @@ func TestWorkBeforeTheEnd(t *testing.T) {
 	nothing := string(pdftest.Deflate(pdftest.Deflate(bytes.Repeat([]byte{' '}, n))))
 	gray := "/Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8 "
 	for name, objects := range map[string][]string{
-		"samples":      {pdftest.Stream(imageDictionary+gray+chain, nothing)},
-		"a soft mask":  {pdftest.Stream(imageDictionary+gray+"/SMask 2 0 R", strings.Repeat("a", 64)), pdftest.Stream(imageDictionary+gray+chain, nothing)},
-		"a JPEG":       {pdftest.Stream(imageDictionary+gray+strings.Replace(chain, "]", " /DCTDecode]", 1), nothing)},
-		"a JPEG 2000":  {pdftest.Stream(imageDictionary+gray+strings.Replace(chain, "]", " /JPXDecode]", 1), nothing)},
-		"a CCITT scan": {pdftest.Stream(imageDictionary+strings.Replace(gray, "8 /Filter", "1 /Filter", 1)+strings.Replace(chain, "]", " /CCITTFaxDecode]", 1), nothing)},
+		"samples":       {pdftest.Stream(imageDictionary+gray+chain, nothing)},
+		"a soft mask":   {pdftest.Stream(imageDictionary+gray+"/SMask 2 0 R", strings.Repeat("a", 64)), pdftest.Stream(imageDictionary+gray+chain, nothing)},
+		"a JPEG":        {pdftest.Stream(imageDictionary+gray+strings.Replace(chain, "]", " /DCTDecode]", 1), nothing)},
+		"a JPEG 2000":   {pdftest.Stream(imageDictionary+gray+strings.Replace(chain, "]", " /JPXDecode]", 1), nothing)},
+		"a CCITT scan":  {pdftest.Stream(imageDictionary+strings.Replace(gray, "8 /Filter", "1 /Filter", 1)+strings.Replace(chain, "]", " /CCITTFaxDecode]", 1), nothing)},
+		"JBIG2 data":    {pdftest.Stream(imageDictionary+gray+strings.Replace(chain, "]", " /JBIG2Decode]", 1), nothing)},
+		"JBIG2 globals": {pdftest.Stream(imageDictionary+gray+"/Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 2 0 R >>", ""), pdftest.Stream(chain, nothing)},
 	} {
 		fl, src := imageFile(t, objects...)
 		if _, took, err := testData(fl, src, testKind(fl, src), 1<<26); took < 2*n || took > 3*n {
@@ -444,6 +447,42 @@ func TestHeavyObjects(t *testing.T) {
 		}
 		if want := 2 - int(btou8(values > 1000)); given != want {
 			t.Errorf("%d values: %d pictures given, want %d, %v", values, given, want, doc.Parts[0].Warnings)
+		}
+	}
+}
+
+// TestJBIG2Regions: JBIG2 data counts with its samples, or with an eighth of
+// the pixels gone over where its regions make that more; as a mask the same;
+// and it ends when the reading does.
+func TestJBIG2Regions(t *testing.T) {
+	const side = 800
+	size := []byte{0, 0, side >> 8, side & 0xFF, 0, 0, side >> 8, side & 0xFF}
+	page := append(append([]byte{0, 0, 0, 0, 0x30, 0, 1, 0, 0, 0, 19}, size...), make([]byte, 11)...)
+	// A region of the whole page, whose data soon ends: the codes past the
+	// end count too.
+	region := append(append([]byte{0, 0, 0, 1, 0x26, 0, 1, 0, 0, 0, 33}, size...), make([]byte, 9)...)
+	region = append(region, 8, 3, 0xFF, 0xFD, 0xFF, 2, 0xFE, 0xFE, 0xFE, 0, 0, 0, 0, 0xFF, 0xAC)
+	region = append(region, 0)
+	const bits = "/Width 800 /Height 800 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode "
+	for _, n := range []int{1, 10, 40} {
+		data := pdftest.Stream(imageDictionary+bits, string(page)+strings.Repeat(string(region), n))
+		for name, objects := range map[string][]string{
+			"a picture": {data},
+			"a mask":    {pdftest.Stream(imageDictionary+"/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 2 0 R", "a"), data},
+		} {
+			fl, src := imageFile(t, objects...)
+			src.stop = new(atomic.Bool)
+			work, rooms := maxFunctionWork, roomFor(1<<24)
+			before := rooms.work
+			pic, _, err := imageData(fl, function.NewReader(fl), src, testKind(fl, src), 0, 1<<24, &rooms, &work)
+			if took, want := before-rooms.work, int64(n*side*side/8); err != nil || pic.stored != "" || took < want || took > 2*want+1<<17 {
+				t.Errorf("%s of %d regions: counts %d, want between %d and twice that (%v, %q)", name, n, took, want, err, pic.stored)
+			}
+			src.stop.Store(true)
+			pic, _, err = imageData(fl, function.NewReader(fl), src, testKind(fl, src), 0, 1<<24, &rooms, &work)
+			if name == "a picture" && err != errStopped || name == "a mask" && !strings.Contains(pic.stored, errStopped.Error()) {
+				t.Errorf("%s of %d regions, when the reading has ended: %v, %q", name, n, err, pic.stored)
+			}
 		}
 	}
 }

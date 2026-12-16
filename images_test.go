@@ -215,7 +215,6 @@ func TestImagesNotDelivered(t *testing.T) {
 		{"/Width 1 /Height 1 /ColorSpace [/DeviceN [] /DeviceCMYK 2 0 R] /BitsPerComponent 8", "0 inks"},
 		{"/Width 1 /Height 1 /ColorSpace [/Separation /Spot [/Indexed /DeviceRGB 0 <000000>] 2 0 R] /BitsPerComponent 8", "alternate"},
 		{"/Width 1 /Height 1 /ColorSpace [/Separation /Spot /Pattern 2 0 R] /BitsPerComponent 8", "Pattern"},
-		{"/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode", "JBIG2"},
 		{"/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 3", "3 bits"},
 		{"/Width 1 /Height 1 /ColorSpace /Pattern /BitsPerComponent 8", "Pattern"},
 		{"/Width 1 /Height 1 /ColorSpace [/Indexed /DeviceRGB 300 <00>] /BitsPerComponent 8", "256 colours"},

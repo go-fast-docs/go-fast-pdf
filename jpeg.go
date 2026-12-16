@@ -63,6 +63,9 @@ type picture struct {
 	// file is set for the bytes of a file that the page shows otherwise,
 	// or may: the image as it is stored.
 	file bool
+	// damaged is what is wrong with JBIG2 data that was read as far as it
+	// could be, that of the picture or of its mask; nil for nothing.
+	damaged error
 }
 
 // jpegHeader is what a JPEG says of itself before its first scan.
@@ -430,7 +433,7 @@ const notDecoded = "a JPEG that is not decoded: "
 // little. gray says that it is made of gray pixels, and same that it has
 // the colours of the JPEG, whose profile then goes with it.
 func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader, raw picture, m *mask, t turn, gray, same, transformed bool, limit func() int64, room *int64, work *int) *making {
-	pic := picture{stored: raw.stored, limit: raw.limit}
+	pic := picture{stored: raw.stored, limit: raw.limit, damaged: m.s.damaged}
 	px := int64(h.width) * int64(h.height)
 	made := 4 * px
 	if gray {

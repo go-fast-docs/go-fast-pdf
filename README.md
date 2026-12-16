@@ -370,8 +370,7 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
 - **Not read** - the template of an XFA form (its filled-in data is read; a dynamic form's template and the
   scripts of any form's template are counted in `input.unread_content`); sounds, movies, renditions, RichMedia and 3D models (counted, their
   `/Contents` read); scripts are read as text and never run; of a signature, its bytes, certificates and
-  validity (who signed, why, where and how to reach them are read); the data of JBIG2 images (listed
-  without it); the text and paths of a tiling pattern's cell (its images are listed); the appearances of
+  validity (who signed, why, where and how to reach them are read); the text and paths of a tiling pattern's cell (its images are listed); the appearances of
   an annotation other than its normal one (rollover, down); page thumbnails, article threads and
   page-piece data
 
@@ -542,9 +541,8 @@ picture as the page shows it, however the file stores it.
 |---|---|
 | JPEG that is this picture as it is: upright, gray or RGB, with no mask | the file's own bytes, not decoded. Only an orientation in its EXIF data, which a PDF viewer does not follow and other programs do, is set to upright in the copy |
 | Any other JPEG | decoded and written again: JPEG of quality 92, with half the resolution in colour (4:2:0), and the colour profile of the first where the colours are still its own; with a mask PNG |
-| Samples of 1 to 16 bits (gray, RGB, CMYK, Lab, indexed, inks), CCITT fax, stencil masks | PNG |
+| Samples of 1 to 16 bits (gray, RGB, CMYK, Lab, indexed, inks), CCITT fax, JBIG2, stencil masks | PNG |
 | JPEG 2000 | the file's own bytes, always: it is not decoded here |
-| JBIG2 | no data (`image.unsupported_encoding`) |
 
 `width` and `height` are those of the picture as it is shown, with `--images meta` too: of its mask, where
 that has more pixels. So is the `id`:
@@ -720,9 +718,10 @@ file can be read from many goroutines, and the result is the same for any number
   advance of each glyph (`/W2`) is not read
 - **Passwords** - for AES-256 (revisions 5 and 6) a password is used as UTF-8 as given, without the
   SASLprep normalisation the standard specifies; a password already in that form is unaffected
-- **Images** - JBIG2 images are listed without their data, as are images that cannot be made PNG:
+- **Images** - images that cannot be made PNG are listed without their data:
   samples of other than 1, 2, 4, 8 or 16 bits, samples of 1, 2 or 4 bits under the TIFF predictor, a Pattern colour space, inks whose function cannot be
-  read or would take too long, damaged data; the warning `image.unsupported_encoding` says why. CMYK is made RGB by one formula for all files, without the colour profile a file may have,
+  read or would take too long, damaged data, JBIG2 data with colours or in the template with 12 movable pixels; the warning `image.unsupported_encoding` says why. JBIG2
+  data that is damaged in part gives what could be read of it, with `input.stream_damaged`. CMYK is made RGB by one formula for all files, without the colour profile a file may have,
   and CalRGB is read as RGB, so their colours are near but not as a profile would make them. A sampled function (type 0) that asks for
   cubic interpolation (`/Order 3`), in the function of a Separation or DeviceN colour space, is interpolated linearly, so the colours
   it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG 2000 is handed on as the file holds it: not turned
@@ -773,7 +772,7 @@ PDF file → objects and cross-references → content interpreter → layout →
 * [x] Paragraphs and reading order
 * [x] What the file declares about how text and images are shown (`hidden`, `no_ink`)
 * [x] AES-256 encryption
-* [x] Image data (JPEG, JPEG 2000, samples of any depth and colour space, CCITT fax, masks), the right way up and in the page's colours
+* [x] Image data (JPEG, JPEG 2000, samples of any depth and colour space, CCITT fax, JBIG2, masks), the right way up and in the page's colours
 * [x] Page iterator, lines and words, the command-line tool
 * [x] Headings, lists, running headers and footers; bold, italic and links
 * [x] Tagged PDF: headings, tables, lists, the descriptions of figures and the order of the tree

@@ -13,6 +13,7 @@ import (
 	"github.com/go-fast-docs/go-fast-pdf/internal/ccitt"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
+	"github.com/go-fast-docs/go-fast-pdf/internal/jbig2"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
 
@@ -51,7 +52,8 @@ import (
 // the colour that is current when it is drawn. It is delivered black
 // where it paints, white elsewhere.
 //
-// CCITT fax data is decoded into samples of 1 bit (internal/ccitt).
+// CCITT fax and JBIG2 data is decoded into samples of 1 bit
+// (internal/ccitt, internal/jbig2).
 
 const (
 	// maxImagePixels bounds the images written as PNG; the bytes decoded
@@ -335,6 +337,9 @@ type samples struct {
 	data          []byte
 	width, height int
 	bpc, n        int // bits per component, components per pixel
+	// damaged is the error of JBIG2 data that was read as far as it could
+	// be.
+	damaged error
 }
 
 // stride is the bytes of a row.
@@ -375,7 +380,7 @@ func sampled(filter string, jpg bool) bool {
 	switch filter {
 	case "DCTDecode", "DCT":
 		return jpg
-	case "JPXDecode", "JBIG2Decode":
+	case "JPXDecode":
 		return false
 	}
 	return true
@@ -405,7 +410,7 @@ func lastFilter(f *file.File, v syntax.Value) syntax.Value {
 }
 
 // readSamples decodes the samples of an image stream, of n components:
-// its filters, and CCITT fax, whose samples are of 1 bit. JPEG data is
+// its filters, and CCITT fax and JBIG2, whose samples are of 1 bit. JPEG data is
 // decoded too when jpg is set, into 8-bit gray: for a soft mask. limit
 // bounds the bytes decoded; decoded says how many were.
 func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s samples, decoded int64, err error) {
@@ -461,6 +466,16 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 			return s, decoded, errors.New("the CCITT fax data is damaged")
 		}
 		s.data = out
+	case "JBIG2Decode":
+		if n != 1 {
+			return s, decoded, fmt.Errorf("JBIG2 data in a colour space of %d components", n)
+		}
+		s.bpc = 1
+		var took int64
+		s.data, took, s.damaged, err = src.jbig2.read(f, src, raw, int(w), int(h), limit-decoded)
+		if decoded += took; err != nil {
+			return s, decoded, err
+		}
 	case "DCTDecode", "DCT":
 		if !jpg {
 			return s, decoded, errNotSamples
@@ -551,6 +566,78 @@ func faxParams(f *file.File, xobj syntax.Value, width int) ccitt.Params {
 		p.BlackIs1 = v.N != 0
 	}
 	return p
+}
+
+// jbig2Reader decodes the JBIG2 data of images, one after the other.
+type jbig2Reader struct {
+	// globals are the decoded JBIG2Globals that the last image used, and
+	// stream the number of their object: the images of a scanned document
+	// often share them.
+	globals *jbig2.Globals
+	stream  int64
+}
+
+// stopErr is stop as the decoder asks it.
+type stopErr struct{ stop *atomic.Bool }
+
+func (s stopErr) Err() error {
+	if stopped(s.stop) {
+		return errStopped
+	}
+	return nil
+}
+
+// read decodes the JBIG2 data of an image of w by h pixels into samples of
+// 1 bit. limit bounds the bytes decoded; decoded says how many were, with
+// those of the globals (jbig2.Result.Used). damage is the error of data of
+// which a part could be read, which is given.
+func (r *jbig2Reader) read(f *file.File, src imageSrc, raw []byte, w, h int, limit int64) (data []byte, decoded int64, damage, err error) {
+	if r == nil {
+		r = new(jbig2Reader)
+	}
+	p := jbig2.Params{Width: w, Height: h, Stop: stopErr{src.stop}}
+	ref := lastParms(f, src.v).Get("JBIG2Globals")
+	if g := f.Resolve(ref); g.Kind == syntax.Stream {
+		if r.globals == nil || ref.Kind != syntax.Ref || ref.N != r.stream {
+			if limit <= 0 {
+				return nil, 0, nil, file.ErrTruncated
+			}
+			b, took, err := f.DecodeCounted(g, nil, limit)
+			if decoded = took; err != nil {
+				return nil, decoded, nil, err
+			}
+			p.MaxBytes = max(limit-decoded, 0)
+			globals, err := jbig2.ReadGlobals(b, p)
+			if decoded += globals.Used; err != nil {
+				return nil, decoded, nil, jbig2Error(err)
+			}
+			r.globals, r.stream = globals, 0
+			if ref.Kind == syntax.Ref {
+				r.stream = ref.N
+			}
+		}
+		p.Globals = r.globals
+	}
+	p.MaxBytes = max(limit-decoded, 0)
+	src.reserve(min(int64(w+7)/8*int64(h), p.MaxBytes))
+	res, err := jbig2.Decode(raw, p)
+	decoded += res.Used
+	switch {
+	case err == nil:
+	case res.Regions > 0 && (errors.Is(err, jbig2.ErrDamaged) || errors.Is(err, jbig2.ErrUnsupported)):
+		damage = err
+	default:
+		return nil, decoded, nil, jbig2Error(err)
+	}
+	return res.Pixels, decoded, damage, nil
+}
+
+// jbig2Error is err, or that of the limit.
+func jbig2Error(err error) error {
+	if errors.Is(err, jbig2.ErrTooLarge) {
+		return file.ErrTruncated
+	}
+	return err
 }
 
 // decodeArray reads the Decode array of an image of n components:

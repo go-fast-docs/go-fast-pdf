@@ -613,7 +613,7 @@ func TestPictureAsStored(t *testing.T) {
 	jpx := func(dict string) string {
 		return pdftest.Stream(picDict+"/Filter /JPXDecode "+dict, "a JPEG 2000 file")
 	}
-	badMask := pdftest.Stream(picDict+"/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode", "JBIG2 data")
+	badMask := pdftest.Stream(picDict+"/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JPXDecode", "a JPEG 2000 file")
 	const up, down, quarter = 0, 1, 4
 	for _, c := range []struct {
 		name     string
