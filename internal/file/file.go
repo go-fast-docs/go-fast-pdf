@@ -1421,6 +1421,9 @@ type objSlot struct {
 	stm   int64
 	note  *Record
 	empty bool // the object is there and has no value (Empty)
+	// weighs is what weigh said of it when it was parsed, for the readers
+	// of a view (Heavy); 0 for an object that only a scan of the file found.
+	weighs int64
 }
 
 func (f *File) object(num int64, depth int) syntax.Value {
@@ -1466,6 +1469,9 @@ func (f *File) slot(num int64, depth int) *objSlot {
 		}
 	}
 	s, err := f.parseObject(num, depth)
+	if s != nil {
+		s.weighs = s.weigh()
+	}
 	if isGivenUp(err) {
 		// The reading was given up: what the object is is not known,
 		// and nothing is kept, nor said. The reader throws away what it
@@ -1488,7 +1494,7 @@ func (f *File) slot(num int64, depth int) *objSlot {
 	// as often as what is kept is, is parsed keepAfter times at most,
 	// however many pages there are.
 	if cell.parses.Add(1) >= keepAfter {
-		if w := s.weigh(); f.pin(w) {
+		if w := s.weighs; f.pin(w) {
 			if !cell.slot.CompareAndSwap(nil, s) {
 				f.pinned.Add(-w) // another reader kept it first
 			}
@@ -1506,7 +1512,7 @@ func (f *File) slot(num int64, depth int) *objSlot {
 		// several for each, and they are not needed once the page is read.
 		// When the budget is used up everything is let go; what is still
 		// wanted is parsed again.
-		if f.kept.Add(s.weigh()) > f.limits.ObjCacheBytes && f.letGo.CompareAndSwap(false, true) {
+		if f.kept.Add(s.weighs) > f.limits.ObjCacheBytes && f.letGo.CompareAndSwap(false, true) {
 			f.filledMu.Lock()
 			nums := f.filled
 			f.filled = make([]int64, 0, len(nums))
@@ -1601,7 +1607,25 @@ func (f *File) read(num int64, s *objSlot) syntax.Value {
 	if s.note != nil {
 		f.Use(s.note)
 	}
+	if s.weighs > heavyObject && f.log != nil {
+		f.log.heavy += s.weighs
+	}
 	return s.v
+}
+
+// heavyObject is the weight from which an object counts in Heavy: that of
+// some 1,000 values.
+const heavyObject = 64 << 10
+
+// Heavy returns what the heavy objects read through the view weigh, each as
+// often as it was read: such an object is often parsed again each time
+// (keepAfter, lastBig), and a small object can name it any number of times.
+// It is the same whether it was parsed or was still kept.
+func (f *File) Heavy() int64 {
+	if f.log == nil {
+		return 0
+	}
+	return f.log.heavy
 }
 
 // usesStm is useStm for an object stream decoded before.

@@ -451,7 +451,7 @@ func TestCryptFilters(t *testing.T) {
 		if got, err := f.Decode(f.Object(int64(says)), nil, 0); err != nil || string(got) != "encrypted, whatever it says it is" {
 			t.Errorf("a stream that says /Type /Metadata, read as any stream: %q, %v", got, err)
 		}
-		if got, err := f.DecodeAttached(f.Object(int64(says)), nil, 0); err != nil || string(got) != "encrypted, whatever it says it is" {
+		if got, _, err := f.DecodeAttached(f.Object(int64(says)), nil, 0); err != nil || string(got) != "encrypted, whatever it says it is" {
 			t.Errorf("a stream that says /Type /Metadata, read as an attached file: %q, %v", got, err)
 		}
 	})
@@ -658,10 +658,10 @@ func TestDecodeImageBytesNotDecrypted(t *testing.T) {
 	dict := syntax.Value{Kind: syntax.Dict, List: []syntax.Value{
 		{Kind: syntax.Name, Data: []byte("Filter")}, {Kind: syntax.Name, Data: []byte("AHx")},
 	}}
-	if got, codec, err := f.DecodeImageBytes(dict, []byte("41 42>"), nil, 0); string(got) != "AB" || codec != "" || err != nil {
+	if got, codec, _, err := f.DecodeImageBytes(dict, []byte("41 42>"), nil, 0); string(got) != "AB" || codec != "" || err != nil {
 		t.Errorf("%q, %q, %v", got, codec, err)
 	}
-	if got, codec, err := f.DecodeImageBytes(syntax.Value{Kind: syntax.Dict}, []byte("plain"), nil, 0); string(got) != "plain" || codec != "" || err != nil {
+	if got, codec, _, err := f.DecodeImageBytes(syntax.Value{Kind: syntax.Dict}, []byte("plain"), nil, 0); string(got) != "plain" || codec != "" || err != nil {
 		t.Errorf("no filter: %q, %q, %v", got, codec, err)
 	}
 }

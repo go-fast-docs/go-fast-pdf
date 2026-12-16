@@ -24,8 +24,8 @@ type imageSrc struct {
 }
 
 // decode returns the data of the image through its filters, up to the
-// codec it ends with (file.File.DecodeImage).
-func (src imageSrc) decode(f *file.File, limit int64) ([]byte, string, error) {
+// codec it ends with (file.File.DecodeImage), and what that took.
+func (src imageSrc) decode(f *file.File, limit int64) ([]byte, string, int64, error) {
 	if !src.inline {
 		return f.DecodeImage(src.v, []byte{}, limit)
 	}
@@ -36,14 +36,14 @@ func (src imageSrc) decode(f *file.File, limit int64) ([]byte, string, error) {
 	if n, ok := src.v.Get("Length").Integer(); ok && n >= 0 && n <= int64(len(raw)) {
 		raw = raw[:n]
 	}
-	data, codec, err := f.DecodeImageBytes(src.v, raw, []byte{}, limit)
+	data, codec, took, err := f.DecodeImageBytes(src.v, raw, []byte{}, limit)
 	if codec == "DCTDecode" || codec == "DCT" {
 		end := bytes.LastIndex(data, []byte{0xFF, 0xD9})
 		if end >= 0 && len(bytes.TrimSpace(data[end+2:])) == 0 {
 			data = data[:end+2]
 		}
 	}
-	return data, codec, err
+	return data, codec, took, err
 }
 
 // pngEncoder writes the PNGs. Its buffers, a compressor's state of
@@ -129,8 +129,7 @@ func kindOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, limit int64, work *int) (data []byte, decoded int64, err error) {
 	xobj := src.v
 	if !kind.samples {
-		raw, codec, err := src.decode(f, limit)
-		decoded = int64(len(raw))
+		raw, codec, decoded, err := src.decode(f, limit)
 		if err != nil {
 			return nil, decoded, err
 		}

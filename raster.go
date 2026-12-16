@@ -357,8 +357,7 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		return s, 0, boundError{boundImagePixels, fmt.Sprintf("an image of %d by %d pixels is larger than the images whose data is made", w, h)}
 	}
 	s = samples{width: int(w), height: int(h), bpc: int(bpc), n: n}
-	raw, codec, err := src.decode(f, limit)
-	decoded = int64(len(raw))
+	raw, codec, decoded, err := src.decode(f, limit)
 	if err != nil {
 		return s, decoded, err
 	}

@@ -120,8 +120,8 @@ func (p *parser) calculator(fn *Func, v syntax.Value) error {
 	if left <= 0 {
 		return file.ErrTruncated
 	}
-	data, err := p.f.Decode(v, nil, min(most, left))
-	p.decoded += int64(len(data))
+	data, took, err := p.f.DecodeCounted(v, nil, min(most, left))
+	p.decoded += took
 	switch {
 	case errors.Is(err, file.ErrTruncated) && left <= most:
 		return file.ErrTruncated

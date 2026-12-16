@@ -40,6 +40,8 @@ type Log struct {
 	// uncharged is set when only the object streams that the file has
 	// not been charged for count against limit (Within).
 	uncharged bool
+	// heavy is what the heavy objects weigh that were read (Heavy).
+	heavy int64
 	// stop, when set, says whether the reading through the view was
 	// given up (StopBy).
 	stop Stopper

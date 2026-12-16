@@ -37,8 +37,8 @@ func type1Encoding(f *file.File, descriptor syntax.Value, decoded *int64) (names
 	if stm.Kind != syntax.Stream {
 		return nil, false, false
 	}
-	data, _ := f.Decode(stm, nil, type1Limit)
-	*decoded += int64(len(data))
+	data, took, _ := f.DecodeCounted(stm, nil, type1Limit)
+	*decoded += took
 	// The encrypted part follows "eexec"; nothing after it is text.
 	if i := bytes.Index(data, []byte("eexec")); i >= 0 {
 		data = data[:i]

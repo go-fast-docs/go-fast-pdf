@@ -221,7 +221,8 @@ type Result struct {
 	// page's list and up to MaxAnnotations, whether its appearance
 	// showed text. It is nil for a page without annotations.
 	Shown []bool
-	// Decoded is the number of bytes of content decoded for the page.
+	// Decoded is the number of bytes of content decoded for the page, of
+	// a stream of several filters by each (file.File.DecodeCounted).
 	Decoded int64
 	// TextCut is set when the text of the page reached
 	// Options.MaxTextBytes, and the rest of it was not read.
@@ -855,7 +856,7 @@ func (in *interp) decodeContent(bufs *[][]byte, i int, stm syntax.Value) []byte 
 		in.stopped = true
 		return nil
 	}
-	data, err := in.f.Decode(stm, (*bufs)[i][:0], most)
+	data, took, err := in.f.DecodeCounted(stm, (*bufs)[i][:0], most)
 	in.opts.Ticket.give(most - int64(len(data)))
 	(*bufs)[i] = data
 	// The buffer is kept for the next stream, of this document or of
@@ -864,7 +865,7 @@ func (in *interp) decodeContent(bufs *[][]byte, i int, stm syntax.Value) []byte 
 	// where the decoded bytes end: nothing can be read past them, and
 	// an index past them fails as one past the end of any slice does.
 	data = data[:len(data):len(data)]
-	in.res.Decoded += int64(len(data))
+	in.res.Decoded += took
 	if err != nil {
 		switch {
 		case err == file.ErrTruncated:

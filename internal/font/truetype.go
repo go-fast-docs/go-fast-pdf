@@ -90,18 +90,19 @@ func (t *trueTypeText) appendText(dst []byte, cid uint32) (out []byte, ok, outli
 
 func (t *trueTypeText) read() {
 	var data []byte
+	var took int64
 	var err error
 	t.rec = t.f.Record(func(f *file.File) {
 		if t.gidMap.Kind == syntax.Stream {
-			t.gids, _ = f.Decode(t.gidMap, nil, maxGIDMapBytes)
-			t.decoded += int64(len(t.gids))
+			t.gids, took, _ = f.DecodeCounted(t.gidMap, nil, maxGIDMapBytes)
+			t.decoded += took
 			if t.gids == nil {
 				t.gids = []byte{}
 			}
 		}
-		data, err = f.Decode(t.program, nil, programLimit(f))
+		data, took, err = f.DecodeCounted(t.program, nil, programLimit(f))
 	})
-	t.decoded += int64(len(data))
+	t.decoded += took
 	t.cut.Store(err == file.ErrTruncated)
 	tables := sfntTables(data)
 	t.chars = glyphChars(tables["cmap"])
