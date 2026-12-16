@@ -27,6 +27,7 @@
 . FuzzImageData
 . FuzzSamplePNG
 ./internal/ccitt FuzzDecode
+./internal/jbig2 FuzzDecode
 ./internal/font FuzzOutlineHashes
 ./internal/font FuzzCFFEncoding
 ./internal/font FuzzTrueTypeProgram
