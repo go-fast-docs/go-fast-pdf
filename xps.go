@@ -665,6 +665,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				limits.Add(boundTableCells, 1, 0)
 			}
 			images = len(c.Images)
+			e.noteScan(out, c, &page, lay, opts, &limits)
 			for k, i := range lay.Images {
 				if i < 0 {
 					continue
@@ -698,7 +699,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 			}
 		}}, res, &xs.w, info, true)
 	if res.Err == extract.ErrStopped {
-		*lay, out.images = layout.Result{}, nil // not whole
+		*lay, out.images, out.scan = layout.Result{}, nil, pageScan{} // not whole
 	}
 	out.outside.Merge(info.External)
 	out.doctypes.Merge(info.Doctypes)
@@ -799,11 +800,11 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 	case err != nil && info.Spent:
 		// The limit was reached before the page began: nothing of it is
 		// read, which is no failure of the page.
-		part.Blocks, out.lines, out.styles, out.images = nil, nil, nil, nil
+		part.Blocks, out.lines, out.styles, out.images, out.scan = nil, nil, nil, nil, pageScan{}
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
 			gofastcore.DecodeLimitMessage("nothing of the page is read"))
 	case err != nil:
-		part.Blocks, out.lines, out.styles, out.images = nil, nil, nil, nil
+		part.Blocks, out.lines, out.styles, out.images, out.scan = nil, nil, nil, nil, pageScan{}
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, err.Error())
 	case res.Err != nil:
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, res.Err.Error())
@@ -816,6 +817,7 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 	default:
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "the page has no text and no images")
 	}
+	warnScan(out)
 	if lay.Controls > 0 && !part.Has(gofastcore.WarnTextUnmappedGlyphs) {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs,
 			fmt.Sprintf("%d characters on the page are control characters and appear as U+FFFD", lay.Controls))
@@ -904,7 +906,7 @@ func (st *state) fixedImage(out *pageOut, ref imageRef) {
 	case xps.SizeHeadersCap:
 		st.partCuts.AddOnce(boundXPSImageHeaders, info.ID, 1, 0)
 	}
-	if st.f.opts.Images != gofastcore.ImagesData {
+	if st.f.opts.Images != gofastcore.ImagesData || out.held {
 		return
 	}
 	if was, ok := st.images[drawing]; ok {

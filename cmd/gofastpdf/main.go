@@ -102,6 +102,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	images := flags.String("images", "meta", "images: meta (a block for each, with where it is and how large), data (their bytes too) or none")
 	workers := flags.Int("workers", 0, "pages read at a time (default: one per processor)")
 	offPage := flags.Bool("exclude-off-page", false, "leave out the text that is wholly outside the visible box of its page")
+	skipScans := gofastcore.AddSkipScanImagesFlag(flags)
 	spans := flags.Bool("spans", false, "report bold, italic and the like, and links, as spans; with them the names of destinations are anchors")
 	// The flags for the renderers, which every go-fast command has.
 	renderFlags := gofastcore.AddRenderFlags(flags)
@@ -219,7 +220,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	w := bufio.NewWriter(out)
 	several := len(inputs) > 1 || len(flags.Args()) > 1
-	extractor := &gofastpdf.Extractor{NoOffPageText: *offPage}
+	extractor := &gofastpdf.Extractor{NoOffPageText: *offPage, SkipScanImages: *skipScans}
 	// JSON: indented for one input, one line per document for several.
 	var jsonOpts *gofastcore.JSONOptions
 	if !several {
@@ -240,6 +241,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		if note := doc.Remarks("-max-decoded-bytes", "-max-text-bytes"); note != "" && !*quiet {
 			fmt.Fprintf(stderr, "%s: %s\n", path, note)
+		}
+		if n := heldBack(doc); n > 0 && !*quiet {
+			fmt.Fprintf(stderr, "%s: pictures on scanned pages whose data is held back (-skip-scan-images %d): %d\n", path, *skipScans, n)
 		}
 		// With -children=separate, each attached file is a document of
 		// its own after its PDF, traced to where it stands.
@@ -293,4 +297,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // file is, is said by its content.
 func readable(ext string) bool {
 	return strings.EqualFold(ext, ".pdf") || strings.EqualFold(ext, ".xps") || strings.EqualFold(ext, ".oxps")
+}
+
+// heldBack counts the pictures on the document's pages whose data
+// Extractor.SkipScanImages held back.
+func heldBack(doc *gofastcore.Document) int {
+	n := 0
+	for i := range doc.Parts {
+		for j := range doc.Parts[i].Blocks {
+			if b := &doc.Parts[i].Blocks[j]; b.Image != nil && b.Attrs[gofastcore.AttrNoData] == gofastcore.WarnPartImageText {
+				n++
+			}
+		}
+	}
+	return n
 }

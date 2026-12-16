@@ -151,11 +151,7 @@ func display(r *extract.Run) gofastcore.Display {
 	if r.OptionalOff {
 		d |= gofastcore.DisplayHidden
 	}
-	fill, stroke := painted(r.Mode)
-	switch {
-	case r.Mode == 3 || r.Mode == 7 && !r.ClipPainted:
-		d |= gofastcore.DisplayNoInk
-	case (fill || stroke) && (!fill || extract.Unpainted(r.FillAlpha)) && (!stroke || extract.Unpainted(r.StrokeAlpha)):
+	if r.NoInk() {
 		d |= gofastcore.DisplayNoInk
 	}
 	return d
@@ -192,19 +188,6 @@ func imageDisplay(img *extract.Image) gofastcore.Display {
 // library does not know, is left as it was laid out.
 func PageText(d gofastcore.Display) bool {
 	return d&^gofastcore.DisplayNoInk == 0
-}
-
-// painted reports which parts of a glyph a text render mode paints.
-func painted(mode uint8) (fill, stroke bool) {
-	switch mode {
-	case 0, 4:
-		return true, false
-	case 1, 5:
-		return false, true
-	case 2, 6:
-		return true, true
-	}
-	return false, false
 }
 
 // overprintSlack is how far from a run the same text may be printed

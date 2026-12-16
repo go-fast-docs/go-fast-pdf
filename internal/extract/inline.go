@@ -45,6 +45,8 @@ func (in *interp) inlineImage(scan *content.Scanner, args []content.Operand) {
 			img.Width = scan.Float(val)
 		case "H", "Height":
 			img.Height = scan.Float(val)
+		case "IM", "ImageMask":
+			img.SeeThrough = string(scan.Raw(val)) != "false"
 		}
 	}
 	if in.opts.InlineDicts || in.opts.InlineData {

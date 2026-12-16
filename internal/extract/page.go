@@ -63,6 +63,21 @@ type Image struct {
 	// pattern's cell, listed once for all the areas the pattern fills,
 	// has each only when it holds for every one of them.
 	OptionalOff, NoPaint bool
+	// After is how much of Content.Text was drawn before the image: a run
+	// that ends there or before it is under it. SeeThrough is set when
+	// what is under the image can show through it: a stencil mask, an
+	// image with a mask, one painted with an opacity below 1, a blend
+	// mode or a soft mask, and one of a pattern's cell, which may leave
+	// gaps.
+	After      int32
+	SeeThrough bool
+	// Clip is the box, on the page, that the clip in force where the image
+	// is drawn lets show (W, W*, the /BBox of a form), when Clipped is
+	// set. ClipShape is set when not all of that box may show: the clip is
+	// no rectangle along the axes of the page, or is text. An image of a
+	// pattern's cell has the clip of what the pattern fills.
+	Clip               [4]float64
+	Clipped, ClipShape bool
 	// innerOff and innerNoPaint are set when the image of a pattern's
 	// cell is off or not painted by what the cell itself says, whatever
 	// holds where the pattern fills (fillPattern).
@@ -374,6 +389,10 @@ type interp struct {
 	imageOf map[int64]imageDict
 	// withAF are the XObjects whose associated files were noted.
 	withAF map[uint32]bool
+	// path is the path being built, and pathScan reads it again when it
+	// clips (clip.go).
+	path     clipPath
+	pathScan content.Scanner
 	// patternsCut are the tiling patterns past maxPatternCells whose
 	// cells were not read, each counted once.
 	patternsCut map[uint32]bool
@@ -746,6 +765,7 @@ func (in *interp) trim() {
 	for _, s := range in.scans {
 		s.Release()
 	}
+	in.pathScan.Release()
 	in.gs = gstate{}
 	clear(in.stack[:cap(in.stack)])
 	in.stack = in.stack[:0]
@@ -767,6 +787,7 @@ func (in *interp) reset(f *file.File, p *file.Page, opts Options, res *Result) {
 	}
 	clear(in.imageOf)
 	clear(in.withAF)
+	in.path = clipPath{}
 	clear(in.patternAt)
 	clear(in.patternImage)
 	clear(in.patternsCut)
@@ -1112,6 +1133,7 @@ func (in *interp) run(p *file.Page) {
 			scan.Feed(data)
 		}
 		in.exec(scan)
+		in.splitPath(scan)
 	}
 	if noStream > 1 {
 		unread += fmt.Sprintf(" (the first of %d such, of the %d that the page names)", noStream, len(streams))
@@ -1353,9 +1375,18 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 
 	// --- paths and painting ---
 	// Of a path, only the rules it paints are followed, and only when
-	// they are asked for (rules.go). Of what is painted, that it is
-	// painted through text that clips matters (Run.ClipPainted).
+	// they are asked for (rules.go), and the clip it makes (clip.go). Of
+	// what is painted, that it is painted through text that clips matters
+	// (Run.ClipPainted).
 	case "m", "l", "h", "c", "v", "y", "re", "n", "w":
+		switch p := &in.path; {
+		case op[0] == 'n':
+			in.endPath(scan)
+		case p.follow:
+			p.add(scan, string(op), args, &g.ctm)
+		case p.at == 0 && (op[0] == 'm' || op[0] == 'r'):
+			in.beginPath(scan, string(op), args)
+		}
 		if in.followPaths {
 			in.pathOperator(scan, string(op), args)
 		}
@@ -1378,6 +1409,9 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 				in.fillPattern()
 			}
 		}
+		in.endPath(scan) // what it paints is not clipped by it
+	case "W", "W*":
+		in.path.clips = true
 	// --- colour: only what says that a fill is a pattern (pattern.go) ---
 	case "cs":
 		g.fillPattern = "" // a colour space sets its initial colour
@@ -1722,6 +1756,9 @@ func (in *interp) addImage(img Image) {
 	own := img.OptionalOff // an image XObject that is optional content itself
 	img.OptionalOff = own || in.offDepth > 0
 	img.NoPaint = Unpainted(in.gs.fillAlpha)
+	img.After = int32(len(in.text))
+	img.SeeThrough = img.SeeThrough || in.gs.seenThrough() || in.patternFill != nil
+	img.clip(&in.gs)
 	if in.patternFill != nil {
 		// What the cell itself says, apart from where the pattern fills:
 		// known for the opacity only when the fill is painted.
@@ -1729,6 +1766,11 @@ func (in *interp) addImage(img Image) {
 		img.innerNoPaint = img.NoPaint && !in.patternNoPaint
 	}
 	in.images = append(in.images, img)
+}
+
+// clip notes the clip in force on the image.
+func (img *Image) clip(g *gstate) {
+	img.Clip, img.Clipped, img.ClipShape = g.clipTo.box, g.clipTo.set, g.clipTo.shape || g.clip != 0
 }
 
 // Unpainted reports whether what is painted with the opacity alpha, as
@@ -1769,6 +1811,7 @@ func (in *interp) drawXObject(rawName []byte) {
 		// An XObject of any kind may be optional content itself, as a
 		// form is (drawForm).
 		d.off = in.contentOff(xobj.Get("OC"))
+		d.seeThrough = seeThrough(xobj)
 		if num != 0 {
 			if in.imageOf == nil {
 				in.imageOf = map[int64]imageDict{}
@@ -1791,13 +1834,36 @@ type imageDict struct {
 	width, height float64
 	space         string
 	off           bool // it is optional content itself, and off
+	seeThrough    bool // it can leave parts of the page unpainted
 }
 
 // drawImage records the image of d, drawn by the name that the resources
 // give it, and counts it as painted.
 func (in *interp) drawImage(name []byte, d imageDict) {
-	in.addImage(Image{Name: "/" + string(name), Obj: d.obj, Width: d.width, Height: d.height, ColorSpace: d.space, OptionalOff: d.off})
+	in.addImage(Image{Name: "/" + string(name), Obj: d.obj, Width: d.width, Height: d.height, ColorSpace: d.space, OptionalOff: d.off, SeeThrough: d.seeThrough})
 	in.painted()
+}
+
+// seeThrough reports whether the dictionary of an image XObject says that
+// it can leave parts of the page unpainted: a stencil mask, or an image
+// with a mask of any kind.
+//
+// It resolves nothing, because it is asked of every image drawn, whatever
+// the options: an entry can refer to an array of any size, which would be
+// parsed again for each image that names it. So a mask that is referred to
+// counts as one, whatever it is, and a number or a truth value counts only
+// where it is written in the dictionary, which is how it is written.
+func seeThrough(xobj syntax.Value) bool {
+	for _, key := range [2]string{"SMask", "Mask"} {
+		if !xobj.Get(key).IsNull() {
+			return true
+		}
+	}
+	if n, ok := xobj.Get("SMaskInData").Integer(); ok && n != 0 {
+		return true
+	}
+	stencil := xobj.Get("ImageMask")
+	return stencil.Kind == syntax.Bool && stencil.N != 0
 }
 
 // MaxAssociated bounds the associated files taken from the XObjects of
@@ -1877,14 +1943,23 @@ func (in *interp) drawForm(xobj syntax.Value) {
 		}
 		in.gs.ctm = fm.mul(in.gs.ctm)
 	}
-	base := in.base
+	base, path := in.base, in.path
+	in.path = clipPath{}
 	if in.patternFill == nil { // else that of what the pattern fills
 		in.base = in.gs.ctm
+		if b := in.f.Resolve(xobj.Get("BBox")).Elems(); len(b) == 4 {
+			var box [4]float64
+			for i := range box {
+				box[i] = finite(in.f.Resolve(b[i]).Number())
+			}
+			in.clipToBox(box)
+		}
 	}
 	// A transparency group is painted as one thing, with the opacity in
 	// force where it is drawn. Inside it the opacities start afresh.
 	if group := in.f.Resolve(xobj.Get("Group")); group.IsDict() && in.f.Resolve(group.Get("S")).IsName("Transparency") {
 		g := &in.gs
+		g.groupSeen = g.seenThrough()
 		g.alphaScale = g.fillAlpha
 		g.strokeAlpha = g.fillAlpha
 	}
@@ -1922,7 +1997,7 @@ func (in *interp) drawForm(xobj syntax.Value) {
 	in.stack = in.stack[:min(len(in.stack), stackDepth)]
 	in.qOver, in.mcOver = qOver, mcOver
 	in.gs, in.tm, in.tlm = saved, savedTm, savedTlm
-	in.base = base
+	in.base, in.path = base, path
 	in.geomValid = false
 	in.formActive = in.formActive[:len(in.formActive)-1]
 }

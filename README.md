@@ -91,6 +91,9 @@ gofastpdf --pages 10-20 --workers 8 --images none document.pdf
 # With the data of the images
 gofastpdf --images data document.pdf
 
+# The same, but for scanned pages that hold at least 200 characters of text under their pictures
+gofastpdf --images data --skip-scan-images 200 document.pdf
+
 # An encrypted file
 gofastpdf --password secret document.pdf
 
@@ -583,6 +586,46 @@ take no longer for it. A report of 2,410 pages, 423 MB, with 38,000 pictures in 
 
 On one core 7 of the 20 seconds go into the JPEG pictures that are decoded and written again. (At most 12 cores were used, for 24 workers too.)
 
+## Scanned pages that hold their text
+
+Many scans have text under the picture: a scanner or another program recognised it (OCR) and put it on the page,
+where it can be searched and copied but not seen. **That text is somebody's OCR and can be wrong or incomplete.
+The picture is the original. So by default you get both**: the text, marked `no_ink` where the file draws it so, and the picture.
+
+Such a page says what it is:
+
+- The page has the warning `part.image_text` (info): "pictures cover 100% of the page; 1975 of its 1975 characters have
+  no ink or lie under a picture". It is given when pictures cover at least half of the page, and at least half of its characters
+  are drawn with no ink, or 85% of them are either drawn with no ink or painted first and then covered by a picture. Spaces are not counted.
+- Each picture with such text in its box says how many characters, on any page: `"attrs": {"text_under": "1975"}`.
+  None there means no such text. A scan with none, or with very few, still needs OCR.
+
+Both are facts of the file. Neither says that the text is right. A page of pictures with no text has `part.image_only`, as before.
+
+To work with the text alone, and not pay for the pictures, hold them back: `Extractor.SkipScanImages`
+(`--skip-scan-images 200`), off by default. With `ImagesData`, the pictures on pages with that warning and at least that many
+such characters then have no data. They are not decoded, which saves time. They are still listed, with place and size, and say why they are
+empty: `"no_data": "part.image_text"`; the warning says it too. Pages with fewer characters, scans without text and all other pages
+keep their pictures. A picture that is also on such another page has its data there.
+
+132 files that are mostly scans, 17,684 pages, read with `--images data` and one worker:
+
+| `--skip-scan-images` | Time | Data of pictures | Pages held back |
+|---|---|---|---|
+| 0 (default) | 48 s | 1,082 MB | 0 |
+| 200 | 27 s | 505 MB | 10,746 |
+| 1 | 18 s | 341 MB | 12,376 |
+
+**What you lose**: whatever is only in the picture. On about one in five of the scanned pages looked at for this, that was a figure or an equation;
+on some it was a signature or a note by hand.
+
+Not found: a scan whose picture covers less than half of the page, because it was cut to the printed area. In the other direction, a designed page
+whose pictures cover it, with hardly any text but what is hidden, is marked too, which is why the setting takes a number: of 4,950 pages of brochures,
+magazines, slides and picture books 54 had the warning, and one of them, a photographed flyer, 200 such characters or more. A picture that can be seen through (a stencil, a mask,
+an opacity below 1, a blend mode, a pattern) is not taken to cover what was painted before it, and neither is one cropped to a shape other than a rectangle.
+Of a picture cropped to a rectangle, the part that shows counts; of one cropped to another shape, the box of that shape counts as part of the page covered. In XPS the same holds, but only for text
+with no ink: whether an XPS picture can be seen through is in its data, which is not read for this, and a picture counts whole there, cropped or not.
+
 ## What the file declares
 
 This library extracts everything a file contains and reports what the file itself declares about it. It
@@ -610,11 +653,11 @@ blocks (`ImagesNone`), the note that keeps what the file says an image shows has
 block has with them.
 
 The searchable text of a scanned page is text in render mode 3 over the picture of the page, so it is
-`no_ink`: leaving out `no_ink` leaves out a scan's text.
+`no_ink`: leaving out `no_ink` leaves out a scan's text. The page says that it is such a page (Scanned pages that hold their text, above).
 
 **Not judged:** colour against what is under the text, its size, where it is on the page or whether it is
 on the page at all, what is painted over it, clipping paths, soft masks, blend modes, how much of the page
-an image covers; of an image, also its own mask or soft mask, its samples (an image that is all one colour,
+an image covers (the page gives some of this as numbers, with `part.image_text` and `text_under`, and no text gets a reason by it); of an image, also its own mask or soft mask, its samples (an image that is all one colour,
 or all transparent) and its size. **Characters are kept** as the file gives them: zero-width characters, Unicode tag
 characters and bidirectional controls stay in the text.
 
@@ -730,7 +773,8 @@ file can be read from many goroutines, and the result is the same for any number
   paragraphs (P) end and the identifiers of its elements are read, and its order where the white space of
   a page leaves the order open; where white space separates blocks it decides, so a text box that a word
   processor puts in the tree where it is anchored is still read where it stands. The tree's nesting of lists is not used: their levels are found by indent
-- **No OCR** - a scan without a text layer gives its images and the warning `part.image_only`. A page
+- **No OCR** - text that is under a scan is read as the file has it, right or wrong (Scanned pages that hold their
+  text, above). A scan without a text layer gives its images and the warning `part.image_only`. A page
   has it when at least one image is drawn on it, nothing drawn on it gives a text block (text of spaces
   alone gives none; text with a display reason gives one) and no annotation or field of it gives a block.
   What the file says an image shows (a figure's `Alt`, an XPS image's `AutomationProperties` text) is the

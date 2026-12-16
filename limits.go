@@ -86,6 +86,9 @@ var (
 	boundTableCells = &file.Bound{Key: "table cells", Message: func(_, _ int64) string {
 		return fmt.Sprintf("a grid of more than %d cells (rows times columns) is not given as a table; its text is laid out as the rest of the page is", maxTableCells)
 	}}
+	boundUnder = &file.Bound{Key: "text under images", Message: func(n, _ int64) string {
+		return fmt.Sprintf("the page has too many images to compare each with its text: its smallest images do not say how much text is under them (%d images)", n)
+	}}
 	// Of a page of an XPS document.
 	boundXPSLinks = &file.Bound{Key: "links", Message: func(n, _ int64) string {
 		return fmt.Sprintf("links of a page past %d were not kept (%d links)", xps.MaxLinks, n)

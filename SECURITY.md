@@ -242,6 +242,7 @@ Bounds that are fixed:
 | Saved graphics states, open marked-content sequences | 4,096 each; of the states, nothing is reported (they place text and are not in it) |
 | Text of one page | 16 MiB, in 524,288 pieces, and `MaxTextBytes` as said above |
 | Images listed on one page | 100,000 |
+| Work of saying how much text is under each image of one page | 16,777,216 comparisons of an image with a piece of text. Past it only the largest images, one at least, are compared and say it, with `limit.exceeded` |
 | Tiling patterns whose cell is read for its images, on one page | 256 |
 | Rules of tables recorded on one page | 65,536; 16,384 for one path. Past 131,072 path operators, or 32,768 segments along an axis, a page's paths are not followed further |
 | Work of finding the grids of rules on one page | 262,144 comparisons; 16,384 cells for one grid |

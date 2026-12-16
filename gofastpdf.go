@@ -110,6 +110,16 @@ type Extractor struct {
 	// that a file holds is, with a box that tells where it is. A run of
 	// text that is partly on the page stays whole.
 	NoOffPageText bool
+	// SkipScanImages, with Options.Images at ImagesData, holds back the
+	// data of the images on scanned pages that hold their text: those
+	// with the warning part.image_text on which at least this many
+	// characters have no ink or lie under a picture (200, for instance).
+	// Their images are still listed, with their place and size and with
+	// Attrs["no_data"], and are not decoded. 0, the default, holds back
+	// nothing: the text under a scan comes from the text recognition
+	// of another program and can be wrong, and a figure, an equation or a
+	// signature is in the picture alone.
+	SkipScanImages int
 }
 
 var _ gofastcore.Extractor = (*Extractor)(nil)
@@ -237,6 +247,11 @@ type pageOut struct {
 	// shown are the images whose blocks say what their data is, which is
 	// given when the page is handed on (state.deliver).
 	shown []shownImage
+	// scan is what the page says of being a scan that holds its text, and
+	// held is set where the data of its images is held back for that
+	// (noteScan).
+	scan pageScan
+	held bool
 	// styles says, for each block of the part, how its text is set; the
 	// zero Style for a block that is not text of the page.
 	styles []layout.Style
@@ -537,6 +552,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				limits.Add(boundTableCells, 1, 0)
 			}
 			images = len(c.Images)
+			e.noteScan(out, c, &layout.Page{M: m, Width: width, Height: height}, &lay, opts, &limits)
 			for k, i := range lay.Images {
 				if i >= 0 {
 					// The description of the figure the image is part of,
@@ -579,7 +595,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 			}
 		}})
 	if res.Err == extract.ErrStopped {
-		lay, out.images = layout.Result{}, nil // not whole
+		lay, out.images, out.scan = layout.Result{}, nil, pageScan{} // not whole
 	}
 	out.lines, out.styles, out.marks = lay.Lines, lay.Styles, lay.Marks
 	out.decoded, out.pdfFonts, out.textCut = res.Decoded, res.Fonts, res.TextCut
@@ -678,6 +694,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	default:
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "the page has no text and no images")
 	}
+	warnScan(out)
 	if lay.Controls > 0 && !part.Has(gofastcore.WarnTextUnmappedGlyphs) {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs,
 			fmt.Sprintf("%d characters on the page are control characters and appear as U+FFFD", lay.Controls))

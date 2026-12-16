@@ -395,6 +395,42 @@ func TestExcludeOffPage(t *testing.T) {
 	}
 }
 
+// -skip-scan-images holds back the data of the pictures on a scanned
+// page with at least that many characters under them.
+func TestSkipScanImages(t *testing.T) {
+	b := pdftest.New()
+	b.Add(pdftest.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80"))
+	pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{
+		Content:   "q 612 0 0 792 0 0 cm /Im Do Q BT /F1 12 Tf 3 Tr 72 720 Td (recognised) Tj ET",
+		Resources: "/Font << /F1 4 0 R >> /XObject << /Im 1 0 R >>",
+	})
+	path := write(t, "scan.pdf", b.Bytes())
+	for _, c := range []struct {
+		args string
+		held bool
+	}{{"", false}, {"-skip-scan-images=11", false}, {"-skip-scan-images=10", true}} {
+		stdout, stderr, status := command(t, append(strings.Fields(c.args), "-images", "data", path)...)
+		if status != 0 {
+			t.Fatalf("%q: status %d, %s", c.args, status, stderr)
+		}
+		if !strings.Contains(stdout, `"part.image_text"`) || !strings.Contains(stdout, `"text_under": "10"`) ||
+			strings.Contains(stdout, `"no_data"`) != c.held || strings.Contains(stdout, `"data"`) == c.held {
+			t.Errorf("%q:\n%s", c.args, stdout)
+		}
+		// Said on standard error too: Markdown and text do not show it.
+		for _, more := range []string{"", "-quiet"} {
+			args := append(strings.Fields(c.args+" "+more), "-images", "data", "-format", "markdown", path)
+			want := ""
+			if c.held && more == "" {
+				want = path + ": pictures on scanned pages whose data is held back (-skip-scan-images 10): 1\n"
+			}
+			if _, stderr, _ := command(t, args...); stderr != want {
+				t.Errorf("%q says %q, want %q", args, stderr, want)
+			}
+		}
+	}
+}
+
 func TestOutputFile(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out.json")
 	stdout, stderr, status := command(t, "-o", out, filepath.Join(fixtures, "english.pdf"))

@@ -94,6 +94,19 @@ type Run struct {
 	Back, RTL bool
 }
 
+// NoInk reports whether the file declares that the run is drawn with no
+// paint: in render mode 3, neither filled nor stroked, or 7, clip only,
+// when nothing is painted through that clip; or with an opacity of 0 for
+// what its mode paints, the fill's for the modes that fill and the
+// stroke's for those that stroke (/ca, /CA).
+func (r *Run) NoInk() bool {
+	if r.Mode == 3 || r.Mode == 7 {
+		return r.Mode == 3 || !r.ClipPainted
+	}
+	fill, stroke := r.Mode&3 != 1, r.Mode&3 != 0
+	return (!fill || Unpainted(r.FillAlpha)) && (!stroke || Unpainted(r.StrokeAlpha))
+}
+
 // Vertical reports whether the run is written from top to bottom.
 func (r *Run) Vertical() bool { return r.Font != nil && r.Font.Vertical }
 

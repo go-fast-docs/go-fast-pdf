@@ -982,7 +982,8 @@
 // image block has with image blocks.
 //
 // The searchable text of a scanned page is text in render mode 3 over
-// the picture of the page: it is no_ink, and leaving out no_ink leaves
+// the picture of the page: it is no_ink (the page has the warning
+// part.image_text, below), and leaving out no_ink leaves
 // out a scan's text. Text drawn with no ink is the page's text as text
 // without a reason is: its headings, tables, lists, notes, running
 // headers and footers and words broken at the end of a line are found
@@ -993,7 +994,8 @@
 // Not judged: colour against what is under the text, its size, where it
 // is on the page or outside it, what is painted over it, clipping
 // paths, soft masks and blend modes, how much of the page an image
-// covers; of an image, also its own mask or soft mask, its samples and
+// covers (part.image_text and Attrs["text_under"], below, give some of
+// this as numbers, and no text gets a reason by it); of an image, also its own mask or soft mask, its samples and
 // its size. Text with a reason is laid out apart from the rest: its lines
 // are never joined with those of text with other reasons, or none. The absence of a
 // reason says nothing about whether text can be seen. Characters are
@@ -1171,6 +1173,33 @@
 //	                          control characters were removed from the
 //	                          strings outside the pages' content; see
 //	                          the text above
+//	part.image_text           images cover at least half of the page, and
+//	                          at least half of its characters, spaces
+//	                          not counted, have no ink, or 85 percent of
+//	                          them have no ink or lie under an image
+//	                          painted after them that hides what is
+//	                          below it (no stencil mask, no mask of
+//	                          any kind, an opacity of 1, the normal
+//	                          blend mode, not in a pattern; for an XPS
+//	                          page, whose images are not read for this,
+//	                          only text with no ink counts; of an image
+//	                          that is clipped to a rectangle, what
+//	                          shows; one clipped to another shape hides
+//	                          nothing): what a
+//	                          scanned page that holds its text looks
+//	                          like. The message gives the share of the
+//	                          page and the numbers; info, whatever
+//	                          Options.Images is. Such text comes from
+//	                          the text recognition of another program
+//	                          and can be wrong, so the text and the
+//	                          images are both given. An image on any
+//	                          page has the number of such characters in
+//	                          its box in Attrs["text_under"], none
+//	                          meaning 0. Extractor.SkipScanImages holds
+//	                          back the data of the images of pages with
+//	                          this warning; they then have
+//	                          Attrs["no_data"], with this code, and the
+//	                          message says so
 //	image.as_stored           the data of an image is not the picture as
 //	                          the page shows it: a JPEG or JPEG 2000 that
 //	                          is not decoded is given as the file holds

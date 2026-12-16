@@ -574,7 +574,7 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 		f = st.f.f
 	}
 	img := part.Blocks[ref.block].Image
-	wantData := st.f.opts.Images == gofastcore.ImagesData
+	wantData := st.f.opts.Images == gofastcore.ImagesData && !out.held
 	// What is found while the image is read is said when the part is
 	// handed on (deliver).
 	var given *givenImage

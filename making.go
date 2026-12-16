@@ -163,7 +163,8 @@ func (r *pictureRoom) from(d *gofastcore.DecodeBudget) {
 }
 
 // settle takes from d what was taken here: no more is left there than is
-// here.
+// here. Nothing else takes from d meanwhile, because the documents that
+// share a budget are read one after another.
 func (r *pictureRoom) settle(d *gofastcore.DecodeBudget) {
 	d.TakePicture(0, d.PictureLeft()-max(r.work, 0))
 	d.TakePictureData(d.PictureDataLeft() - r.data)
