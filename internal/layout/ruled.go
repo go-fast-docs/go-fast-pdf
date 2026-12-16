@@ -635,7 +635,9 @@ func (b *builder) ruledTable(first int, g grid) (blk, []int32, bool) {
 
 	// Rows of text between two rules: a table ruled between its columns
 	// and not between its rows.
-	cells, rows = b.splitRows(cells, rows, xs)
+	if cells, rows = b.splitRows(cells, rows, xs); cells == nil {
+		return blk{}, nil, false
+	}
 
 	// The text of each cell, its lines from the top.
 	filled := 0
@@ -838,7 +840,8 @@ func (bd *band) part(y, size float64) int {
 // have a line on nearly every baseline in it, each baseline is a row: a
 // table ruled between its columns and not between its rows. A cell of
 // several lines beside cells of one is no such band. It returns the
-// cells, renumbered, and the rows there are now.
+// cells, renumbered, and the rows there are now: no cells for a grid that
+// would have more than MaxTableCells, or too many without text for a table.
 func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledCell, int) {
 	mid := func(s seg) float64 { ln := &b.lines[s.line]; return (ln.y0 + ln.y1) / 2 }
 	// The bands: end[r] is the last row of the band that starts at r.
@@ -921,13 +924,13 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 	// the same row and column: cells over one another in a column each
 	// have their text on baselines of their own, unless a line crosses
 	// the rule between them. Such a band keeps its rows.
+	var taken [][3]int // a row of the band, and the columns from and to that a cell has text in there
 	for n := 0; n < len(bands) && !b.ended(len(cells)); n++ {
 		bd := &bands[n]
 		if bd.bl == nil {
 			continue
 		}
-		taken := map[[2]int]bool{}
-	cells:
+		taken = taken[:0]
 		for k := range cells {
 			x := &cells[k]
 			if x.r0 < bd.r0 || x.r0 > bd.r1 {
@@ -941,13 +944,14 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 				used[bd.part(mid(s), b.lines[s.line].size)] = true
 			}
 			for i := range used {
-				for c := x.c0; c <= x.c1; c++ {
-					if taken[[2]int{i, c}] {
-						bd.bl = nil
-						break cells
-					}
-					taken[[2]int{i, c}] = true
-				}
+				taken = append(taken, [3]int{i, x.c0, x.c1})
+			}
+		}
+		slices.SortFunc(taken, func(a, c [3]int) int { return cmp.Or(cmp.Compare(a[0], c[0]), cmp.Compare(a[1], c[1])) })
+		for i := 1; i < len(taken); i++ {
+			if a, c := taken[i-1], taken[i]; a[0] == c[0] && c[1] <= a[2] {
+				bd.bl = nil
+				break
 			}
 		}
 	}
@@ -973,15 +977,39 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 		}
 	}
 	start[rows] = at
-	out := make([]ruledCell, 0, len(cells))
+	if int64(at)*int64(len(xs)-1) > tableCells {
+		b.bigGrid = true
+		return nil, at
+	}
+	// Each cell of a band that is split becomes as many as the band has
+	// baselines, those without text too, and a band that a tall cell ties
+	// together has many of those in one place. A table has text in a
+	// quarter of its cells at least (ruledTable), and no more of them have
+	// any than there are segments: past that it is none, and they are not
+	// made.
+	var made, segs int64
+	for k := range cells {
+		x := &cells[k]
+		made += int64(max(1, len(bands[of[x.r0]].bl)))
+		segs += int64(len(x.segs))
+	}
+	if made > 4*segs {
+		return nil, at
+	}
+	out := make([]ruledCell, 0, made)
 	for _, x := range cells {
 		bd := &bands[of[x.r0]]
+		if b.ended(len(bd.bl)) {
+			return cells, rows
+		}
 		if bd.bl == nil {
 			x.r0, x.r1 = start[x.r0], start[x.r1+1]-1
 			out = append(out, x)
 			continue
 		}
-		parts := make([]ruledCell, len(bd.bl))
+		n := len(out)
+		out = out[:n+len(bd.bl)]
+		parts := out[n:]
 		for i := range parts {
 			parts[i] = ruledCell{r0: start[bd.r0] + i, r1: start[bd.r0] + i, c0: x.c0, c1: x.c1, bold: true}
 		}
@@ -996,7 +1024,6 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 		for i := range parts {
 			parts[i].bold = parts[i].bold && len(parts[i].segs) > 0
 		}
-		out = append(out, parts...)
 	}
 	return out, at
 }

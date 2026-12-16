@@ -42,7 +42,7 @@ import (
 const (
 	// maxTableCells bounds the cells of the grid of a table, and
 	// maxTableSpan the rows or columns one cell can span.
-	maxTableCells = 1 << 18
+	maxTableCells = layout.MaxTableCells
 	maxTableSpan  = 1 << 10
 )
 

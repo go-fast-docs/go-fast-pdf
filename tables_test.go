@@ -156,7 +156,7 @@ paragraph "Text after the table."
 		if text := doc.Text(); !strings.Contains(text, "alpha") || !strings.Contains(text, "spanning both") {
 			t.Errorf("text lost: %q", text)
 		}
-		want := "tables whose grid has more than 262144 cells (rows times columns) are not given as tables; the text of their cells is paragraphs (1 tables)"
+		want := "a grid of more than 262144 cells (rows times columns) is not given as a table; its text is laid out as the rest of the page is"
 		if w, ok := warning(doc.Parts[0].Warnings, gofastcore.WarnLimitExceeded); !ok || w.Message != want || w.Severity != gofastcore.SeverityError {
 			t.Errorf("warnings %+v", doc.Parts[0].Warnings)
 		}

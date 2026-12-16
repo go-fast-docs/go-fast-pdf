@@ -658,6 +658,9 @@ func (e *Extractor) fixedPage(out *pageOut, f *File, i int, w want, ws *workStat
 				// Tables that the page does not bear out are its text again.
 				*lay = layout.Build(page, c, lopts)
 			}
+			if lay.BigGrid {
+				limits.Add(boundTableCells, 1, 0)
+			}
 			images = len(c.Images)
 			for k, i := range lay.Images {
 				if i < 0 {

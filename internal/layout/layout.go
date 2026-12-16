@@ -137,6 +137,9 @@ type Result struct {
 	// Removed is the number of control characters removed from the
 	// names that the blocks have in their attributes.
 	Removed int
+	// BigGrid reports whether a grid of more cells than MaxTableCells was
+	// found, which is not made a table.
+	BigGrid bool
 	// Lines are the lines of the text blocks, block by block, when
 	// Options.Lines is set.
 	Lines []Line
@@ -294,6 +297,7 @@ type builder struct {
 	keyA, keyT []keyed
 
 	controls int
+	bigGrid  bool // a grid is too large for a table (MaxTableCells)
 }
 
 var builders = sync.Pool{New: func() any { return new(builder) }}
@@ -409,7 +413,7 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 		lo = hi
 	}
 
-	res := Result{Controls: b.controls, Stats: b.stats, CellText: cellText, CellBox: cellBox, CellSize: cellSize, CellHref: cellHref, Marks: b.marks()}
+	res := Result{Controls: b.controls, BigGrid: b.bigGrid, Stats: b.stats, CellText: cellText, CellBox: cellBox, CellSize: cellSize, CellHref: cellHref, Marks: b.marks()}
 	res.Blocks = make([]gofastcore.Block, 0, len(final)+len(c.Images)*btoi(opts.Images))
 	for _, i := range final {
 		bl := &b.blocks[i]
@@ -595,7 +599,7 @@ func (b *builder) reset(page Page, c *extract.Content, opts Options) {
 	b.pieces, b.order, b.lines, b.lidx = b.pieces[:0], b.order[:0], b.lines[:0], b.lidx[:0]
 	b.text, b.cands, b.frags, b.blocks, b.bidx = b.text[:0], b.cands[:0], b.frags[:0], b.blocks[:0], b.bidx[:0]
 	b.stats = Stats{Runs: len(c.Runs)}
-	b.controls, b.rtlLines, b.vertical = 0, 0, false
+	b.controls, b.rtlLines, b.vertical, b.bigGrid = 0, 0, false, false
 }
 
 // trim drops what one unusually large page grew.

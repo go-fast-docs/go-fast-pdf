@@ -154,7 +154,7 @@ func (b *builder) findTables(first int) (taken []line, blocks []int32) {
 	// then those among the rows that are left.
 	if lines[0].class == 0 {
 		banded = true
-		for _, t := range b.bands(rows) {
+		for t := range b.bands(rows) {
 			free := true
 			for _, r := range t.rows {
 				for _, s := range r.segs {
@@ -485,6 +485,15 @@ func (b *builder) crosses(r trow, g []gutter) bool {
 	return false
 }
 
+// MaxTableCells is the most cells, rows times columns, that the grid of a
+// table has. A page gives a grid that many with little text: few rows of
+// many columns over many rows of one. The cells are made for the grid, so
+// a larger one is no table, and the page says so (Result.BigGrid).
+const MaxTableCells = 1 << 18
+
+// tableCells is a variable for the tests.
+var tableCells int64 = MaxTableCells
+
 // makeTable makes a table of rows with the columns between gutters,
 // if it is one. What the place of the text says is weighed first, and
 // the text is written only for a region that passes.
@@ -499,6 +508,10 @@ func (b *builder) makeTable(rows []trow, g []gutter, split, banded bool) (blk, i
 	}
 	cols := len(g) + 1
 	if len(g) == 0 || len(rows) < minRows {
+		return blk{}, 0, false
+	}
+	if int64(len(rows))*int64(cols) > tableCells {
+		b.bigGrid = true
 		return blk{}, 0, false
 	}
 	colOf := func(u float64) int {
@@ -1053,6 +1066,8 @@ func (b *builder) cutAcross(rows []trow, g []gutter, period int) {
 		return m
 	}
 	stats := b.stats // the line is counted once, as it was
+	base := len(b.lines)
+	var cut []int32 // the lines that are cut, then their parts
 	var order []int
 	var orig []int32
 	for _, r := range rows {
@@ -1079,18 +1094,29 @@ func (b *builder) cutAcross(rows []trow, g []gutter, period int) {
 			if s.line = prev.line; table(s.u0) == table(prev.u0) {
 				continue
 			}
-			old, at := b.lines[s.line], s.line
-			head := old
+			if int(s.line) < base {
+				cut = append(cut, s.line)
+			}
+			head := &b.lines[s.line]
+			tail := line{lo: s.lo, hi: head.hi, class: head.class, pred: -1}
 			head.hi = s.lo
-			tail := line{lo: s.lo, hi: old.hi, class: old.class, pred: -1}
-			b.measure(&head)
-			b.lineText(&head)
-			b.measure(&tail)
-			b.lineText(&tail)
-			b.lines[at] = head
 			b.lines = append(b.lines, tail)
 			s.line = int32(len(b.lines) - 1)
 		}
+	}
+	// Each part is measured and written once, when all cuts are made: what
+	// is left of a line at each cut, written there, is its text by the
+	// square.
+	for i := base; i < len(b.lines); i++ {
+		cut = append(cut, int32(i))
+	}
+	for _, i := range cut {
+		ln := &b.lines[i]
+		if b.ended(int(ln.hi - ln.lo)) {
+			break
+		}
+		b.measure(ln)
+		b.lineText(ln)
 	}
 	b.stats = stats
 }
@@ -1249,10 +1275,12 @@ func (b *builder) segText(s seg) string {
 func (b *builder) cellText(s seg) string {
 	ln := b.lines[s.line]
 	ln.lo, ln.hi = s.lo, s.hi
-	stats := b.stats
+	stats, n := b.stats, len(b.text)
 	b.lineText(&ln)
 	b.stats = stats
-	return strings.TrimSpace(b.clean(b.text[ln.tlo:ln.thi]))
+	t := strings.TrimSpace(b.clean(b.text[ln.tlo:ln.thi]))
+	b.text = b.text[:n] // it is looked at by each grid around it, and not kept
+	return t
 }
 
 // rowText is the height of the text of a table's row (rowLocs).
