@@ -1,2 +1,0 @@
-- **A row of fax data has a bound on its runs of no pixels.** Such runs take a row no further, and each was kept: a file of 4 KB took 33 MiB of memory for a picture of 8 by 8 pixels. A row with more than two changes of colour for each of its pixels (and four more) is now damaged.
-  - New `TestRunsOfNoPixels`.

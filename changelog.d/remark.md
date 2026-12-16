@@ -1,2 +1,0 @@
-- **The line on standard error for a document that was cut says so in plain words, and names the option that raises the limit** (go-fast-core's `Document.Remarks`): `warnings: limit.exceeded; part of the file was cut or left out at a limit: raise -max-text-bytes to read more of it`. It was `warnings: limit.exceeded`. A limit no option sets is not followed by one.
-  - `TestLimitFlags` asks for the option; it failed before the change.

@@ -1,2 +1,0 @@
-- **A picture whose mask does not fit the limit on decoded bytes is left without its data**, with `limit.exceeded`. Counting a picture by its samples left room for pictures that were stopped before, and where no room was left for the mask the picture was given without it, showing what the file leaves out. No release had this.
-  - New `TestMaskOverTheLimit`, for a soft mask, a mask of 1 bit and a colour left out.
