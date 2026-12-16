@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
@@ -216,7 +217,7 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 
 // storedJPX says what the page does with a JPEG 2000 image that its data,
 // handed over as it is in the file, does not show: "" for nothing.
-func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t turn) string {
+func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t corepicture.Turn) string {
 	does := ""
 	_, _, masked := maskOf(f, xobj)
 	switch {
@@ -237,8 +238,9 @@ func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t turn) str
 	return "JPEG 2000, which is not decoded here, and the page " + does + " the image"
 }
 
-// What pictures may take, in one place. It is to be the same in all the
-// libraries: go-fast-core's package picture is to have it from here.
+// What pictures may take, in one place. What a JPEG or PNG file counts for
+// is the same in all the libraries and go-fast-core's to say
+// (picture.Floor); it stands here once more, with what is of a PDF alone.
 //
 // The room, under a limit L on decoded bytes (pictureRoom):
 //
@@ -256,10 +258,12 @@ func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t turn) str
 // What a picture counts for against work, all known before it is made:
 //
 //	a JPEG that is decoded:
-//	    1024 + max(blocks, made) + blocks*(scans-1)/4
+//	    1024 + file + max(blocks, made) + blocks*(scans-1)/4
 //	a PNG that is decoded (XPS):
-//	    1024 + size*px + 16*(rows), size 1 with a table of colours, 8 of 16
-//	    bits, else 4
+//	    1024 + 8*file + 16*rows + size*px, size 1 with a table of colours, 8
+//	    of 16 bits, else 4
+//	and either in an XPS document, for reading its header:
+//	    1024 + file
 //	samples:
 //	    1024 + the bytes decoded + made
 //	and for each, the bytes decoded for its mask and its colour space, and 4
@@ -277,11 +281,13 @@ func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t turn) str
 //	         weigh that are read for a picture, where one has more than some
 //	         1,000 values (file.File.Heavy), and what the object streams
 //	         decode to that only its data uses, each once
+//	file   the bytes of the file
 //	px     its pixels
 //	blocks the samples of the blocks of a JPEG: its width and its height
 //	       each rounded up to whole blocks (8 times the greatest sampling
 //	       factor), times its components
-//	rows   those of a PNG read and written
+//	rows   of a PNG, its height, and the greater of its height and its width,
+//	       as many as it can have as it is shown
 //	made   the bytes of the pixels made, and 16 for each row of a PNG
 //	       written, as it is shown:
 //	       a JPEG  px in gray, 4*px in colour, 5*px with a mask; components*px
@@ -296,19 +302,15 @@ func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t turn) str
 // Beside it, the functions of colour spaces have a count of operations
 // (maxFunctionWork), with those of a table of colours made by one.
 //
-// A picture that takes more than 1 GiB at once (jpegHeader.cost), has more
+// A picture that takes more than 1 GiB at once (picture.JPEG.Cost), has more
 // than 2^28 pixels or 100 scans is not made either.
-
-// pictureFloor is what each picture that is made counts for beside its
-// size: one of a single pixel takes its decoder, its encoder and the bytes
-// around it.
-const pictureFloor = 1024
 
 // rowBytes is what the rows of a PNG count for beside its pixels, of a
 // picture stored with w by h pixels and shown in the position t: a row
-// takes its own calls and its own filter, though it be of one pixel.
-func rowBytes(t turn, w, h int) int64 {
-	_, rows := t.size(w, h)
+// takes its own calls and its own filter, though it be of one pixel. It is
+// what package picture counts for one.
+func rowBytes(t corepicture.Turn, w, h int) int64 {
+	_, rows := t.Size(w, h)
 	return 16 * int64(rows)
 }
 
@@ -365,7 +367,7 @@ const coarser = "its mask has more pixels than it and is brought down to its siz
 // Where the pixels have work left in them, the picture is not made yet,
 // and todo is what makes it. All that is read of the file is read here,
 // and all that counts against a limit is counted here.
-func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, t turn, most int64, rooms *pictureRoom, work *int) (pic picture, todo *making, err error) {
+func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, t corepicture.Turn, most int64, rooms *pictureRoom, work *int) (pic picture, todo *making, err error) {
 	xobj := src.v
 	if !kind.samples {
 		data, err := readFile(f, src, most, rooms)
@@ -399,7 +401,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 	if mask := f.Resolve(xobj.Get("ImageMask")); mask.Kind == syntax.Bool && mask.N != 0 {
 		stencil = true
 	}
-	*room -= pictureFloor
+	*room -= corepicture.Floor
 	if limit() <= 0 {
 		return pic, nil, errNoRoom
 	}
@@ -462,7 +464,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 		return pic, nil, errNoRoom
 	}
 	*room -= counts
-	pic.width, pic.height = t.size(ow, oh)
+	pic.width, pic.height = t.Size(ow, oh)
 	dec := decodeOf(f, xobj, s.n, s.bpc, &cs, stencil)
 	draw := func(work *int, stop *atomic.Bool) (image.Image, error) {
 		if ink {
@@ -510,7 +512,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 
 // drawn makes the picture of samples with their mask, of ow by oh pixels:
 // as many as the samples have, or more (layered).
-func drawn(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, m *mask, ow, oh int, t turn, work *int, stop *atomic.Bool) (image.Image, error) {
+func drawn(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, m *mask, ow, oh int, t corepicture.Turn, work *int, stop *atomic.Bool) (image.Image, error) {
 	if ow == s.width && oh == s.height {
 		alpha, err := m.over(s, stop)
 		if err != nil {
@@ -528,49 +530,29 @@ func drawn(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, m *mask,
 	return layered(img.(*image.NRGBA), m, ow, oh, t, stop)
 }
 
-// warnImageAsStored: the data of an image (ImagesData) is not the picture
-// as the page shows it, which the message says why. The code is that of
-// all the libraries. go-fast-core will declare it, as WarnImageAsStored;
-// until a version that does is pinned here, it is not part of the
-// interface of this package.
-const warnImageAsStored = "image.as_stored"
-
-// asStored counts the images of a part whose data is not the picture as
-// the page shows it, with why the first is not.
-type asStored struct {
+// damage counts the images of a part whose JBIG2 data is damaged and was
+// read as far as it could be, with what is wrong with that of the first.
+type damage struct {
 	n   int
 	why string
 }
 
-func (s *asStored) add(why string) {
-	if s.n++; s.n == 1 {
-		s.why = why
+func (d *damage) add(why string) {
+	if d.n++; d.n == 1 {
+		d.why = why
 	}
 }
 
 // warn says it on the part.
-func (s *asStored) warn(part *gofastcore.Part) {
-	if s.n == 0 {
-		return
-	}
-	what := "the data of 1 image on the page is not as the page shows it: "
-	if s.n > 1 {
-		what = fmt.Sprintf("the data of %d images on the page is not as the page shows them; of the first: ", s.n)
-	}
-	part.Warn(gofastcore.SeverityWarning, warnImageAsStored, what+printable(s.why))
-}
-
-// warnDamaged says on the part that the JBIG2 data of images, which s
-// counts, is damaged and was read as far as it could be.
-func (s *asStored) warnDamaged(part *gofastcore.Part) {
-	if s.n == 0 {
+func (d *damage) warn(part *gofastcore.Part) {
+	if d.n == 0 {
 		return
 	}
 	what := "an image on the page is given as far as its data could be read: "
-	if s.n > 1 {
-		what = fmt.Sprintf("%d images on the page are given as far as their data could be read; of the first: ", s.n)
+	if d.n > 1 {
+		what = fmt.Sprintf("%d images on the page are given as far as their data could be read; of the first: ", d.n)
 	}
-	part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged, what+printable(s.why))
+	part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged, what+printable(d.why))
 }
 
 // image completes one image block: its ID, its media type and size and,
@@ -659,11 +641,11 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 	// stream is drawn once for its ID.
 	drawing := img.ID
 	if ref.obj != 0 {
-		drawing += turnNames[ref.turn]
+		drawing += ref.turn.Suffix()
 	}
 	if kind.shown() {
 		img.ID = drawing
-		img.Width, img.Height = ref.turn.size(kind.width, kind.height)
+		img.Width, img.Height = ref.turn.Size(kind.width, kind.height)
 	}
 	if !wantData {
 		return

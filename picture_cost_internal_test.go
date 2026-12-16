@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
@@ -146,12 +147,12 @@ func TestJPEGMaskScans(t *testing.T) {
 	}
 	size := fmt.Sprintf("/Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 ", side, side)
 	took := map[int]int64{}
-	for _, scans := range []int{0, 40, maxJPEGScans - 1, maxJPEGScans} {
+	for _, scans := range []int{0, 40, corepicture.MaxScans - 1, corepicture.MaxScans} {
 		m := mask(scans)
 		fl, src := imageFile(t, pdftest.Stream(imageDictionary+size+"/SMask 2 0 R", strings.Repeat("a", side*side)), pdftest.Stream(imageDictionary+size+"/Filter /DCTDecode", m))
 		work, rooms := maxFunctionWork, roomFor(1<<26)
 		pic, err := madeNow(imageData(fl, function.NewReader(fl), src, testKind(fl, src), 0, 1<<26, &rooms, &work))
-		if past := scans >= maxJPEGScans; err != nil || pic.limit != past || strings.Contains(pic.stored, errPictureLimit.Error()) != past {
+		if past := scans >= corepicture.MaxScans; err != nil || pic.limit != past || strings.Contains(pic.stored, errPictureLimit.Error()) != past {
 			t.Errorf("a mask of %d scans and one: limit %v, %q, %v", scans, pic.limit, pic.stored, err)
 		}
 		took[scans] = 1<<29 - rooms.work - int64(len(m))
@@ -372,7 +373,7 @@ func TestRowOnItsSide(t *testing.T) {
 	const w = 1 << 16
 	fl, src := imageFile(t, pdftest.Stream(imageDictionary+fmt.Sprintf("/Width %d /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1", w), string(noiseBytes(w/8))))
 	fr := function.NewReader(fl)
-	for tu, want := range map[turn]int64{0: pictureFloor + w/8 + 16, turnSwap: pictureFloor + w/8 + 16*w} {
+	for tu, want := range map[corepicture.Turn]int64{0: corepicture.Floor + w/8 + 16, corepicture.Swap: corepicture.Floor + w/8 + 16*w} {
 		rooms, work := roomFor(1<<26), 0
 		pic, err := madeNow(imageData(fl, fr, src, testKind(fl, src), tu, 1<<26, &rooms, &work))
 		if err != nil {

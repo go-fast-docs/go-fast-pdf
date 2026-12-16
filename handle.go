@@ -505,9 +505,9 @@ type state struct {
 	fileImages map[string]*storedImage
 	// pictures is what is left for the pictures (pictureRoom), and
 	// making makes their data; it is nil where no data is asked for.
-	// shared is set where what the pictures take is taken, at the end,
-	// from what this document and the one it is embedded in share, and
-	// had is what there was for them.
+	// shared is set where what the files of the pictures take is taken, at
+	// the end, from what this document and the one it is embedded in share,
+	// and had is what there was for them.
 	pictures *pictureRoom
 	shared   bool
 	had      int64
@@ -572,8 +572,10 @@ type state struct {
 // it alone.
 func (f *File) newState() *state {
 	_, text := gofastcore.WithTextBudgetFor(context.Background(), f.opts.Limits, f.size)
-	room := roomFor(f.budget)
-	st := &state{f: f, budget: f.budget, pictures: &room, images: map[string]*givenImage{}, text: text}
+	_, dec := gofastcore.WithDecodeBudget(context.Background(), f.opts.Limits, defaultDecoded(f.size))
+	room := pictureRoom{files: f.budget}
+	room.from(dec)
+	st := &state{f: f, budget: f.budget, dec: dec, pictures: &room, images: map[string]*givenImage{}, text: text}
 	if st.makeBy(context.Background(), 1); st.making != nil {
 		st.making.data = room.data
 	}
@@ -713,7 +715,7 @@ func (st *state) end() {
 	}
 	st.settlePictures()
 	if st.shared {
-		st.budget -= st.pictures.taken(st.had)
+		st.budget -= st.had - st.pictures.files
 	}
 	st.settle()
 	st.dec.Close()

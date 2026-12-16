@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 )
@@ -62,7 +63,7 @@ func TestWhatAnImageTakes(t *testing.T) {
 		}
 		src := imageSrc{v: fl.Object(1)}
 		kind := testKind(fl, src)
-		want := pictureFloor + (c.row+c.pixels+16)*h // 16 for a row of the PNG
+		want := corepicture.Floor + (c.row+c.pixels+16)*h // 16 for a row of the PNG
 		if c.space == indexed {
 			want += 2 * 4 // the colours of the table
 		}

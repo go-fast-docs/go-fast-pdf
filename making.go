@@ -3,11 +3,11 @@ package gofastpdf
 import (
 	"bytes"
 	"context"
-	"math"
 	"sync"
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 )
 
@@ -23,6 +23,16 @@ import (
 // beside the pages, and the blocks have the results before their part is
 // handed on (deliver). So a document does not depend on how many are
 // made at a time, nor on when each is done.
+//
+// go-fast-core's picture.Delivery does the same for the libraries whose
+// pictures are all files that their documents hold. It cannot be used here:
+// a picture of a PDF is mostly no file but samples, with a mask, a colour
+// space and functions in other objects of the document, which are read in
+// its order, under limits of their own, and only for the first block that
+// shows the picture. Delivery takes the data of every block as it is
+// stored. The images of an XPS document, which are files, go the same way
+// as those of a PDF, for both share the workers, the room and the parts;
+// what makes them is go-fast-core's (turnFile).
 
 // making is the work that is left in a picture.
 type making struct {
@@ -94,39 +104,37 @@ func (st *state) makeBy(ctx context.Context, workers int) {
 }
 
 // pictureWork is how many times the limit on decoded bytes may be decoded
-// and made for pictures. The samples of a scan are 50 to 100 times its
-// bytes in the file, and each picture is let go once its PNG is written:
-// a book of 1,000 pages at 600 dpi in black and white takes 4.2 GB.
+// and made for pictures, which is go-fast-core's to say
+// (DecodeBudget.TakePicture): here for what the messages say.
 const pictureWork = 8
 
 // pictureRoom is what is left for the pictures of a document, and of the
 // documents embedded in it.
 //
 // It is apart from the limit on decoded bytes, which is for the pages: no
-// page and no text is lost for having asked for the data. It follows
-// from that limit.
+// page and no text is lost for having asked for the data.
+//
+// The room itself is that of the count that this document shares with the
+// documents embedded in it and with the one it is embedded in, of whatever
+// kind (gofastcore.DecodeBudget). It is counted here while the pages are
+// read and taken from there afterwards (settlePictures), for what the
+// images past the end of the data took is given back, which a shared count
+// does not do: how many of them are read depends on the number of workers.
 type pictureRoom struct {
-	// work is for what is decoded for pictures, and what making them
-	// counts for (pictureFloor): pictureWork times the limit.
+	// work is for what is decoded for pictures, and what making them counts
+	// for (DecodeBudget.TakePicture).
 	work int64
 	// files is for the bytes of pictures that are files of their own, as
 	// they are read (JPEG, JPEG 2000, the images of an XPS document): the
 	// limit. They are not counted in work, so that such a file can be
 	// handed on as it is where there is no work left to make it what the
-	// page shows. One read again, for another position, is (again).
+	// page shows. One read again, for another position, is (again). No
+	// other library has such a count, for theirs decompress a picture with
+	// the rest of the document: it is this package's.
 	files int64
-	// data is for the data handed on, whatever it was made of: the limit.
+	// data is for the data handed on, whatever it was made of
+	// (DecodeBudget.TakePictureData).
 	data int64
-}
-
-// roomFor returns the room for pictures under a limit on decoded bytes.
-func roomFor(limit int64) pictureRoom {
-	limit = max(limit, 0)
-	work := int64(math.MaxInt64)
-	if limit < work/pictureWork {
-		work = pictureWork * limit
-	}
-	return pictureRoom{work: work, files: limit, data: limit}
 }
 
 // again returns what a file that is read again is taken from, where took is
@@ -149,41 +157,39 @@ func (r *pictureRoom) read(n int64) {
 	}
 }
 
-// taken returns how much of the limit that it was made for was used: a
-// byte for pictureWork of work, or the bytes read or handed on, where
-// either is more.
-func (r pictureRoom) taken(limit int64) int64 {
-	was := roomFor(limit)
-	work := was.work - r.work
-	return max(work/pictureWork+min(work%pictureWork, 1), was.files-r.files, was.data-r.data)
+// from sets what is left for work and for data to what d has.
+func (r *pictureRoom) from(d *gofastcore.DecodeBudget) {
+	r.work, r.data = d.PictureLeft(), d.PictureDataLeft()
 }
 
-// pictureRoomKey is the key of the room for pictures in a context.
+// settle takes from d what was taken here: no more is left there than is
+// here.
+func (r *pictureRoom) settle(d *gofastcore.DecodeBudget) {
+	d.TakePicture(0, d.PictureLeft()-max(r.work, 0))
+	d.TakePictureData(d.PictureDataLeft() - r.data)
+}
+
+// pictureRoomKey is the key of the room for the files of pictures in a
+// context.
 type pictureRoomKey struct{}
 
 // roomForPictures sets the room for the pictures of st, and returns a
-// context that carries it to the documents embedded in this one.
+// context that carries that for their files to the documents embedded in
+// this one: a PDF in a PDF takes from the same.
 //
-// A document of many has it once, so those embedded in it take from the
-// same. One that is embedded in a document of another kind, which carries
-// no such room, has one of its own, of what is left of the limit they
-// share, and what it takes of it is gone for what comes after it there
-// (state.end), or a file of a thousand documents would have it a thousand
-// times over.
-//
-// That the context carries it is to go when go-fast-core is pinned at a
-// version whose decode budget does, between all kinds of documents
-// (DecodeBudget.TakePicture).
+// One that is embedded in a document of another kind has for files what is
+// left of the limit they share, and what it takes of it is gone for what
+// comes after it there (state.end), or a file of a thousand documents would
+// have it a thousand times over.
 func (st *state) roomForPictures(ctx context.Context) context.Context {
-	if room, ok := ctx.Value(pictureRoomKey{}).(*pictureRoom); ok {
-		st.pictures = room
-	} else {
+	room, ok := ctx.Value(pictureRoomKey{}).(*pictureRoom)
+	if !ok {
 		st.had, st.shared = max(st.budget, 0), st.embedded
-		room := roomFor(st.had)
-		st.pictures = &room
-		ctx = context.WithValue(ctx, pictureRoomKey{}, &room)
+		room = &pictureRoom{files: st.had}
+		ctx = context.WithValue(ctx, pictureRoomKey{}, room)
 	}
-	st.making.data = st.pictures.data
+	room.from(st.dec)
+	st.pictures, st.making.data = room, room.data
 	return ctx
 }
 
@@ -319,7 +325,8 @@ func fitted(data []byte) []byte {
 }
 
 // settlePictures takes what was handed on from the room for it, when all is
-// made: nothing is left where there was an end.
+// made: nothing is left where there was an end. And it makes the count that
+// this document shares with others say what is left.
 func (st *state) settlePictures() {
 	p := st.making
 	if p == nil {
@@ -336,6 +343,7 @@ func (st *state) settlePictures() {
 	}
 	p.given, p.images = 0, nil
 	st.pictures.data = p.data
+	st.pictures.settle(st.dec)
 }
 
 // page is called before a page is read and waits for a worker, and leave
@@ -519,7 +527,8 @@ func (s *storedImage) reads(g *givenImage) bool {
 // shows it. It reports whether all of it was made: it is not where the
 // reading was ended, and the part is then not handed on.
 func (st *state) deliver(part *gofastcore.Part, shown []shownImage) bool {
-	var unshown, damaged asStored
+	var unshown corepicture.AsStored
+	var damaged damage
 	var cuts file.Cuts
 	for _, s := range shown {
 		g, of := s.given, s.given.of
@@ -581,11 +590,11 @@ func (st *state) deliver(part *gofastcore.Part, shown []shownImage) bool {
 			s.img.Width, s.img.Height = pic.width, pic.height
 		}
 		if pic.stored != "" {
-			unshown.add(pic.stored)
+			unshown.Add(printable(pic.stored))
 		}
 	}
-	unshown.warn(part)
-	damaged.warnDamaged(part)
+	unshown.Warn(part)
+	damaged.warn(part)
 	warnCuts(part, &cuts)
 	return st.making == nil || !stopped(st.stop)
 }

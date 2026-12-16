@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/extract"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/layout"
@@ -290,7 +291,7 @@ type imageRef struct {
 	block  int32
 	obj    int64 // the object number of an image XObject, 0 for none
 	inline bool
-	turn   turn // which way up the page shows it
+	turn   corepicture.Turn // which way up the page shows it
 	// The dictionary of an inline image, and its data when data is
 	// asked for (extract.Image).
 	dict syntax.Value

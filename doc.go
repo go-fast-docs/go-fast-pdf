@@ -1175,9 +1175,7 @@
 //	                          the page shows it: a JPEG or JPEG 2000 that
 //	                          is not decoded is given as the file holds
 //	                          it, a picture whose mask cannot be read
-//	                          without it (Options.Images, above). The
-//	                          code is that of every library of the
-//	                          family; go-fast-core will declare it
+//	                          without it (Options.Images, above)
 //
 // Scripts and actions are looked for on the pages that are extracted
 // and in the catalog and the form fields; no script is read. So are the

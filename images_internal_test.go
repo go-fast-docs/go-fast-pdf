@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
@@ -230,7 +231,7 @@ func TestFunctionSamplesLimit(t *testing.T) {
 	}
 	src := imageSrc{v: fl.Object(1)}
 	kind := testKind(fl, src)
-	const floor = pictureFloor
+	const floor = corepicture.Floor
 	for _, c := range []struct {
 		limit int64
 		ok    bool

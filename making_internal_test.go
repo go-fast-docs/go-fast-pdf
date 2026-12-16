@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 )
 
@@ -125,7 +125,7 @@ func TestPicturesSameForAnyWorkers(t *testing.T) {
 	}
 	for _, limit := range limits {
 		doc, parts := read(1, limit)
-		for _, code := range []string{warnImageAsStored, boundPictures.Message(1, 0)[:40], "what follows page", "the data of some images is not included"} {
+		for _, code := range []string{gofastcore.WarnImageAsStored, boundPictures.Message(1, 0)[:40], "what follows page", "the data of some images is not included"} {
 			if strings.Contains(doc, code) {
 				cut[code] = true
 			}
@@ -157,8 +157,8 @@ func TestPictureMadeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _ := readJPEGHeader(j)
-	_, counts := h.cost(4 * 160 * 120)
+	h, _ := corepicture.ReadJPEG(j)
+	_, counts := h.Cost(4 * 160 * 120)
 	_, st := f.begin(context.Background())
 	defer st.end()
 	before := *st.pictures
@@ -423,25 +423,45 @@ func TestDataCut(t *testing.T) {
 	}
 }
 
-// TestRoomFor: the room for pictures follows from the limit.
-func TestRoomFor(t *testing.T) {
+// roomFor returns the room for pictures under a limit on decoded bytes, as
+// a document of its own has it.
+func roomFor(limit int64) pictureRoom {
+	_, dec := gofastcore.WithDecodeBudget(context.Background(), gofastcore.Limits{MaxDecodedBytes: limit}, 0)
+	r := pictureRoom{files: limit}
+	r.from(dec)
+	return r
+}
+
+// TestSharedRoom: the room for pictures is that of the count that a
+// document shares with others, and what was taken of it is taken there,
+// never more than there is and nothing given back.
+func TestSharedRoom(t *testing.T) {
 	const gib = 1 << 30
-	if r := roomFor(gib); r != (pictureRoom{8 * gib, gib, gib}) {
+	if r := roomFor(gib); r != (pictureRoom{pictureWork * gib, gib, gib}) {
 		t.Errorf("%+v", r)
 	}
-	for _, limit := range []int64{math.MaxInt64, math.MaxInt64 / 4} {
-		if r := roomFor(limit); r != (pictureRoom{math.MaxInt64, limit, limit}) || r.taken(limit) != 0 {
-			t.Errorf("no limit: %+v", r)
+	_, dec := gofastcore.WithDecodeBudget(context.Background(), gofastcore.Limits{MaxDecodedBytes: gib}, 0)
+	var r, other pictureRoom
+	r.from(dec)
+	for _, c := range []struct{ work, data, workLeft, dataLeft int64 }{
+		{81, 500, pictureWork*gib - 81, gib - 500},
+		{0, 0, pictureWork*gib - 81, gib - 500},
+		{pictureWork * gib, gib, 0, 0}, // more than there is
+		{0, 0, 0, 0},
+	} {
+		r.work -= c.work
+		r.data -= c.data
+		r.settle(dec)
+		if other.from(dec); other.work != c.workLeft || other.data != c.dataLeft {
+			t.Errorf("%d and %d taken: %+v", c.work, c.data, other)
 		}
 	}
-	if r := roomFor(-1); r != (pictureRoom{}) {
-		t.Errorf("nothing left: %+v", r)
-	}
-	r := roomFor(gib)
-	if r.work -= 81; r.taken(gib) != 11 {
-		t.Errorf("81 of work take %d of the limit", r.taken(gib))
-	}
-	if r.data -= 500; r.taken(gib) != 500 {
-		t.Errorf("500 bytes of data take %d of the limit", r.taken(gib))
+	// What another took meanwhile stays taken.
+	_, dec = gofastcore.WithDecodeBudget(context.Background(), gofastcore.Limits{MaxDecodedBytes: gib}, 0)
+	r.from(dec)
+	dec.TakePicture(0, 1000)
+	dec.TakePictureData(1000)
+	if r.settle(dec); dec.PictureLeft() != pictureWork*gib-1000 || dec.PictureDataLeft() != gib-1000 {
+		t.Errorf("%d and %d left", dec.PictureLeft(), dec.PictureDataLeft())
 	}
 }

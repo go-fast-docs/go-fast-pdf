@@ -11,6 +11,8 @@ import (
 	"math/bits"
 	"sync"
 	"sync/atomic"
+
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 )
 
 // sampleImage is an image of one component of up to 8 bits and no mask
@@ -21,20 +23,20 @@ import (
 type sampleImage struct {
 	s   *samples
 	pal color.Palette
-	t   turn // the position it is shown in
+	t   corepicture.Turn // the position it is shown in
 }
 
 func (m *sampleImage) ColorModel() color.Model { return m.pal }
 
 func (m *sampleImage) Bounds() image.Rectangle {
-	w, h := m.t.size(m.s.width, m.s.height)
+	w, h := m.t.Size(m.s.width, m.s.height)
 	return image.Rect(0, 0, w, h)
 }
 
 func (m *sampleImage) At(x, y int) color.Color { return m.pal[m.ColorIndexAt(x, y)] }
 
 func (m *sampleImage) ColorIndexAt(x, y int) uint8 {
-	x, y = m.t.from(x, y, m.s.width, m.s.height)
+	x, y = m.t.From(x, y, m.s.width, m.s.height)
 	return uint8(m.s.at(x, y, 0))
 }
 
@@ -47,7 +49,7 @@ const rowsAtOnce = 8
 // bytes, of which the first is left as it is, with the samples packed as the
 // file's are. The bits after the last are not cleared.
 func (m *sampleImage) fill(dst []byte, size, y int) {
-	if m.t&turnSwap == 0 {
+	if m.t&corepicture.Swap == 0 {
 		for ; len(dst) > 0; dst, y = dst[size:], y+1 {
 			m.row(dst[1:size], y)
 		}
@@ -55,15 +57,15 @@ func (m *sampleImage) fill(dst []byte, size, y int) {
 	}
 	// Columns of the file's: the same bits of a byte of each row.
 	s, n := m.s, len(dst)/size
-	_, r := m.t.from(0, y, s.width, s.height)
-	_, end := m.t.from(s.height-1, y, s.width, s.height)
+	_, r := m.t.From(0, y, s.width, s.height)
+	_, end := m.t.From(s.height-1, y, s.width, s.height)
 	at, step := r*s.stride(), s.stride()
 	if end < r {
 		step = -step
 	}
 	var col, shift [rowsAtOnce]int
 	for i := range n {
-		c, _ := m.t.from(0, y+i, s.width, s.height)
+		c, _ := m.t.From(0, y+i, s.width, s.height)
 		col[i], shift[i] = c*s.bpc/8, 8-s.bpc-c*s.bpc%8
 	}
 	mask, over := byte(1<<s.bpc-1), 0
@@ -89,12 +91,12 @@ func (m *sampleImage) fill(dst []byte, size, y int) {
 // row is fill for one row of a picture whose rows are the file's.
 func (m *sampleImage) row(dst []byte, y int) {
 	s := m.s
-	if m.t&turnUp != 0 {
+	if m.t&corepicture.Up != 0 {
 		y = s.height - 1 - y
 	}
 	stride := s.stride()
 	src := s.data[y*stride : (y+1)*stride]
-	if m.t&turnLeft == 0 {
+	if m.t&corepicture.Left == 0 {
 		copy(dst, src)
 		return
 	}
@@ -156,7 +158,7 @@ var pngRowsPool sync.Pool
 // ends with errStopped within rowsAtOnce rows once stop holds true.
 func writeSamplePNG(out *bytes.Buffer, m *sampleImage, stop *atomic.Bool) error {
 	s := m.s
-	w, h := m.t.size(s.width, s.height)
+	w, h := m.t.Size(s.width, s.height)
 	out.WriteString("\x89PNG\r\n\x1a\n")
 	var ihdr [13]byte
 	binary.BigEndian.PutUint32(ihdr[0:4], uint32(w))

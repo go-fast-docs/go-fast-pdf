@@ -700,17 +700,19 @@ func TestPictureAsStored(t *testing.T) {
 // the file holds them, the page says so, and no page is lost.
 func TestPictureRoom(t *testing.T) {
 	const pages = 5
-	doc := synthDoc{}
+	doc, most := synthDoc{}, 0
 	for i := range pages {
-		doc.Objects = append(doc.Objects, dct("/ColorSpace /DeviceCMYK", cmykJPEG(false, pdftest.Adobe(byte(2*(i%2))))))
+		file := cmykJPEG(false, pdftest.Adobe(byte(2*(i%2))))
+		most = max(most, len(file.Bytes()))
+		doc.Objects = append(doc.Objects, dct("/ColorSpace /DeviceCMYK", file))
 		doc.Pages = append(doc.Pages, synthPage{Content: fmt.Sprintf("BT /F1 12 Tf 72 700 Td (Page %d.) Tj ET q 100 0 0 75 72 300 cm /Im1 Do Q", i+1),
 			Resources: fmt.Sprintf("/XObject << /Im1 %d 0 R >>", i+1)})
 	}
 	// One takes 64*48*12 bytes while it is made and counts for 64*48*4,
-	// and for 1,024: there is room for two in 8 times the limit, and the
-	// third does not fit what they leave.
+	// for its file and for 1,024: there is room for two in 8 times the
+	// limit, and the third does not fit what they leave.
 	const px = picW * picH
-	got := mustExtract(t, doc.bytes(), &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: (12*px + 4*px + 1024 + 100) / 8}})
+	got := mustExtract(t, doc.bytes(), &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: (12*px + 4*px + int64(most) + 1024 + 100) / 8}})
 	if len(got.Parts) != pages {
 		t.Fatalf("%d pages", len(got.Parts))
 	}
