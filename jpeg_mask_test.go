@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/jpeg"
+	"image/png"
 	"runtime"
 	"strings"
 	"testing"
@@ -164,6 +166,101 @@ func TestPicturesWithProgressiveMask(t *testing.T) {
 		// Twenty would make five times as much.
 		if made > 3*30*side*side {
 			t.Errorf("whole %v: %d bytes made under a limit of %d", whole, made, 30*side*side)
+		}
+	}
+}
+
+// unevenJPEG is a gray JPEG of w by h pixels that differ from block to block,
+// and within them where it is not progressive.
+func unevenJPEG(t *testing.T, w, h int, progressive bool) []byte {
+	t.Helper()
+	if !progressive {
+		img := image.NewGray(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				img.SetGray(x, y, color.Gray{Y: uint8(x*37 + y*11)})
+			}
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	data := append([]byte("\xFF\xD8\xFF\xDB\x00\x43\x00"), bytes.Repeat([]byte{1}, 64)...)
+	data = append(data, 0xFF, 0xC2, 0, 11, 8, byte(h>>8), byte(h), byte(w>>8), byte(w), 1, 1, 0x11, 0)
+	// One code, of one bit: a difference from the block before of 7 bits.
+	data = append(data, 0xFF, 0xC4, 0, 20, 0, 1)
+	data = append(data, make([]byte, 15)...)
+	data = append(data, 7)
+	data = append(data, "\xFF\xDA\x00\x08\x01\x01\x00\x00\x00\x00"...)
+	// Each block is a byte: the code 0, and 64 to 127 up or down in turn,
+	// down a little less.
+	for i := range (w + 7) / 8 * ((h + 7) / 8) {
+		if d := 100 + i%20; i%2 == 0 {
+			data = append(data, byte(d))
+		} else {
+			data = append(data, byte(127-(d-9)))
+		}
+	}
+	return append(data, 0xFF, 0xD9)
+}
+
+// The decoder's rows are of whole blocks of 8 pixels. A mask of another
+// width was not read, and its picture given as if it had none.
+func TestJPEGMaskOfAnyWidth(t *testing.T) {
+	for _, progressive := range []bool{false, true} {
+		for _, h := range []int{16, 21} {
+			for w := 24; w <= 32; w++ {
+				name := fmt.Sprintf("%d by %d, progressive %v", w, h, progressive)
+				data := unevenJPEG(t, w, h, progressive)
+				img, err := jpeg.Decode(bytes.NewReader(data))
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				var want []byte
+				seen := map[byte]bool{}
+				for y := range h {
+					for x := range w {
+						v := img.(*image.Gray).GrayAt(x, y).Y
+						want, seen[v] = append(want, v), true
+					}
+				}
+				if len(seen) < 5 {
+					t.Fatalf("%s: %d values: the test shows little", name, len(seen))
+				}
+				s, n, err := jpegMask(t, data, w, h, 1<<20)
+				if err != nil || s.width != w || s.height != h || s.bpc != 8 || !bytes.HasPrefix(s.data, want) {
+					t.Errorf("%s: not the values of the JPEG (%v)", name, err)
+				}
+				if n != int64(len(data)+w*h) {
+					t.Errorf("%s: %d bytes counted, want %d", name, n, len(data)+w*h)
+				}
+
+				// And so is the picture that has it.
+				b := pdftest.New()
+				b.Root = b.Add("<< /Type /Catalog /Pages 2 0 R >>")
+				b.Add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+				b.Add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 4 0 R /Resources << /XObject << /I 5 0 R >> >> >>")
+				b.Add(pdftest.Stream("", "q 50 0 0 50 10 10 cm /I Do Q"))
+				size := fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 ", w, h)
+				b.AddStream(size+"/SMask 6 0 R", make([]byte, w*h))
+				b.AddStream(size+"/Filter /DCTDecode", data)
+				file := b.Bytes()
+				doc, err := Extract(context.Background(), bytes.NewReader(file), int64(len(file)), &gofastcore.Options{Images: gofastcore.ImagesData})
+				if err != nil {
+					t.Fatal(err)
+				}
+				pic, err := png.Decode(bytes.NewReader(doc.Parts[0].Blocks[0].Image.Data))
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				for i, v := range want {
+					if _, _, _, a := pic.At(i%w, i/w).RGBA(); byte(a>>8) != v {
+						t.Fatalf("%s: the pixel %d, %d of the picture is %d opaque, want %d", name, i%w, i/w, a>>8, v)
+					}
+				}
+			}
 		}
 	}
 }

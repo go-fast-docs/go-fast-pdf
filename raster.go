@@ -425,8 +425,11 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		}
 		s.bpc, s.data = 8, g.Pix
 		decoded -= take - w*h
-		if g.Stride != int(w) {
-			return s, decoded, errors.New("a JPEG mask with padded rows")
+		if g.Stride != int(w) { // the decoder's rows are of whole blocks
+			for y := range int(h) {
+				copy(g.Pix[y*int(w):(y+1)*int(w)], g.Pix[y*g.Stride:])
+			}
+			s.data = g.Pix[:w*h]
 		}
 	default:
 		return s, decoded, errNotSamples
