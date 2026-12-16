@@ -7,8 +7,8 @@ others. The tables are in internal/charset (files ending in _gen.go),
 made by internal/charset/gen/gen.go, internal/font/cjk.bin,
 cffstrings_gen.go and macnames_gen.go, made by internal/font/gen/gen.go,
 and internal/font/glyphs.bin, made by internal/font/gen/glyphs.go; each
-generator names its sources. The notices
-those sources ask to be kept follow.
+generator names its sources. The colours of the printing inks are in
+cmyk.go. The notices those sources ask to be kept follow.
 
 The encodings that the PDF specification defines (StandardEncoding,
 WinAnsiEncoding, MacRomanEncoding, MacExpertEncoding and
@@ -225,3 +225,23 @@ Noto Kufi Arabic: Copyright 2019-2022 Google LLC. All Rights Reserved.
 
 The fonts are licensed under the SIL Open Font License, Version 1.1,
 https://openfontlicense.org.
+
+------------------------------------------------------------------------
+7. Characterisation data of offset printing
+
+Source: FOGRA47L, March 2009, by Fogra Forschungsinstitut für
+Medientechnologien e.V., www.fogra.org,
+https://fogra.org/en/downloads/work-tools/characterisation-data
+Used for: cmyk.go (the colours of the solid inks on each other, made
+from the measured values into those of a screen, and four numbers fitted
+to all the patches) and cmyk_internal_test.go (the measured values of 27
+of the 1,617 patches, as published).
+
+The terms of use say:
+
+Free use and redistribution of the Fogra characterisation data is
+permitted, including redistribution as part of commercial and
+non-commercial software, provided that the data are distributed
+unmodified and Fogra is identified as the source. The designation
+FOGRAxx may be used solely to identify the respective reference data.
+Such use does not imply certification, approval or endorsement by Fogra.

@@ -19,6 +19,7 @@ import (
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 	"github.com/go-fast-docs/go-fast-pdf/internal/xpstest"
 )
 
@@ -458,8 +459,8 @@ func TestXPSDepth(t *testing.T) {
 // not grow with the depth and without the reader's recursion growing
 // with it, which would end the process; their text is read.
 func TestXPSDepthHostile(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds pages of a million elements")
+	if testing.Short() || pdftest.RaceEnabled {
+		t.Skip("builds pages of a million elements, and bounds what one worker allocates")
 	}
 	g := xpstest.Glyphs
 	const elements = 1_000_000
@@ -1923,6 +1924,9 @@ func TestXPSDocumentListMissing(t *testing.T) {
 	}
 	// Past the bound on documents: those stored after it are counted.
 	t.Run("past the bound", func(t *testing.T) {
+		if pdftest.RaceEnabled {
+			t.Skip("one list of 65,538 documents, which one worker reads")
+		}
 		pkg := build(false).Remove("FixedDocSeq.fdseq")
 		for i := 0; i < 1<<16; i++ {
 			pkg.Add(fmt.Sprintf("Documents/more/%d.fdoc", i), []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"/>`))

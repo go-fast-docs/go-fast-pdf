@@ -20,12 +20,16 @@ import (
 // testKind and testData are kindOfImage and imageData for one image read
 // by itself.
 func testKind(fl *file.File, src imageSrc) imageKind {
-	return kindOfImage(fl, function.NewReader(fl), src)
+	w, _ := fl.Resolve(src.v.Get("Width")).Integer()
+	h, _ := fl.Resolve(src.v.Get("Height")).Integer()
+	return kindOfImage(fl, function.NewReader(fl), src, int(w), int(h))
 }
 
 func testData(fl *file.File, src imageSrc, kind imageKind, limit int64) ([]byte, int64, error) {
 	work := maxFunctionWork
-	return imageData(fl, function.NewReader(fl), src, kind, limit, &work)
+	room := pictureRoom{work: limit, files: limit}
+	pic, err := madeNow(imageData(fl, function.NewReader(fl), src, kind, 0, limit, &room, &work))
+	return pic.data, limit - min(room.work, room.files), err
 }
 
 // The data of an image, whatever its dictionary and samples say: no
@@ -90,8 +94,10 @@ func FuzzImageData(f *testing.F) {
 		}
 		w, _ := fl.Resolve(xobj.Get("Width")).Integer()
 		h, _ := fl.Resolve(xobj.Get("Height")).Integer()
-		if r := got.Bounds(); int64(r.Dx()) != w || int64(r.Dy()) != h {
-			t.Fatalf("%v, want %d by %d", r, w, h)
+		// With a mask that proves to be unreadable, or too large, the
+		// size is the image's.
+		if r := got.Bounds(); (r.Dx() != kind.width || r.Dy() != kind.height) && (int64(r.Dx()) != w || int64(r.Dy()) != h) {
+			t.Fatalf("%v, want %d by %d, or %d by %d", r, kind.width, kind.height, w, h)
 		}
 	})
 }
@@ -223,12 +229,13 @@ func TestFunctionSamplesLimit(t *testing.T) {
 	}
 	src := imageSrc{v: fl.Object(1)}
 	kind := testKind(fl, src)
+	const floor = pictureFloor
 	for _, c := range []struct {
 		limit int64
 		ok    bool
-	}{{50, false}, {100, false}, {104, false}, {108, true}, {1 << 20, true}} { // 100 for the function, 4 of samples, 4 of pixels
+	}{{50, false}, {floor + 50, false}, {floor + 100, false}, {floor + 104, false}, {floor + 123, false}, {floor + 124, true}, {1 << 20, true}} { // 100 for the function, 4 of samples, 4 of pixels, 16 for the row
 		_, decoded, err := testData(fl, src, kind, c.limit)
-		if (err == nil) != c.ok || err != nil && !errors.Is(err, file.ErrTruncated) || decoded > c.limit+4 {
+		if (err == nil) != c.ok || err != nil && !errors.Is(err, file.ErrTruncated) || decoded > max(c.limit, floor)+4 {
 			t.Errorf("limit %d: %d decoded, %v", c.limit, decoded, err)
 		}
 	}

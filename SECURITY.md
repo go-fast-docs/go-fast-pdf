@@ -175,10 +175,12 @@ It does **not**
 - judge whether text can be seen, or whether it is harmful. It reports what the file declares (text in a
   layer that is off, an annotation that is not shown, text drawn with no ink) and nothing else: colour,
   size, position and what covers the text are not looked at. Detecting threats is outside the library.
-- decode JPEG or JPEG 2000. With `ImagesData` their data is handed on as it is in the file, and whatever
-  decodes it next is given untrusted bytes. Samples and CCITT fax data are decoded here, into PNG,
-  within `MaxDecodedBytes`; the one JPEG decoded is a soft mask's, after its header is checked to be of
-  the mask's size.
+- decode JPEG 2000, or a JPEG that is the picture on the page as it is. With `ImagesData` their data is
+  handed on as it is in the file (but for an orientation in a JPEG's EXIF data, which is set to upright), and whatever decodes it next is given untrusted bytes. Samples and CCITT
+  fax data are decoded here, into PNG, within the bounds below. With `ImagesData` alone, a JPEG that the page turns, masks
+  or gives other colours is decoded too, by Go's `image/jpeg`, within the bounds below, which are looked at in
+  its header before anything is allocated; so is the JPEG of a soft mask, after its header is checked to be
+  of the mask's size.
 - extract attached files itself. They go to the `Child` extractor that the caller supplies, at most
   `Limits.MaxDepth` levels deep.
 
@@ -194,10 +196,14 @@ whole: `MaxDecodedBytes`, 1 GiB and 8 times its bytes, and `MaxTextBytes`, 256 M
 hostile file gains by it too: one of 100 MB may have 1.87 GB (1.75 GiB) decoded, where it was 1.07 GB (1 GiB). The
 dearest content tried, pages of text in tables with ruled lines, all drawn from one stream of 39 KB, takes
 1.37, 2.74 and 5.14 seconds of processor time for 32, 64 and 128 MiB decoded, so about 70 seconds for 1.87 GB if it goes
-on so (about 40 for 1 GiB), shared by the cores. The dearest pictures tried, CCITT fax 8 pixels wide that
-changes colour at every pixel, take 33 seconds for 1 GiB, with `ImagesData` alone, and the cores do not share it. The PNG data made of the pictures is
-held in the document and can be somewhat more than the limit: pictures 8 pixels wide of 1 bit, filled with noise,
-hold 82 MB under a limit of 64 MiB. A service that reads files from strangers sets both limits
+on so (about 40 for 1 GiB), shared by the cores. What is decoded for the data of images, where
+`ImagesData` asks for it, has a count of its own, of 8 times the limit: a caller who sets `MaxDecodedBytes` to 64 MiB
+allows 512 MiB of it. The dearest file tried, 168 KB of pictures in CMYK with one bit for each ink, takes
+100 seconds of processor time at the default limits, in 1.5 GB of memory; with one picture of such samples turned on its side it would
+be about 130 for each GiB of the limit, and in the colours of Lab, in JPEG or black and white 8 pixels wide 30 to 95. The cores share that where there is more than one
+picture. With the 30 seconds that the commands allow a file it ends there, with no
+document. The data handed on has a bound as well, the limit itself. What each step from the page to the picture counts for is below (Pictures). That data is held in the document, and a deadline does not bound it: noise made 128 MiB of it in a
+second with 4 cores. A service that reads files from strangers sets both limits
 itself, beside the deadline.
 
 Limits of `gofastcore.Limits`, set through `Options.Limits`:
@@ -205,7 +211,7 @@ Limits of `gofastcore.Limits`, set through `Options.Limits`:
 | Limit | Default | What happens at the limit |
 |---|---|---|
 | `MaxInputBytes` | 1 GiB | `ErrLimitExceeded`, before the input is read |
-| `MaxDecodedBytes` | 1 GiB and 8 times the size of the file | The document ends before the page that would pass it, with `limit.exceeded`. Counted in page order: the content of each page and what it draws, each font's CMaps and program once, with the first page that uses it, each object stream whole and once, with the first page that uses it (or, read for no page, when it is first used: one that does not fit what is left then is not read), and 280 bytes for each page of the page tree. One page decodes no more than 512 MiB, nor more than the limit, and the pages read side by side no more than what is left of it together. The first page of a document that is not attached to another is read as far as the limit goes, with `limit.exceeded` on it, rather than leave the document with no part. A content stream that the limit cuts is read up to the cut, and the warning gives the bytes read; a font that decodes nothing when it is loaded (one of the standard 14 with no program, or one whose program is read only where its text needs it) takes no room and is still used, while one that decodes anything is not loaded once the page has used its limit, and neither its text nor any after it is read |
+| `MaxDecodedBytes` | 1 GiB and 8 times the size of the file | The document ends before the page that would pass it, with `limit.exceeded`. Every filter of a stream counts with what it puts out, or takes in where that is more. Counted in page order: the content of each page and what it draws, each font's CMaps and program once, with the first page that uses it, each object stream whole and once, with the first page that uses it (or, read for no page, when it is first used: one that does not fit what is left then is not read), and 280 bytes for each page of the page tree. One page decodes no more than 512 MiB, nor more than the limit, and the pages read side by side no more than what is left of it together. The first page of a document that is not attached to another is read as far as the limit goes, with `limit.exceeded` on it, rather than leave the document with no part. A content stream that the limit cuts is read up to the cut, and the warning gives the bytes read; a font that decodes nothing when it is loaded (one of the standard 14 with no program, or one whose program is read only where its text needs it) takes no room and is still used, while one that decodes anything is not loaded once the page has used its limit, and neither its text nor any after it is read |
 | `MaxTextBytes` | 256 MiB and 8 times the size of the file | The titles of the outline, the names of the parts, and for every block its text and 128 bytes are counted, with 48 bytes for each row of a table, 16 for each cell and 24 for each cell that is a link. The page that reaches the limit is cut before the block that does not fit, with `limit.exceeded`; nothing after it is read and attached files are listed only. The pages after it that were already being read add nothing, neither warnings nor attached files. Before a page is laid out, its text with 128 bytes for each piece of it is held to the limit: a page that passes it is cut there, with `limit.exceeded`, and ends the document. The pages read side by side hold no more of such text together than the limit, besides the first of them |
 | `MaxParts` | none | The first pages of the range are returned, with `limit.exceeded` |
 | `MaxDepth` | 4 | Attached files further down are listed and not extracted |
@@ -237,9 +243,14 @@ Bounds that are fixed:
 | Tiling patterns whose cell is read for its images, on one page | 256 |
 | Rules of tables recorded on one page | 65,536; 16,384 for one path. Past 131,072 path operators, or 32,768 segments along an axis, a page's paths are not followed further |
 | Work of finding the grids of rules on one page | 262,144 comparisons; 16,384 cells for one grid |
-| Pixels of an image whose data is handed on | 268,435,456. Against `MaxDecodedBytes` count its samples, each row rounded up to a byte, and the pixels made of them: none for samples handed on as they are (a stencil, gray of up to 4 bits, a table of colours of up to 8: a black-and-white page of 300 dpi takes about 1 MB), one byte each for other gray and for one ink, four with a mask, in colour, or for a table of colours or an ink of 16 bits. The pictures of a page take theirs before the pages after it are read, so a document that meets the limit may end sooner with its pictures than without |
+| Pixels of an image whose data is handed on | 268,435,456, and 1,048,576 on a side |
+| What is decoded for the data of images | 8 times `MaxDecodedBytes`, whatever that is, so 8 GiB and 64 times the size of the file by default, counted apart from the pages in their order, with the object streams that only the data needs, so that asking for the data costs no page and no text, whatever the number of workers. Past it the images that follow have no data, but for a JPEG, which is given as the file holds it, with `limit.exceeded` on their pages. The bytes of the JPEG and JPEG 2000 images, and of the images of an XPS package, as they are read, have a count of their own, `MaxDecodedBytes`. In a document embedded in a PDF the counts are those of that PDF; one embedded in another kind of document has them by what is left of the limit that the two share, and an eighth of what is decoded, or the bytes read or handed on where those are more, is gone for what is read after it. Each picture counts for 1,024 bytes, what is decoded for it and the pixels made of it (Pictures, below). The whole sum is in images.go, at `pictureFloor` |
+| Data of images handed on | `MaxDecodedBytes`, for all images together. The first that does not fit, in the order of the pages, and all after it have none, with `limit.exceeded` on their pages. No more is held at any time, besides the pictures being made |
+| A JPEG that is decoded to be given as the page shows it | 268,435,456 pixels, 100 scans, 1 GiB of memory for its samples and the pixels made of them, all reckoned from its header before it is decoded. It counts as above, with the samples of its blocks, or the bytes of the pixels made of it where those are more, and a quarter of the samples again for each scan after the first, whether it proves damaged or not. A JPEG past a bound is given as the file holds it, with `limit.exceeded` and `image.as_stored` |
+| A picture whose mask has more pixels than it has | Given with the pixels of the mask, at 4 bytes each besides 5 for each of its own (none where it is of one colour), within the bounds above; past them with its own pixels, with `limit.exceeded` and `image.as_stored` |
+| Pictures made at a time | No more than `Workers` together with the pages being read. The samples that wait to be made and what is made take no more than 256 MiB together, besides one picture that takes more, which is made alone |
 | Width of a row of CCITT fax data | 1,048,576 pixels |
-| Functions of the colour spaces of images (Separation, DeviceN) | Each function object is read once for a reading of a document, and no deeper than 8 functions within functions; 1,024 functions stitched by one, 32 in an array; 4,194,304 values read from their dictionaries over the document. A sampled function has at most 4,194,304 samples and 12 inputs; a calculator program 1 MiB and 65,536 operators, a stack of 100. Samples and programs count against `MaxDecodedBytes`, and 64 MiB of them are kept for the functions referred to again |
+| Functions of the colour spaces of images (Separation, DeviceN) | Each function object is read once for a reading of a document, and once more for the data of images, and no deeper than 8 functions within functions; 1,024 functions stitched by one, 32 in an array; 4,194,304 values read from their dictionaries over the document, and as many again for the data of images. A sampled function has at most 4,194,304 samples and 12 inputs; a calculator program 1 MiB and 65,536 operators, a stack of 100. Samples and programs count with what is decoded for the data of images, and 64 MiB of them are kept for the functions referred to again |
 | Work of those functions | 268,435,456 operations over one image, 1,073,741,824 over a reading of a document; the colour of each sample, or of each set of samples among the last 4,096, is made once. An image past it is not delivered, with `limit.exceeded` |
 | A TrueType program read for its cmap | 32 MiB, and 1,048,576 characters of the subtable read; its /CIDToGIDMap 128 KiB |
 | Fonts kept for one file | 1,024 |
@@ -290,6 +301,32 @@ small inline pictures too, up to 16 times. The largest real document met so far,
 pages that draw 271,808 images, takes an eighth of 256 MiB. The default grows with the size of the file
 (8 bytes for each of its bytes), so a service that reads files from strangers sets `MaxTextBytes` itself.
 
+### Pictures
+
+What a file commands between an image drawn on a page and its data in the document, with `ImagesData`, and what bounds it. The *work* is the 8 times
+`MaxDecodedBytes` of the table above.
+
+| Step | What the file says | What bounds it |
+|---|---|---|
+| The image is drawn | How often, and with what dictionary | 100,000 images on a page. The dictionary of an image is read once for a page; the picture is made once for each position it is shown in |
+| The objects its dictionary names are read | How many values they have, and how many images name them | An object of more than some 1,000 values counts for the work with its weight each time it is read for a picture (64 bytes for each value). An object stream that only the data of images uses counts for it too, once |
+| Its streams are decoded: samples, mask, JPEG, table of colours, samples and programs of functions | How many filters, and how much each makes of how little | Every filter counts with the bytes it puts out, or takes in where those are more, whatever comes of it; none puts out more than is left of the work. The content of pages, fonts, and attached files are counted the same way |
+| A JPEG or JPEG 2000 file, or a part of an XPS package, is read | How long it is | `MaxDecodedBytes` for all of them. One that is read again, for another position, counts for the work |
+| CCITT fax data is decoded | The rows and columns | 1,048,576 pixels a row; each row counts rounded up to a byte, and the data as the file holds it as well |
+| A JPEG is decoded, as a picture or as a mask | Its size, its sampling and the number of its scans | 268,435,456 pixels, 100 scans, 1 GiB of memory. The samples of its blocks count, and a quarter of them again for each scan after the first |
+| The colour space is read | Functions within functions, a table of colours made by one, the arrays `/Decode` and `/Range` | The bounds on functions above; a table takes the work of its function for each colour, up to 256, and 4 bytes for each. Of the arrays only the numbers that belong to a component are read |
+| The colours are made | The number of pixels, and how dear one is | The bytes of the pixels made: none for samples written as they are (a stencil, gray of up to 4 bits, a table of colours of up to 8: a black-and-white page of 300 dpi takes about 1 MB), one for each pixel of other gray and of one ink, four in colour or for a table of colours or an ink of 16 bits, five with a mask; 12 more for each in Lab. The operations of functions have their own count |
+| A mask finer than the picture gives its pixels | The size of the mask | 4 bytes for each pixel of the result besides |
+| The picture is turned and written as PNG or JPEG | How many rows it has, and how wide they are | 16 bytes for each row of a PNG, as it is shown. The rows that the encoder holds are part of the memory of the picture |
+| It waits for the page it is on | How many wait | 256 MiB for all that is being made and waits, or one picture that takes more |
+| It is handed on | How much it is | `MaxDecodedBytes` for all together; the memory kept for one is no more than an eighth larger than its data, besides what Go's allocator rounds up |
+
+A context that is cancelled, or a deadline, is looked at in every one of these steps and within the long ones. The
+last step of a progressive JPEG, which makes its samples of its coefficients, cannot be stopped: it takes
+half a second for the largest that the bounds allow. Not counted is the compressed data of a part of an XPS package:
+a part whose data is nothing is read to its end, and a hostile archive can have many parts that are the same bytes: 100 such
+parts of one archive of 10 MB took 3 to 4 seconds. The deadline bounds it.
+
 ## Encrypted files
 
 A password is used to derive the file's key. It is not logged and is not put into any error, warning or
@@ -319,8 +356,8 @@ file holds for one, with these particulars.
   read past, with `limit.exceeded`.
 - **The limit on decoded bytes** (`Limits.MaxDecodedBytes`) bounds what the package decompresses to. It
   is counted page by page in the order of the pages: the markup of a page, its story fragments and the
-  resource dictionaries it draws on, a font with the first page that uses it, and the data of an image
-  when it is asked for. One page may not pass the limit by itself. So a document that the limit cuts
+  resource dictionaries it draws on, and a font with the first page that uses it. The data of images,
+  when it is asked for, has counts of its own, as in a PDF. One page may not pass the limit by itself. So a document that the limit cuts
   ends at the same page for any number of workers, and a font that pages share is read the same way
   whichever worker reads it. The parts that belong to no page (the table of content types,
   relationships, the lists of documents and pages, which the package counts as it opens; then the
@@ -377,9 +414,12 @@ file holds for one, with these particulars.
   of the text a page sets in fonts that cannot be read, 65 of 6,112 bytes. Besides these, the names of
   the font parts (a zip archive allows 65,535 bytes each), and what Go's allocator rounds up. A reading
   that reaches no bound keeps nothing more than the document does.
-- **Images** are not decoded. The size of a PNG or JPEG image is read from its header by Go's `image`
-  package (`DecodeConfig`), that of a TIFF image from its first directory. With `ImagesData` the bytes
-  of the part are handed on as they are, and whatever decodes them next is given untrusted bytes.
+- **Images** are not decoded, but for one case. The size of a PNG or JPEG image is read from its header by
+  Go's `image` package (`DecodeConfig`), that of a TIFF image from its first directory. With `ImagesData` the
+  bytes of the part are handed on as they are, and whatever decodes them next is given untrusted bytes. A PNG
+  or JPEG that the page shows turned or mirrored is decoded by the same package and written again, within the
+  bounds on the JPEG pictures of a PDF (a PNG counts for 1,024 bytes, 16 for each row read and each written, and 1, 4 or 8 a pixel, with a table of colours, of up to 8 bits and of 16, and is decoded
+  only where there is room for three times its pixels).
 - **An encrypted package** (the envelope of a rights-managed or password-protected document, a compound
   file) is refused with `ErrUnsupported`. Its streams are listed by go-fast-core's `cfb`; nothing of it
   is decrypted and no server is contacted.

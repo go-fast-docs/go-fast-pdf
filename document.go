@@ -989,8 +989,8 @@ func (st *state) child(ctx context.Context, a *attachment) (doc *gofastcore.Docu
 		return opts.ExtractChild(ctx, name, mime, nil, size)
 	}
 	perStream := f.Limits().MaxStreamBytes < st.budget
-	data, err := f.DecodeAttached(stream, []byte{}, min(st.budget, f.Limits().MaxStreamBytes))
-	st.budget -= int64(len(data))
+	data, took, err := f.DecodeAttached(stream, []byte{}, min(st.budget, f.Limits().MaxStreamBytes))
+	st.budget -= took
 	if err != nil {
 		switch {
 		case err == file.ErrTruncated && perStream:

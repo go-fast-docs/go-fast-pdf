@@ -28,7 +28,7 @@ func effStream(doc *encDoc, b *pdftest.Builder, kind cipherKind, extra, data str
 func TestEmbeddedFileCryptFilter(t *testing.T) {
 	decodes := func(t *testing.T, f *File, num int, want string) {
 		t.Helper()
-		got, err := f.DecodeAttached(f.Object(int64(num)), nil, 0)
+		got, _, err := f.DecodeAttached(f.Object(int64(num)), nil, 0)
 		if err != nil || string(got) != want {
 			t.Errorf("object %d: %q, %v; want %q", num, got, err, want)
 		}
@@ -106,7 +106,7 @@ func TestEmbeddedFileCryptFilter(t *testing.T) {
 		if got := content(t, f, 0); got != "the content stream" {
 			t.Errorf("content %q", got)
 		}
-		if got, err := f.DecodeAttached(f.Object(int64(file)), nil, 0); !errors.Is(err, gofastcore.ErrUnsupported) || len(got) != 0 {
+		if got, _, err := f.DecodeAttached(f.Object(int64(file)), nil, 0); !errors.Is(err, gofastcore.ErrUnsupported) || len(got) != 0 {
 			t.Errorf("%q, error %v; want nothing and ErrUnsupported", got, err)
 		}
 	})
@@ -152,7 +152,7 @@ func TestAttachedFilesOnlyAndNoPassword(t *testing.T) {
 		}
 		for _, num := range []int{file, own} {
 			stm := f.Object(int64(num))
-			if got, err := f.DecodeAttached(stm, nil, 0); !errors.Is(err, want) || len(got) != 0 {
+			if got, _, err := f.DecodeAttached(stm, nil, 0); !errors.Is(err, want) || len(got) != 0 {
 				t.Errorf("password %q, object %d: %q, %v; want nothing and %v", password, num, got, err, want)
 			}
 			if !errors.Is(f.UnopenedAttached(stm), want) {
@@ -160,7 +160,7 @@ func TestAttachedFilesOnlyAndNoPassword(t *testing.T) {
 			}
 		}
 		stm := f.Object(int64(clear))
-		if got, err := f.DecodeAttached(stm, nil, 0); err != nil || string(got) != "names Identity itself" || f.UnopenedAttached(stm) != nil {
+		if got, _, err := f.DecodeAttached(stm, nil, 0); err != nil || string(got) != "names Identity itself" || f.UnopenedAttached(stm) != nil {
 			t.Errorf("password %q: a stream left in the clear: %q, %v, Unopened() = %v", password, got, err, f.UnopenedAttached(stm))
 		}
 	}
@@ -199,7 +199,7 @@ func TestPublicKeyAttachedFilesOnly(t *testing.T) {
 		t.Fatalf("with the key: %v", err)
 	}
 	for _, num := range []int{file, untyped} {
-		if got, err := f.DecodeAttached(f.Object(int64(num)), nil, 0); err != nil || string(got) != "the attached file" {
+		if got, _, err := f.DecodeAttached(f.Object(int64(num)), nil, 0); err != nil || string(got) != "the attached file" {
 			t.Errorf("with the key, object %d: %q, %v", num, got, err)
 		}
 	}
@@ -218,14 +218,14 @@ func TestPublicKeyAttachedFilesOnly(t *testing.T) {
 		if got := content(t, f, 0); got != "the content stream" {
 			t.Errorf("%d keys: content %q", len(keys), got)
 		}
-		if got, err := f.DecodeAttached(f.Object(int64(untyped)), nil, 0); !errors.Is(err, gofastcore.ErrKeyRequired) || len(got) != 0 {
+		if got, _, err := f.DecodeAttached(f.Object(int64(untyped)), nil, 0); !errors.Is(err, gofastcore.ErrKeyRequired) || len(got) != 0 {
 			t.Errorf("%d keys, with no /Type: %q, %v; want nothing and ErrKeyRequired", len(keys), got, err)
 		}
 		if got, err := f.Decode(f.Object(int64(plain)), nil, 0); err != nil || string(got) != "a stream that is no attached file" {
 			t.Errorf("%d keys, a stream reached in another way: %q, %v", len(keys), got, err)
 		}
 		stm := f.Object(int64(file))
-		if got, err := f.DecodeAttached(stm, nil, 0); !errors.Is(err, gofastcore.ErrKeyRequired) || len(got) != 0 {
+		if got, _, err := f.DecodeAttached(stm, nil, 0); !errors.Is(err, gofastcore.ErrKeyRequired) || len(got) != 0 {
 			t.Errorf("%d keys: %q, %v; want nothing and ErrKeyRequired", len(keys), got, err)
 		}
 		if !errors.Is(f.Locked(), gofastcore.ErrKeyRequired) || !errors.Is(f.UnopenedAttached(stm), gofastcore.ErrKeyRequired) || f.Decrypted() != "" {
@@ -247,7 +247,7 @@ func TestPublicKeyAttachedFilesOnly(t *testing.T) {
 	if got := content(t, f, 0); got != "the content stream" {
 		t.Errorf("other recipients: content %q", got)
 	}
-	if got, err := f.DecodeAttached(f.Object(int64(file)), nil, 0); !errors.Is(err, gofastcore.ErrUnsupported) || len(got) != 0 {
+	if got, _, err := f.DecodeAttached(f.Object(int64(file)), nil, 0); !errors.Is(err, gofastcore.ErrUnsupported) || len(got) != 0 {
 		t.Errorf("other recipients: %q, %v; want nothing and ErrUnsupported", got, err)
 	}
 }
@@ -284,7 +284,7 @@ func TestAttachedIsHowTheStreamIsReached(t *testing.T) {
 				other = b.Reserve()
 				b.Set(other, pdftest.Stream(kind, doc.seal(c.stm, other, "a stream that is no attached file")))
 			})
-			if got, err := f.DecodeAttached(f.Object(int64(file)), nil, 0); err != nil || string(got) != "the attached file, of some length" {
+			if got, _, err := f.DecodeAttached(f.Object(int64(file)), nil, 0); err != nil || string(got) != "the attached file, of some length" {
 				t.Errorf("%s, /Type %v: the attached file: %q, %v", c.name, typed, got, err)
 			}
 			if got, err := f.Decode(f.Object(int64(other)), nil, 0); err != nil || string(got) != "a stream that is no attached file" {
@@ -310,7 +310,7 @@ func TestAttachedIsHowTheStreamIsReached(t *testing.T) {
 				t.Fatalf("%s, /Type %v, no password: %v", c.name, typed, err)
 			}
 			stm := f.Object(int64(file))
-			if got, err := f.DecodeAttached(stm, nil, 0); !errors.Is(err, gofastcore.ErrPasswordRequired) || len(got) != 0 {
+			if got, _, err := f.DecodeAttached(stm, nil, 0); !errors.Is(err, gofastcore.ErrPasswordRequired) || len(got) != 0 {
 				t.Errorf("%s, /Type %v, no password: the attached file: %q, %v; want nothing and ErrPasswordRequired", c.name, typed, got, err)
 			}
 			if !errors.Is(f.UnopenedAttached(stm), gofastcore.ErrPasswordRequired) {

@@ -366,8 +366,10 @@ func (p *parser) sampled(fn *Func, v syntax.Value) error {
 	if need > p.limit-p.decoded {
 		return file.ErrTruncated
 	}
-	data, err := p.f.Decode(v, nil, need)
-	p.decoded += int64(len(data))
+	data, took, err := p.f.DecodeCounted(v, nil, need)
+	// What is read for so little can be long.
+	_, long, _ := p.f.StreamPlace(v)
+	p.decoded += max(took, long)
 	if err != nil && !errors.Is(err, file.ErrTruncated) {
 		return err
 	}

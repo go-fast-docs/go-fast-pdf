@@ -72,7 +72,8 @@ const objStmCacheBytes = 64 << 20
 type Extractor struct {
 	// MaxStreamBytes is the most that one stream of the file may decode
 	// to: a page's content, an image, an attached file. The default is
-	// 64 MiB, or Limits.MaxDecodedBytes where that is lower. A stream
+	// 64 MiB, or Limits.MaxDecodedBytes where that is lower (8 times that
+	// for the samples of an image). A stream
 	// that is larger is cut there and its part gets limit.exceeded.
 	MaxStreamBytes int64
 	// ObjectStreamCacheBytes is how much decoded object-stream data is
@@ -232,6 +233,9 @@ type pageOut struct {
 	textTicket *extract.Ticket
 	// images says, for each image block of the part, which image it is.
 	images []imageRef
+	// shown are the images whose blocks say what their data is, which is
+	// given when the page is handed on (state.deliver).
+	shown []shownImage
 	// styles says, for each block of the part, how its text is set; the
 	// zero Style for a block that is not text of the page.
 	styles []layout.Style
@@ -286,6 +290,7 @@ type imageRef struct {
 	block  int32
 	obj    int64 // the object number of an image XObject, 0 for none
 	inline bool
+	turn   turn // which way up the page shows it
 	// The dictionary of an inline image, and its data when data is
 	// asked for (extract.Image).
 	dict syntax.Value
@@ -295,6 +300,9 @@ type imageRef struct {
 
 // want says what a page is read for besides its part.
 type want struct {
+	// making shares its workers with the pages (pictureMaker.page); nil
+	// where no pictures are made.
+	making *pictureMaker
 	// lines asks for the lines of the page with their words.
 	lines bool
 	// dests finds where the links of the page go, with Options.Spans.
@@ -564,6 +572,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs, stop)
 					}
 					out.images = append(out.images, imageRef{block: int32(k), obj: c.Images[i].Obj, inline: c.Images[i].Inline,
+						turn: turnOf(c.Images[i].Axes, m),
 						dict: c.Images[i].Dict, data: c.Images[i].Data})
 				}
 			}

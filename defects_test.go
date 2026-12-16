@@ -419,6 +419,9 @@ func TestC6TrustedSizes(t *testing.T) {
 		pdftest.DefectIsolated(t, "C6/bfrange", 5*time.Second, finishes(data, 64<<20))
 	})
 	t.Run("inflate", func(t *testing.T) {
+		if pdftest.RaceEnabled {
+			t.Skip("what one page of 256 MB allocates; the race detector takes 3 GB for it")
+		}
 		// A content stream of 250 KB that inflates to 256 MB. The reader
 		// stops at its limit for one stream (64 MiB by default), so what
 		// it allocates is bounded by a small multiple of that limit and

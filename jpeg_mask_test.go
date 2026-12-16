@@ -127,15 +127,18 @@ func maskedPictures(n, side int, whole bool) []byte {
 // and large pictures were refused at the default limits. Pictures that share
 // one mask take no more than the limit together, sound or not.
 func TestPicturesWithProgressiveMask(t *testing.T) {
+	if pdftest.RaceEnabled {
+		t.Skip("what one worker allocates and decodes")
+	}
 	const side = 1000
-	// given is how many of the pictures of a file have data, under a limit on
-	// the decoded bytes in bytes a pixel, and made is what was allocated.
+	// given is how many of the pictures of a file have data, where the limit
+	// allows them so many bytes a pixel, and made is what was allocated.
 	given := func(n int, whole bool, perPixel int64) (given int, made uint64) {
 		data := maskedPictures(n, side, whole)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{
-			Images: gofastcore.ImagesData, Workers: 1, Limits: gofastcore.Limits{MaxDecodedBytes: perPixel*side*side + 100_000}})
+			Images: gofastcore.ImagesData, Workers: 1, Limits: gofastcore.Limits{MaxDecodedBytes: (perPixel*side*side + 100_000) / pictureWork}})
 		runtime.ReadMemStats(&after)
 		if err != nil {
 			t.Fatal(err)

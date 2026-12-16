@@ -189,7 +189,9 @@
 // is how the areas of links are written. A path filled with an image is
 // an image block where the path is: its ID is the name of the image's
 // part, its bytes with ImagesData are those of the part (PNG, JPEG, TIFF
-// or JPEG XR, as Image.MIME says), and its text is what the file says
+// or JPEG XR, as Image.MIME says), but for a PNG or JPEG that the page
+// shows turned or mirrored, which is written again and named as the image
+// of a PDF is (Options.Images, below); and its text is what the file says
 // the image shows (AutomationProperties.HelpText, or Name). An image
 // that the package does not have, or one outside it, is an image block
 // too, with its place and its text and nothing else. With ImagesNone
@@ -631,24 +633,48 @@
 //
 // The options are those of gofastcore.Options. Here they mean:
 //
-//   - Workers: pages read at a time, by Extract and by File.Parts. The
-//     result is the same for any number.
+//   - Workers: pages read and pictures made (Images, below) at a time,
+//     together, by Extract and by File.Parts. The result is the same for
+//     any number.
 //
 //   - Images: with ImagesMeta, which is what options mean that name no
 //     mode, an image block stands where each image
-//     is, with its size in pixels (an image in the cell of a tiling
+//     is, with its size in pixels as the page shows it (an image in the cell of a tiling
 //     pattern once on a page, at the box of the largest area the
 //     pattern fills there; the cell's text is not read); its ID is "obj-" and the number of
 //     the image's object, or, for an image inside a content stream,
 //     "inline-", the number of its page, a hyphen and its count on that
 //     page. With ImagesData the first block of each image also has its
-//     data: JPEG and JPEG 2000 as they are in the file, without their
-//     masks; samples, of 1 to 16 bits, and CCITT fax data as PNG. The
-//     samples are made colours by their Decode array and colour space:
-//     gray, RGB, CMYK (made RGB by 1-C times 1-K, without a profile),
-//     Lab, an ICC profile by its number of components, a table of
-//     colours (Indexed), or inks (Separation, DeviceN), made colours of
-//     one of these by the file's function of their tints: sampled,
+//     data, which is the picture as the page shows it: turned and
+//     mirrored by the matrices that place it and by the page's /Rotate,
+//     in its colours, with its mask. It is given in one of eight
+//     positions, the right angles and each mirrored, and for an image
+//     drawn at another angle in the nearest. An image that is not shown
+//     as it is stored has its position after the number in its ID: "-r90",
+//     "-r180" or "-r270" for one turned clockwise, "-m" for one mirrored
+//     left to right, "-m90", "-m180" or "-m270" for one mirrored and then
+//     turned clockwise. So one drawn in two positions is two images, each
+//     with its data once, and equal IDs are equal data. A JPEG that is
+//     the picture as it is (upright, gray or RGB, no mask) is given as
+//     the bytes of the file, but for an orientation in its EXIF data,
+//     which is set to upright; any other is decoded and written again, as
+//     PNG with a mask and else as JPEG, of quality 92. A picture whose
+//     mask has more pixels than it has is given with those of the mask,
+//     each in the colour of the pixel it lies in. JPEG 2000 is given
+//     as it is in the file, whatever the page does with it, and keeps the
+//     size and the ID of the image as it is stored; samples, of 1 to 16
+//     bits, and CCITT fax data are PNG. Where the data is not the picture
+//     as the page shows it, the page has the warning image.as_stored,
+//     which says why. The size, the type and the ID are those of the data given:
+//     for a JPEG that could not be decoded, or whose own header says
+//     another size than the PDF, they can differ from those of
+//     ImagesMeta, for which no data is looked at. The samples are made
+//     colours by their Decode array and colour space: gray, RGB, CMYK
+//     (made RGB from the measured colours of the inks of a common way of
+//     printing, without the file's profile), Lab, an ICC profile by its
+//     number of components, a table of colours (Indexed), or inks
+//     (Separation, DeviceN), made colours of one of these by the file's
+//     function of their tints: sampled,
 //     exponential, stitching or PostScript calculator. A soft mask, a mask image or a range of colours
 //     masked makes the PNG's alpha. A stencil mask, which paints in the
 //     colour current where it is drawn, is black where it paints and
@@ -661,7 +687,7 @@
 //     samples of other than 1, 2, 4, 8 or 16 bits, a colour space that
 //     is not read (Pattern, an ICC profile of other than 1, 3 or 4
 //     components and no alternate, inks whose function cannot be read
-//     or would take too long), damaged data. Their page gets
+//     or would take too long), damaged samples. Their page gets
 //     image.unsupported_encoding, which says why. With ImagesNone there
 //     are no image blocks. In a tagged PDF the first image drawn as part
 //     of a figure that the structure tree describes (/Alt) has that
@@ -721,14 +747,20 @@
 //
 //   - Limits: MaxInputBytes (default 1 GiB) is checked before the input
 //     is read. MaxDecodedBytes (default 1 GiB and 8 times the size of
-//     the file) bounds what the streams of a document decode to, taken
-//     together and counted in page
-//     order: the document ends before the page that would exceed it.
+//     the file) bounds what the streams of a document decode to, what
+//     each of their filters makes of the data, taken together and
+//     counted in page order: the document ends before the page that
+//     would exceed it.
 //     Fonts, object streams and the pages of the page tree count
 //     against it too, and the pages read side by side decode no more
 //     than what is left of it together. The first page of a document
 //     that is not attached to another is read as far as the limit
-//     goes, so that the document has a part.
+//     goes, so that the document has a part. What is decoded for the
+//     data of images is counted apart from this, so that no page is
+//     lost to it: 8 times the limit, whatever the limit is, may be
+//     decoded and made for them, past which a JPEG is given as the file
+//     holds it and another image has no data, and the data given is at
+//     most the limit, past which no image has any.
 //     MaxTextBytes (default 256 MiB and 8 times the size of the file)
 //     bounds the text of a document: the
 //     titles of its outline, the names that page labels give its parts,
@@ -1133,6 +1165,13 @@
 //	                          control characters were removed from the
 //	                          strings outside the pages' content; see
 //	                          the text above
+//	image.as_stored           the data of an image is not the picture as
+//	                          the page shows it: a JPEG or JPEG 2000 that
+//	                          is not decoded is given as the file holds
+//	                          it, a picture whose mask cannot be read
+//	                          without it (Options.Images, above). The
+//	                          code is that of every library of the
+//	                          family; go-fast-core will declare it
 //
 // Scripts and actions are looked for on the pages that are extracted
 // and in the catalog and the form fields; no script is read. So are the

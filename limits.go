@@ -126,6 +126,21 @@ var (
 	boundImagePixels = &file.Bound{Key: "image pixels", Message: func(n, _ int64) string {
 		return fmt.Sprintf("images of more than %d pixels, or %d on a side, were not given their data (%d images)", maxImagePixels, 1<<20, n)
 	}}
+	boundPictures = &file.Bound{Key: "pictures", Message: func(n, _ int64) string {
+		return fmt.Sprintf("images were given as the file holds them, or with fewer pixels than their mask has, not as the page shows them: one is made only up to %d pixels, %d scans of a JPEG and %d bytes of memory, and all of them up to %d times the limit on decoded bytes (%d images)", maxImagePixels, maxJPEGScans, maxPictureBytes, pictureWork, n)
+	}}
+	boundPictureRoom = &file.Bound{Key: "pictures, all", Message: func(n, _ int64) string {
+		return gofastcore.DecodeLimitMessage(fmt.Sprintf("the data of images is not included, for which %d times as much is decoded as for the pages (%d images)", pictureWork, n))
+	}}
+	boundPictureFiles = &file.Bound{Key: "pictures, files", Message: func(n, _ int64) string {
+		return gofastcore.DecodeLimitMessage(fmt.Sprintf("images that are files of their own, as JPEG is, are read up to as many bytes, and the data of those after them is not included (%d images)", n))
+	}}
+	boundPictureData = &file.Bound{Key: "pictures, data", Message: func(n, _ int64) string {
+		return gofastcore.DecodeLimitMessage(fmt.Sprintf("the data of images is given up to as many bytes, and that of the images after them is not included (%d images)", n))
+	}}
+	boundPictureStream = &file.Bound{Key: "pictures, one stream", Message: func(n, _ int64) string {
+		return fmt.Sprintf("images that decode to more than the limit for one stream were not given their data (%d images)", n)
+	}}
 	boundImageWork = &file.Bound{Key: "image work", Message: func(n, _ int64) string {
 		return fmt.Sprintf("images whose colour space's function would take more than %d operations, or more than the %d of a document, were not given their data (%d images)", maxFunctionWork, maxFunctionWorkAll, n)
 	}}

@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/adler32"
 	"io"
 	"strings"
 	"testing"
@@ -39,7 +41,17 @@ func TestAmplification(t *testing.T) {
 		nestedAttachments(),
 	}
 	for _, c := range cases {
-		t.Run(c.Name, func(t *testing.T) { limittest.Check(t, c) })
+		t.Run(c.Name, func(t *testing.T) {
+			if pdftest.RaceEnabled {
+				// Read once, for the race detector alone: the memory is
+				// measured without it.
+				if err := c.Run(limittest.Low); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			limittest.Check(t, c)
+		})
 	}
 }
 
@@ -82,6 +94,44 @@ func decodeLimit(data []byte, limit int64) (*gofastcore.Document, error) {
 	return doc, nil
 }
 
+// zlibOf returns what r.Zlib() does, without summing what r stands for a
+// byte at a time: of gigabytes, that takes most of the time of these tests
+// under the race detector. The checksum of a text and of the one after it
+// give the checksum of both, and so that of any number of copies.
+func zlibOf(r limittest.Repeat) []byte {
+	const mod = 65521
+	type sum struct{ a, b, n uint64 } // Adler-32, and the bytes it is of
+	of := func(text []byte) sum {
+		c := adler32.Checksum(text)
+		return sum{uint64(c & 0xFFFF), uint64(c >> 16), uint64(len(text))}
+	}
+	join := func(x, y sum) sum {
+		return sum{(x.a + y.a + mod - 1) % mod, (x.b + y.b + y.n%mod*(x.a+mod-1)) % mod, x.n + y.n}
+	}
+	all := of(r.Head)
+	for body, count := of(r.Body), r.Count; count > 0; count /= 2 {
+		if count%2 == 1 {
+			all = join(all, body)
+		}
+		body = join(body, body)
+	}
+	all = join(all, of(r.Tail))
+	out := append([]byte{0x78, 0xDA}, r.Deflate()...)
+	return binary.BigEndian.AppendUint32(out, uint32(all.b<<16|all.a))
+}
+
+// TestZlibOf: zlibOf gives the bytes that limittest does.
+func TestZlibOf(t *testing.T) {
+	for _, r := range []limittest.Repeat{
+		{}, {Head: []byte("head")}, {Body: []byte{0}, Count: 1}, {Body: []byte("\xff\xfe"), Count: 70_001, Tail: []byte("\xff")},
+		{Head: []byte("a head, "), Body: []byte("3 0 R "), Count: 1_000_003, Tail: []byte("and a tail")},
+	} {
+		if !bytes.Equal(zlibOf(r), r.Zlib()) {
+			t.Errorf("%q, %d times %q, %q: other bytes", r.Head, r.Count, r.Body, r.Tail)
+		}
+	}
+}
+
 // limitWarned says whether the document, a part of it or a document
 // embedded in it has a limit.exceeded warning.
 func limitWarned(doc *gofastcore.Document) bool {
@@ -106,7 +156,7 @@ func sharedForm() limittest.Case {
 	const pages = 2000
 	form := limittest.Repeat{Head: []byte("BT /F1 12 Tf 72 400 Td (A form drawn on every page) Tj ET\n"), Body: []byte("\n"), Count: 64 << 20}
 	b := pdftest.New()
-	fm := b.Add(pdftest.Stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Filter /FlateDecode", string(form.Zlib())))
+	fm := b.Add(pdftest.Stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Filter /FlateDecode", string(zlibOf(form))))
 	specs := make([]pdftest.PageSpec, pages)
 	for i := range specs {
 		specs[i] = pdftest.PageSpec{
@@ -149,7 +199,7 @@ func textForm() limittest.Case {
 	b.Root = catalog
 	b.Set(catalog, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", tree))
 	b.Set(font, pdftest.FontHelvetica)
-	stm := b.Add(pdftest.Stream("/Filter /FlateDecode", string(content.Zlib())))
+	stm := b.Add(pdftest.Stream("/Filter /FlateDecode", string(zlibOf(content))))
 	b.Set(page, fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> /XObject << /Fm1 %d 0 R >> >> /Contents %d 0 R >>",
 		tree, font, fm, stm))
 	b.Set(tree, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", page))
@@ -182,6 +232,9 @@ func textForm() limittest.Case {
 // TestAmplification set both limits (policy A), and the limit on
 // decoded bytes then keeps the pages from being read side by side.
 func TestTextLimitOfPagesReadSideBySide(t *testing.T) {
+	if pdftest.RaceEnabled {
+		t.Skip("a bound on memory; TestLimitCutsAreDeterministic reads the same pages with several workers")
+	}
 	data, stands := textPagesData()
 	limittest.Check(t, limittest.Case{
 		Name:   "many pages of text read side by side",
@@ -211,7 +264,7 @@ func textPagesData() ([]byte, int64) {
 	content := limittest.Repeat{Body: []byte("1 0 0 1 0 -1 cm /Fm1 Do\n"), Count: draws}
 	b := pdftest.New()
 	fm := b.Add(pdftest.Stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792]", form.String()))
-	stm := b.Add(pdftest.Stream("/Filter /FlateDecode", string(content.Zlib())))
+	stm := b.Add(pdftest.Stream("/Filter /FlateDecode", string(zlibOf(content))))
 	font := b.Add(pdftest.FontHelvetica)
 	catalog, tree := b.Reserve(), b.Reserve()
 	b.Root = catalog
@@ -237,7 +290,7 @@ func repeatedContents() limittest.Case {
 	b.Root = catalog
 	b.Set(catalog, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", tree))
 	b.Set(font, pdftest.FontHelvetica)
-	stm := b.Add(pdftest.Stream("/Filter /FlateDecode", string(content.Zlib())))
+	stm := b.Add(pdftest.Stream("/Filter /FlateDecode", string(zlibOf(content))))
 	page := b.Add(fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents [%s] >>",
 		tree, font, strings.Repeat(fmt.Sprintf("%d 0 R ", stm), times)))
 	b.Set(tree, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", page))
@@ -261,7 +314,7 @@ func sharedFontProgram() limittest.Case {
 	const pages = 2000
 	program := limittest.Repeat{Head: xpstest.Font(nil), Body: []byte{0}, Count: 256 << 20}
 	b := pdftest.New()
-	prog := b.Add(pdftest.Stream(fmt.Sprintf("/Length1 %d /Filter /FlateDecode", program.Len()), string(program.Zlib())))
+	prog := b.Add(pdftest.Stream(fmt.Sprintf("/Length1 %d /Filter /FlateDecode", program.Len()), string(zlibOf(program))))
 	desc := b.Add(fmt.Sprintf("<< /Type /FontDescriptor /FontName /AmplifyTest /Flags 4 /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 %d 0 R >>", prog))
 	font := fmt.Sprintf("<< /Type /Font /Subtype /TrueType /BaseFont /AmplifyTest /FontDescriptor %d 0 R >>", desc)
 	specs := make([]pdftest.PageSpec, pages)
@@ -386,7 +439,7 @@ func kidsInObjectStream() limittest.Case {
 		{num: 1, body: "<< /Type /Catalog /Pages 2 0 R >>"},
 		{num: 2, stm: 4, idx: 1},
 		{num: 3, stm: 4, idx: 0},
-		{num: 4, body: pdftest.Stream(fmt.Sprintf("/Type /ObjStm /N 2 /First %d /Filter /FlateDecode", len(header)), string(kids.Zlib()))},
+		{num: 4, body: pdftest.Stream(fmt.Sprintf("/Type /ObjStm /N 2 /First %d /Filter /FlateDecode", len(header)), string(zlibOf(kids)))},
 	})
 	return limittest.Case{
 		Name:   "the kids of the page tree in an object stream",
@@ -410,7 +463,7 @@ func objectStreamCount() limittest.Case {
 	headers, bodies := make([]string, pages), make([]string, pages)
 	for i := range pages {
 		headers[i] = fmt.Sprintf("%d 0 ", 4+2*i)
-		bodies[i] = string(limittest.Repeat{Head: []byte(headers[i] + page), Body: []byte{0}, Count: 512 << 20}.Zlib())
+		bodies[i] = string(zlibOf(limittest.Repeat{Head: []byte(headers[i] + page), Body: []byte{0}, Count: 512 << 20}))
 	}
 	build := func(limit int64) []byte {
 		objs := []rawObject{
@@ -522,7 +575,7 @@ func xpsFontFragments() limittest.Case {
 func nestedAttachments() limittest.Case {
 	const levels = 7
 	big := limittest.Repeat{Head: []byte("%PDF-1.7\n"), Body: []byte("\n"), Count: 256 << 20}
-	bigStream := pdftest.Stream("/Type /EmbeddedFile /Filter /FlateDecode", string(big.Zlib()))
+	bigStream := pdftest.Stream("/Type /EmbeddedFile /Filter /FlateDecode", string(zlibOf(big)))
 	var level []byte
 	for n := levels; n >= 1; n-- {
 		b := pdftest.New()
@@ -582,9 +635,10 @@ func nestedAttachments() limittest.Case {
 // that count in page order (decoded bytes over pages, fonts shared by
 // pages, object streams, a page tree in an object stream, the text a
 // page collects before it is laid out, XPS font parts, the text of the
-// document) and read with 1 worker and with 8, 20 times each (4 under
-// the race detector, which is slower tenfold); the JSON must be the same
-// byte for byte every time.
+// document) and read with 1 worker and with 8, 20 times each; the JSON must
+// be the same byte for byte every time. Under the race detector, which is
+// slower tenfold, it is read once with 1 worker and four times with 8, and
+// cut by the lower limit alone.
 func TestLimitCutsAreDeterministic(t *testing.T) {
 	defer func() { amplifyWorkers, amplifyRecord = 0, nil }()
 	rounds := 20
@@ -629,14 +683,17 @@ func TestLimitCutsAreDeterministic(t *testing.T) {
 	}
 	for _, c := range cases {
 		limits := []int64{limittest.Low, limittest.High}
-		if c.Stands == 0 {
-			limits = limits[:1] // a case of its own limits
+		if c.Stands == 0 || pdftest.RaceEnabled {
+			limits = limits[:1] // the one is of its own limits
 		}
 		for _, limit := range limits {
 			var want, got []byte
 			amplifyRecord = &got
 			for round := range rounds {
 				for _, workers := range []int{1, 8} {
+					if pdftest.RaceEnabled && workers == 1 && round > 0 {
+						continue
+					}
 					amplifyWorkers = workers
 					if err := c.Run(limit); err != nil {
 						t.Fatalf("%s, limit %d MiB, %d workers: %v", c.Name, limit>>20, workers, err)

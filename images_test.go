@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"image/color"
-	"image/jpeg"
 	"image/png"
 	"os"
 	"strings"
@@ -85,15 +83,15 @@ func TestImageEncodings(t *testing.T) {
 		{name: "RGB of 4 bits", dict: "/Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 4", data: "\xF0\xF0",
 			w: 1, h: 1, want: rgba(255, 0, 255, 255)},
 		{name: "CMYK", dict: "/Width 3 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8", data: "\x00\x00\x00\x00\xFF\x00\x00\x00\x00\x00\x00\xFF",
-			w: 3, h: 1, want: rgba(255, 255, 255, 255, 0, 255, 255, 255, 0, 0, 0, 255)},
+			w: 3, h: 1, want: rgba(255, 255, 255, 255, 0, 160, 229, 255, 0, 0, 0, 255)},
 		{name: "an ICC profile of four components", dict: "/Width 1 /Height 1 /ColorSpace [/ICCBased 2 0 R] /BitsPerComponent 8", data: "\x00\xFF\x00\x00",
-			more: []string{pdftest.Stream("/N 4", "profile")}, w: 1, h: 1, want: rgba(255, 0, 255, 255)},
+			more: []string{pdftest.Stream("/N 4", "profile")}, w: 1, h: 1, want: rgba(237, 32, 131, 255)},
 		{name: "indexed RGB of 2 bits", dict: "/Width 3 /Height 1 /ColorSpace [/Indexed /DeviceRGB 2 <FF000000FF000000FF>] /BitsPerComponent 2", data: "\x18",
 			w: 3, h: 1, want: rgba(255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255)},
 		{name: "indexed gray, its table a stream, an index past it", dict: "/Width 2 /Height 1 /ColorSpace [/Indexed /DeviceGray 1 2 0 R] /BitsPerComponent 8", data: "\x00\x09",
 			more: []string{pdftest.Stream("", "\x20\xE0")}, w: 2, h: 1, want: gray(0x20, 0xE0)},
 		{name: "indexed CMYK", dict: "/Width 2 /Height 1 /ColorSpace [/Indexed /DeviceCMYK 1 <00000000FF00FF00>] /BitsPerComponent 8", data: "\x00\x01",
-			w: 2, h: 1, want: rgba(255, 255, 255, 255, 0, 255, 0, 255)},
+			w: 2, h: 1, want: rgba(255, 255, 255, 255, 0, 145, 79, 255)},
 		{name: "Lab", dict: "/Width 2 /Height 1 /ColorSpace [/Lab << /WhitePoint [0.9505 1 1.089] /Range [-128 127 -128 127] >>] /BitsPerComponent 8", data: "\xFF\x80\x80\x00\x80\x80",
 			w: 2, h: 1, want: rgba(255, 255, 255, 255, 0, 0, 0, 255), tol: 2},
 		{name: "a soft mask", dict: "/Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 2 0 R", data: "\xFF\x00\x00\xFF\x00\x00",
@@ -108,12 +106,12 @@ func TestImageEncodings(t *testing.T) {
 		{name: "colours masked by range", dict: "/Width 3 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Mask [40 60]", data: "\x0A\x32\xC8",
 			w: 3, h: 1, want: rgba(10, 10, 10, 255, 50, 50, 50, 0, 200, 200, 200, 255)},
 		{name: "a Separation: a spot red, made CMYK", dict: "/Width 3 /Height 1 /ColorSpace [/Separation /Red /DeviceCMYK 2 0 R] /BitsPerComponent 8", data: "\x00\x80\xFF",
-			more: []string{"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>"}, w: 3, h: 1, want: rgba(255, 255, 255, 255, 255, 127, 127, 255, 255, 0, 0, 255), tol: 1},
+			more: []string{"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>"}, w: 3, h: 1, want: rgba(255, 255, 255, 255, 245, 146, 114, 255, 229, 37, 52, 255), tol: 1},
 		{name: "a Separation of 1 bit, inverted by Decode, its function PostScript", dict: "/Width 2 /Height 1 /ColorSpace [/Separation /All /DeviceGray 2 0 R] /BitsPerComponent 1 /Decode [1 0]", data: "\x40",
 			more: []string{pdftest.Stream("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ 1 exch sub }")}, w: 2, h: 1, want: gray(0, 255)},
 		{name: "a Separation with a soft mask", dict: "/Width 2 /Height 1 /ColorSpace [/Separation /Red /DeviceCMYK 2 0 R] /BitsPerComponent 8 /SMask 3 0 R", data: "\xFF\x00",
 			more: []string{"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>", pdftest.Stream(img+"/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\xFF\x80")},
-			w:    2, h: 1, want: rgba(255, 0, 0, 255, 255, 255, 255, 128)},
+			w:    2, h: 1, want: rgba(229, 37, 52, 255, 255, 255, 255, 128)},
 		{name: "a Separation made RGB by a sampled function", dict: "/Width 3 /Height 1 /ColorSpace [/Separation /Teal /DeviceRGB 2 0 R] /BitsPerComponent 8", data: "\x00\x80\xFF",
 			more: []string{pdftest.Stream("/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [2] /BitsPerSample 8 /Filter /ASCIIHexDecode", "FFFFFF008080>")},
 			w:    3, h: 1, want: rgba(255, 255, 255, 255, 127, 191, 191, 255, 0, 128, 128, 255), tol: 1},
@@ -124,7 +122,7 @@ func TestImageEncodings(t *testing.T) {
 			more: []string{"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>", "<< /FunctionType 2 /Domain [0 1] /N 1 >>"},
 			w:    2, h: 1, want: rgba(255, 255, 0, 255, 0, 0, 0, 0)},
 		{name: "indexed on a Separation", dict: "/Width 2 /Height 1 /ColorSpace [/Indexed [/Separation /Red /DeviceCMYK 2 0 R] 1 <00FF>] /BitsPerComponent 8", data: "\x01\x00",
-			more: []string{"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>"}, w: 2, h: 1, want: rgba(255, 0, 0, 255, 255, 255, 255, 255)},
+			more: []string{"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>"}, w: 2, h: 1, want: rgba(229, 37, 52, 255, 255, 255, 255, 255)},
 		{name: "DeviceN on Lab", dict: "/Width 1 /Height 1 /ColorSpace [/DeviceN [/A /B /C] [/Lab << /WhitePoint [0.9505 1 1.089] >>] 2 0 R] /BitsPerComponent 8", data: "\xFF\x00\x00",
 			more: []string{pdftest.Stream("/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 100 -100 100 -100 100]", "{ pop pop 100 mul 0 0 }")},
 			w:    1, h: 1, want: rgba(255, 255, 255, 255), tol: 2},
@@ -209,7 +207,7 @@ func TestFaxImages(t *testing.T) {
 }
 
 // What is not delivered: the block keeps its size, and the page says
-// why. A JPEG is handed over as it is, its soft mask left out.
+// why.
 func TestImagesNotDelivered(t *testing.T) {
 	for _, c := range []struct{ dict, why string }{
 		{"/Width 1 /Height 1 /ColorSpace [/Separation /Spot /DeviceCMYK << /FunctionType 7 /Domain [0 1] >>] /BitsPerComponent 8", "Separation: a function of type 7"},
@@ -241,19 +239,6 @@ func TestImagesNotDelivered(t *testing.T) {
 		if !strings.Contains(msg, c.why) {
 			t.Errorf("%s: warning %q, want it to say %q", c.dict, msg, c.why)
 		}
-	}
-
-	pic := image.NewGray(image.Rect(0, 0, 4, 4))
-	var jpg bytes.Buffer
-	if err := jpeg.Encode(&jpg, pic, nil); err != nil {
-		t.Fatal(err)
-	}
-	im, _ := imageOf(t, []string{
-		pdftest.Stream("/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /SMask 2 0 R", jpg.String()),
-		pdftest.Stream("/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8", strings.Repeat("\x80", 16)),
-	})
-	if im.MIME != "image/jpeg" || !bytes.Equal(im.Data, jpg.Bytes()) {
-		t.Errorf("a JPEG with a soft mask: %q, %d bytes", im.MIME, len(im.Data))
 	}
 }
 

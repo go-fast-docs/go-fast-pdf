@@ -40,6 +40,8 @@ type Log struct {
 	// uncharged is set when only the object streams that the file has
 	// not been charged for count against limit (Within).
 	uncharged bool
+	// heavy is what the heavy objects weigh that were read (Heavy).
+	heavy int64
 	// stop, when set, says whether the reading through the view was
 	// given up (StopBy).
 	stop Stopper
@@ -394,6 +396,38 @@ func (f *File) StreamCost() int64 {
 		}
 	}
 	return cost
+}
+
+// RecordCost returns what the object streams decode to that the reading of
+// r used, but for those that the file was charged for or is to be by f,
+// the view that r was made from, and those of counted, to which they are
+// added: for what is read beside the pages, whose object streams have a
+// count of their own and are not charged to the file.
+func (f *File) RecordCost(r *Record, counted map[int64]bool) int64 {
+	if r == nil {
+		return 0
+	}
+	var cost int64
+	for _, key := range r.stms {
+		if counted[key] || f.log != nil && f.log.stms.has(key) {
+			continue
+		}
+		if rec := f.stms.rec(key); rec != nil && !rec.charged.Load() {
+			counted[key] = true
+			cost += rec.size
+		}
+	}
+	return cost
+}
+
+// Note does to the file what the reading of r found, its warnings and its
+// cuts, and does not charge it for the object streams that it used
+// (RecordCost).
+func (f *File) Note(r *Record) {
+	root := f.root
+	root.chargeMu.Lock()
+	defer root.chargeMu.Unlock()
+	root.applyRecord(r, false)
 }
 
 // Left returns what is left of Limits.MaxDecodedBytes for what belongs

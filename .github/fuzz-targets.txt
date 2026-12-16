@@ -39,3 +39,4 @@
 . FuzzXPSStructure
 . FuzzXMLScanMarkup
 ./internal/xps FuzzMarkup
+. FuzzJPEGPicture

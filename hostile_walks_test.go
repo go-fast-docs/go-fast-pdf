@@ -171,6 +171,9 @@ func TestActionChainCutIsReported(t *testing.T) {
 // again each. Both walks of the form are held: the one for its actions
 // and the one for the values of fields that no page shows.
 func TestSharedFieldKidsAreWalkedOnce(t *testing.T) {
+	if pdftest.RaceEnabled {
+		t.Skip("the time and the memory of one large form")
+	}
 	for _, fields := range []int{50_000, 100_000} {
 		t.Run(fmt.Sprint(fields), func(t *testing.T) {
 			b := pdftest.New()

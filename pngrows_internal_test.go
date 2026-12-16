@@ -12,7 +12,7 @@ import (
 func samplePNGs(t testing.TB, m *sampleImage) (rows, encoder []byte) {
 	t.Helper()
 	var a, b bytes.Buffer
-	if err := writeSamplePNG(&a, m); err != nil {
+	if err := writeSamplePNG(&a, m, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := pngEncoder.Encode(&b, m); err != nil {

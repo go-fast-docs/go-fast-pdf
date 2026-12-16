@@ -609,3 +609,55 @@ func TestASCII85EveryShortGroup(t *testing.T) {
 		each(0)
 	}
 }
+
+// What decoding a stream counts for is the work of each of its filters,
+// though nothing comes out of the last.
+func TestDecodeCounted(t *testing.T) {
+	const n = 1 << 20
+	spaces := bytes.Repeat([]byte{' '}, n)
+	once := pdftest.Deflate(spaces)
+	twice := pdftest.Deflate(once)
+	empty := bytes.Repeat([]byte{0, 0, 0, 0xFF, 0xFF}, 1000) // blocks of nothing
+	for _, c := range []struct {
+		name, filter string
+		data         []byte
+		out, took    int
+		fails        bool
+	}{
+		{"no filter", "", []byte("the data"), 8, 8, false},
+		{"one filter", "/FlateDecode", once, n, n, false},
+		{"two filters", "[/FlateDecode /FlateDecode]", twice, n, n + len(once), false},
+		{"nothing at the end", "[/FlateDecode /FlateDecode /ASCIIHexDecode]", twice, 0, n + len(once) + n, false},
+		{"an error on the way", "[/FlateDecode /FlateDecode /FlateDecode /ASCIIHexDecode]", twice, 0, n + len(once) + n, true},
+		{"an error of the last", "[/FlateDecode /FlateDecode /FlateDecode]", twice, 0, n + len(once) + n, true},
+		{"a filter not known, at the end", "[/FlateDecode /FlateDecode /NoSuchDecode]", twice, 0, n + len(once), true},
+		{"a codec in the middle", "[/FlateDecode /DCTDecode /FlateDecode]", once, 0, n, true},
+		{"nothing of much", "/FlateDecode", append([]byte{0x78, 0x9C}, empty...), 0, len(empty) + 2, true},
+	} {
+		b := doc(nil, "")
+		dict := ""
+		if c.filter != "" {
+			dict = "/Filter " + c.filter
+		}
+		num := b.AddStream(dict, c.data)
+		f := open(t, b.Bytes())
+		out, took, err := f.DecodeCounted(f.Object(int64(num)), nil, 0)
+		if len(out) != c.out || took != int64(c.took) || (err != nil) != c.fails {
+			t.Errorf("%s: %d bytes that took %d, %v; want %d that took %d", c.name, len(out), took, err, c.out, c.took)
+		}
+		// The limit is that of each filter.
+		if _, took, _ := f.DecodeCounted(f.Object(int64(num)), nil, 1000); took > 8*int64(max(len(c.data), 1000)) {
+			t.Errorf("%s, up to 1000 bytes: took %d", c.name, took)
+		}
+	}
+	// A codec is given what the filters before it put out, which is
+	// counted once.
+	for filter, want := range map[string]int{"/DCTDecode": len(once), "[/FlateDecode /DCTDecode]": n} {
+		b := doc(nil, "")
+		num := b.AddStream("/Filter "+filter, once)
+		f := open(t, b.Bytes())
+		if data, codec, took, err := f.DecodeImage(f.Object(int64(num)), []byte{}, 0); err != nil || codec != "DCTDecode" || len(data) != want || took != int64(want) {
+			t.Errorf("%s: %d bytes for %q that took %d, %v", filter, len(data), codec, took, err)
+		}
+	}
+}

@@ -699,8 +699,8 @@ func parseInto(font *Font, f *file.File, dict syntax.Value, obj int64) {
 		font.unicode = unicodeUCS2
 	}
 	if tu.Kind == syntax.Stream {
-		data, err := f.Decode(tu, nil, 0)
-		font.decoded += int64(len(data))
+		data, took, err := f.DecodeCounted(tu, nil, 0)
+		font.decoded += took
 		written := false
 		if err == nil || len(data) > 0 {
 			c := parseCMap(data)
@@ -1246,8 +1246,8 @@ func (font *Font) parseComposite(f *file.File, dict syntax.Value, toUni *cmap) {
 			unknown = "names " + quoteName(name) + " as its encoding, a CMap this library does not have"
 		}
 	case syntax.Stream:
-		data, err := f.Decode(enc, nil, 0)
-		font.decoded += int64(len(data))
+		data, took, err := f.DecodeCounted(enc, nil, 0)
+		font.decoded += took
 		undecoded = font.encodingUnread(f, len(data), err)
 		if err == nil || len(data) > 0 {
 			c := parseCMap(data)

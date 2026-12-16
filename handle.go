@@ -57,6 +57,9 @@ type File struct {
 	asked   int
 	tooMany bool
 	budget  int64 // Limits.MaxDecodedBytes, resolved
+	// imageStream is the most that one stream read for an image may
+	// decode to, within the room for pictures (pictureRoom).
+	imageStream int64
 	// textLimit is Limits.MaxTextBytes, resolved for the size of the
 	// file (gofastcore.Limits.TextLimit). It bounds the outline
 	// when it is read; a reading of the pages counts against a budget
@@ -235,7 +238,11 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 	}
 	budget := gofastcore.ResolveLimit(opts.Limits.MaxDecodedBytes, defaultDecoded(int64(len(data))))
 	stream := e.MaxStreamBytes
-	if stream <= 0 {
+	switch {
+	case stream > 0:
+	case opts.Limits.MaxDecodedBytes < 0:
+		stream = 1 << 40
+	default:
 		stream = maxStreamBytes
 	}
 	stmCache := e.ObjectStreamCacheBytes
@@ -244,9 +251,6 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 	}
 	limits := file.Limits{MaxStreamBytes: min(budget, stream), ObjStmCacheBytes: stmCache, ObjCacheBytes: e.ObjectCacheBytes,
 		MaxDecodedBytes: budget}
-	if opts.Limits.MaxDecodedBytes < 0 && e.MaxStreamBytes <= 0 {
-		limits.MaxStreamBytes = 1 << 40
-	}
 	// A document of another format that this library reads: XPS and
 	// OpenXPS, which are packages and not PDF files (xps.go).
 	fixed, err := openFixed(data, budget)
@@ -301,7 +305,7 @@ func (e *Extractor) openBytes(ctx context.Context, data []byte, opts *gofastcore
 	if rng.Last == 0 || rng.Last > n {
 		rng.Last = n
 	}
-	f := &File{e: e, f: inner, x: fixed, opts: *opts, name: opts.Name, size: int64(len(data)), pages: pages, n: n, budget: budget,
+	f := &File{e: e, f: inner, x: fixed, opts: *opts, name: opts.Name, size: int64(len(data)), pages: pages, n: n, budget: budget, imageStream: stream,
 		textLimit: opts.Limits.TextLimit(int64(len(data)))}
 	f.lo, f.hi, f.asked = rng.First-1, rng.Last, rng.Last-rng.First+1
 	if most := gofastcore.ResolveLimit(int64(opts.Limits.MaxParts), math.MaxInt64); int64(f.asked) > most {
@@ -493,7 +497,25 @@ func (f *File) storedComes() bool {
 type state struct {
 	f      *File
 	budget int64
-	images map[string]bool
+	// images holds the images that have had their data, each in the
+	// position it is shown in: with what their blocks say of it.
+	images map[string]*givenImage
+	// fileImages holds what is known of each image as the file stores it, by
+	// its ID, which has no position.
+	fileImages map[string]*storedImage
+	// pictures is what is left for the pictures (pictureRoom), and
+	// making makes their data; it is nil where no data is asked for.
+	// shared is set where what the pictures take is taken, at the end,
+	// from what this document and the one it is embedded in share, and
+	// had is what there was for them.
+	pictures *pictureRoom
+	shared   bool
+	had      int64
+	making   *pictureMaker
+	// stop ends the reading of the images of a page when it holds true:
+	// that of making, or where that is nil want.stop, and nil for a page
+	// read by itself.
+	stop *atomic.Bool
 	// imagesCut and attachmentsCut are set when data was left out because
 	// the budget ran out.
 	imagesCut, attachmentsCut bool
@@ -534,19 +556,26 @@ type state struct {
 	admitted, embedded bool
 
 	// funcs reads the functions of the colour spaces of the images, each
-	// once; funcWork is what is left of maxFunctionWorkAll; and kinds is
-	// how the data of each image object is delivered. They are made with
-	// the first image.
-	funcs    *function.Reader
-	funcWork int
-	kinds    map[int64]imageKind
+	// once, for their data, and funcWork is what is left of
+	// maxFunctionWorkAll. kindFuncs reads them for what the images are
+	// (kindOfImage), which is the same whatever was read for the data.
+	// They are made with the first image.
+	funcs, kindFuncs *function.Reader
+	funcWork         int
+	// pictureStms are the object streams counted in pictures, by key.
+	pictureStms map[int64]bool
 }
 
 // newState is the state for a page read by itself: the limits apply to
 // it alone.
 func (f *File) newState() *state {
 	_, text := gofastcore.WithTextBudgetFor(context.Background(), f.opts.Limits, f.size)
-	return &state{f: f, budget: f.budget, images: map[string]bool{}, text: text}
+	room := roomFor(f.budget)
+	st := &state{f: f, budget: f.budget, pictures: &room, images: map[string]*givenImage{}, text: text}
+	if st.makeBy(context.Background(), 1); st.making != nil {
+		st.making.data = room.data
+	}
+	return st
 }
 
 // begin is the state for one reading of the pages in order, and the
@@ -558,9 +587,13 @@ func (f *File) newState() *state {
 // any page: where a document is cut must not depend on when its outline
 // happens to be read.
 func (f *File) begin(ctx context.Context) (context.Context, *state) {
-	st := &state{f: f, images: map[string]bool{}, embedded: gofastcore.DecodeBudgetFrom(ctx) != nil}
+	st := &state{f: f, images: map[string]*givenImage{}, embedded: gofastcore.DecodeBudgetFrom(ctx) != nil}
+	st.makeBy(ctx, f.workers())
 	ctx, st.dec = gofastcore.WithDecodeBudget(ctx, f.opts.Limits, defaultDecoded(f.size))
 	st.budget = st.dec.Left()
+	if st.making != nil {
+		ctx = st.roomForPictures(ctx)
+	}
 	ctx, st.text = gofastcore.WithTextBudgetFor(ctx, f.opts.Limits, f.size)
 	d := f.describe()
 	for st.outline < len(d.outline) {
@@ -669,7 +702,17 @@ func (st *state) streamsFit(out *pageOut) bool {
 
 // end closes the budgets: what this document used is taken from the
 // document it is embedded in.
+//
+// Nothing is left running: a picture still being made, where the reading
+// ended early, is given up.
 func (st *state) end() {
+	if st.making != nil {
+		st.making.end()
+	}
+	st.settlePictures()
+	if st.shared {
+		st.budget -= st.pictures.taken(st.had)
+	}
 	st.settle()
 	st.dec.Close()
 	st.text.Close()
@@ -775,7 +818,10 @@ func (st *state) finish(out *pageOut) (whole bool) {
 	}
 	inline := 0
 	for _, ref := range out.images {
-		st.image(part, ref, &inline, out.view)
+		if stopped(st.stop) {
+			return false
+		}
+		st.image(out, ref, &inline)
 	}
 	// The object streams that reading the images used, which the page
 	// is the first to use, are charged with the page's.
@@ -789,7 +835,7 @@ func (st *state) finish(out *pageOut) (whole bool) {
 		clear(st.unsizedDamaged)
 	}
 	warnCuts(part, &st.partCuts)
-	return out.view == nil || !out.view.GaveUp()
+	return !stopped(st.stop) && (out.view == nil || !out.view.GaveUp())
 }
 
 // labelPlaces gives every place on the part of a page the page's label
@@ -898,6 +944,15 @@ func (f *File) readPageInto(out *pageOut, i int, w want, ws *workState) {
 	out.view = v
 }
 
+// workers is how many pages are read at a time, and how many pictures
+// are made beside them.
+func (f *File) workers() int {
+	if f.opts.Workers > 0 {
+		return f.opts.Workers
+	}
+	return runtime.GOMAXPROCS(0)
+}
+
 // each reads the selected pages and calls fn with each in page order,
 // until fn returns false. Several pages are read at a time, and no more
 // than a few are held that fn has not had yet. It returns the error of
@@ -924,16 +979,13 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 	// whatever Options.Spans says.
 	wp.dests = f.describe().dests
 	wp.structure = f.describe().structure
-	workers := f.opts.Workers
-	if workers <= 0 {
-		workers = runtime.GOMAXPROCS(0)
-	}
-	workers = min(workers, pages)
+	workers := min(f.workers(), pages)
 
 	// The page being read is abandoned when the context ends.
 	var stop atomic.Bool
 	var textEnd atomic.Int64
 	wp.stop, wp.textEnd = &stop, &textEnd
+	making := wp.making
 	w := *wp
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -950,7 +1002,9 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			making.page()
 			f.readPageInto(out, f.lo+i, w, &ws)
+			making.leave()
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -978,10 +1032,16 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 	var pool *extract.Pool
 	if f.x == nil {
 		pool = extract.NewPool(max(budget, 0), f.lo)
+		if making != nil {
+			pool.Waits, pool.GoesOn = making.leave, making.page
+		}
 		defer pool.Close()
 		defer context.AfterFunc(ctx, pool.Close)()
 	}
 	texts := extract.NewPool(max(text, 0), f.lo)
+	if making != nil {
+		texts.Waits, texts.GoesOn = making.leave, making.page
+	}
 	defer texts.Close()
 	defer context.AfterFunc(ctx, texts.Close)()
 	jobs := make(chan job)
@@ -998,7 +1058,9 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 			for j := range jobs {
 				w := w
 				w.ticket, w.textTicket = pool.Ticket(j.page), texts.Ticket(j.page)
+				making.page()
 				f.readPageInto(out, j.page, w, &ws)
+				making.leave()
 				out.textTicket = w.textTicket
 				j.out <- *out
 			}
@@ -1112,6 +1174,10 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 			labelPlaces(&out.part, out.label)
 			whole := st.charge(&out.part, out.textCut)
 			out.textTicket.Done()
+			if !st.deliver(&out.part, out.shown) {
+				win.ended = true
+				return false
+			}
 			if !yield(out.part, nil) {
 				stopped = true
 				return false
@@ -1122,10 +1188,13 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 			}
 			return whole
 		}
-		var w want
+		w := want{making: st.making}
 		err := f.each(ctx, &w, st.budget, st.text.Left(), func(out *pageOut) bool {
 			if st.pastText(out, w) {
 				return win.push(out, emit)
+			}
+			if st.making == nil {
+				st.stop = w.stop
 			}
 			keep, cut := st.admit(out, w)
 			if keep {
@@ -1237,6 +1306,7 @@ func (p *Page) read(w want) (pageOut, error) {
 	f.settleFonts(&fonts, &out, w)
 	st := f.newState()
 	st.finish(&out)
+	st.deliver(&out.part, out.shown)
 	out.view.Apply()
 	// Its headings, by the type of this page alone.
 	var s sizes
@@ -1281,6 +1351,8 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	ctx, st := f.begin(ctx)
 	defer st.end()
 	var attachments []attachment
+	// The pictures of the parts, which are made while the pages are read.
+	var shown [][]shownImage
 	spent := false
 	var active actives
 	var external places
@@ -1303,6 +1375,10 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 			cut = out.part.Number
 		}
 		doc.Parts = append(doc.Parts, out.part)
+		if len(out.shown) > 0 {
+			shown = append(shown, make([][]shownImage, len(doc.Parts)-len(shown))...)
+			shown[len(doc.Parts)-1] = out.shown
+		}
 		out.view.Apply()
 		f.note(out)
 		active.addAll(out.active)
@@ -1313,10 +1389,13 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 		attachments = append(attachments, out.attachments...)
 		return whole
 	}
-	var w want
+	w := want{making: st.making}
 	err := f.each(ctx, &w, st.budget, st.text.Left(), func(out *pageOut) bool {
 		if st.pastText(out, w) {
 			return win.push(out, emit)
+		}
+		if st.making == nil {
+			st.stop = w.stop
 		}
 		keep, cut := st.admit(out, w)
 		spent = spent || cut
@@ -1333,6 +1412,12 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 		return nil, err
 	}
 	win.flush(emit)
+	for i, s := range shown {
+		if !st.deliver(&doc.Parts[i], s) {
+			return nil, ctx.Err()
+		}
+	}
+	st.settlePictures() // what is left is for the attached files
 
 	d := f.describe()
 	if !spent && cut == 0 && !f.pagesCut() {
@@ -1375,7 +1460,7 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	}
 	if st.imagesLong > 0 {
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,
-			fmt.Sprintf("images that decode to more than the limit of %d bytes for one stream were not given their data (%d images)", f.f.Limits().MaxStreamBytes, st.imagesLong))
+			fmt.Sprintf("images that decode to more than the limit of %d bytes for one stream were not given their data (%d images)", f.imageStream, st.imagesLong))
 	}
 	if st.outlineCut {
 		doc.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded,

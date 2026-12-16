@@ -288,6 +288,9 @@ func TestCellsTiedTogetherWithoutText(t *testing.T) {
 // product of two things that the page chooses, and each of these held more
 // than 120 MiB. An XPS document goes the same way from the rules on.
 func TestMemoryOfTheSearchForTables(t *testing.T) {
+	if pdftest.RaceEnabled {
+		t.Skip("the memory of one worker, which the race detector changes")
+	}
 	for _, c := range []struct {
 		name string
 		make func() *drawing

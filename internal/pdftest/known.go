@@ -199,6 +199,12 @@ func spawn(t *testing.T, id string, timeout time.Duration, enforce bool) (string
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run="+strings.Join(parts, "/"), "-test.count=1")
 	cmd.Env = append(os.Environ(), isolatedEnv+"="+id, limitEnv+"="+timeout.String(),
 		"TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
+	if RaceEnabled {
+		// A process with the race detector waits a second before it ends,
+		// for goroutines that may be reporting a race. A child has ended
+		// its work by then, and a test can start dozens.
+		cmd.Env = append(cmd.Env, "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=50")
+	}
 	cmd.WaitDelay = time.Second
 	// A runaway child can print without end; keep only the tail.
 	var tail tailBuffer

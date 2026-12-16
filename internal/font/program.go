@@ -64,8 +64,8 @@ func readSimpleProgram(f *file.File, descriptor syntax.Value, decoded *int64) (_
 	switch {
 	case !descriptor.Get("FontFile3").IsNull():
 		stm := f.Resolve(descriptor.Get("FontFile3"))
-		data, err := f.Decode(stm, nil, programLimit(f))
-		*decoded += int64(len(data))
+		data, took, err := f.DecodeCounted(stm, nil, programLimit(f))
+		*decoded += took
 		cut = err == file.ErrTruncated
 		switch {
 		case f.Resolve(stm.Get("Subtype")).IsName("OpenType"):
@@ -77,8 +77,8 @@ func readSimpleProgram(f *file.File, descriptor syntax.Value, decoded *int64) (_
 			p.names, p.standard, p.cff = cffEncoding(data)
 		}
 	case !descriptor.Get("FontFile2").IsNull():
-		data, err := f.Decode(f.Resolve(descriptor.Get("FontFile2")), nil, programLimit(f))
-		*decoded += int64(len(data))
+		data, took, err := f.DecodeCounted(f.Resolve(descriptor.Get("FontFile2")), nil, programLimit(f))
+		*decoded += took
 		cut = err == file.ErrTruncated
 		tables = sfntTables(data)
 	}

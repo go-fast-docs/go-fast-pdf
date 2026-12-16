@@ -234,17 +234,28 @@ func (f *File) Decode(stm syntax.Value, dst []byte, limit int64) ([]byte, error)
 	return f.decode(stm, dst, limit, asStream, 0)
 }
 
+// DecodeCounted is Decode that also says what decoding took (filter), for
+// what is counted against a limit: that is more than the length of the
+// data where the stream has more than one filter, also with an error.
+func (f *File) DecodeCounted(stm syntax.Value, dst []byte, limit int64) (data []byte, took int64, err error) {
+	if limit <= 0 {
+		limit = f.limits.MaxStreamBytes
+	}
+	return f.decodeTo(stm, dst, limit, asStream, 0, nil)
+}
+
 // DecodeAttached is Decode for the stream of an attached file: one that
 // a file specification names in its /EF. In an encrypted file it is
 // decrypted as the file encrypts its attached files (/EFF), which need
 // not be how it encrypts its other streams; Decode decrypts as those.
 // Which of the two a stream is, is decided by how it is reached and not
-// by what the stream says of itself (cipherOf).
-func (f *File) DecodeAttached(stm syntax.Value, dst []byte, limit int64) ([]byte, error) {
+// by what the stream says of itself (cipherOf). took is as for
+// DecodeCounted.
+func (f *File) DecodeAttached(stm syntax.Value, dst []byte, limit int64) (data []byte, took int64, err error) {
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	return f.decode(stm, dst, limit, asAttached, 0)
+	return f.decodeTo(stm, dst, limit, asAttached, 0, nil)
 }
 
 // DecodeMetadata is Decode for the metadata stream of the document: the
@@ -281,23 +292,25 @@ const (
 // chain of filters with a codec of its own: JPEG (DCTDecode), JPEG 2000
 // (JPXDecode), CCITT fax or JBIG2. Those are not decoded here: the data
 // is returned as that codec has it, with the filter's name in codec.
-// codec is empty when the data is the image's samples.
-func (f *File) DecodeImage(stm syntax.Value, dst []byte, limit int64) (data []byte, codec string, err error) {
+// codec is empty when the data is the image's samples. took is as for
+// DecodeCounted.
+func (f *File) DecodeImage(stm syntax.Value, dst []byte, limit int64) (data []byte, codec string, took int64, err error) {
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	data, err = f.decodeTo(stm, dst, limit, asStream, 0, &codec)
-	return data, codec, err
+	data, took, err = f.decodeTo(stm, dst, limit, asStream, 0, &codec)
+	return data, codec, took, err
 }
 
 func (f *File) decode(stm syntax.Value, dst []byte, limit int64, how reached, depth int) ([]byte, error) {
-	return f.decodeTo(stm, dst, limit, how, depth, nil)
+	data, _, err := f.decodeTo(stm, dst, limit, how, depth, nil)
+	return data, err
 }
 
-func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, depth int, codec *string) ([]byte, error) {
+func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, depth int, codec *string) (_ []byte, took int64, _ error) {
 	raw, err := f.rawStream(stm, depth)
 	if err != nil {
-		return dst, err
+		return dst, 0, err
 	}
 	// A stream damaged in its encryption is decrypted as far as it goes;
 	// the error is returned with whatever the filters make of the rest.
@@ -305,11 +318,12 @@ func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, 
 	if how != asWritten && f.enc != nil {
 		kind, err := f.streamCipher(stm, depth, how)
 		if err != nil {
-			return dst, err
+			return dst, 0, err
 		}
+		n := len(raw)
 		raw, damage = f.enc.decrypt(kind, raw, stm.Obj, stm.Gen)
 		if damage != nil && len(raw) == 0 {
-			return dst, damage
+			return dst, int64(n), damage
 		}
 	}
 	return f.filter(stm, raw, dst, limit, depth, codec, damage)
@@ -318,19 +332,26 @@ func (f *File) decodeTo(stm syntax.Value, dst []byte, limit int64, how reached, 
 // DecodeImageBytes is DecodeImage for the data of an inline image: raw,
 // with the filters its dictionary names. It is part of a content stream,
 // decrypted with it, and is not decrypted again.
-func (f *File) DecodeImageBytes(dict syntax.Value, raw, dst []byte, limit int64) (data []byte, codec string, err error) {
+func (f *File) DecodeImageBytes(dict syntax.Value, raw, dst []byte, limit int64) (data []byte, codec string, took int64, err error) {
 	if limit <= 0 {
 		limit = f.limits.MaxStreamBytes
 	}
-	data, err = f.filter(dict, raw, dst, limit, 0, &codec, nil)
-	return data, codec, err
+	data, took, err = f.filter(dict, raw, dst, limit, 0, &codec, nil)
+	return data, codec, took, err
 }
 
 // filter applies the filters that the dictionary of a stream names to
 // its data, raw. damage is an error of decryption, returned when nothing
 // worse happens.
-func (f *File) filter(stm syntax.Value, raw, dst []byte, limit int64, depth int, codec *string, damage error) ([]byte, error) {
-	var err error
+//
+// took is the work: the bytes that each filter put out, or took in where
+// those are more and it was not ended by limit; also where the data ends in
+// an error. Of one filter, or none, that is what the data decodes to; a
+// chain of them can make much of little on the way, and nothing at its end.
+// limit bounds what each of the 8 at most puts out, so took is no more than
+// 8 times the greater of limit and the length of raw. Who gives a small
+// limit for a stream of any length counts the length too (StreamPlace).
+func (f *File) filter(stm syntax.Value, raw, dst []byte, limit int64, depth int, codec *string, damage error) (_ []byte, took int64, err error) {
 	filters := f.resolve(stm.Get("Filter"), depth+1)
 	parms := f.resolve(stm.Get("DecodeParms"), depth+1)
 	var names, parmList []syntax.Value
@@ -342,19 +363,19 @@ func (f *File) filter(stm syntax.Value, raw, dst []byte, limit int64, depth int,
 		names = filters.List
 		parmList = parms.Elems()
 	default:
-		return dst, fmt.Errorf("%w: /Filter is a %s", gofastcore.ErrMalformed, filters.Kind)
+		return dst, 0, fmt.Errorf("%w: /Filter is a %s", gofastcore.ErrMalformed, filters.Kind)
 	}
 	if len(names) == 0 {
 		if int64(len(raw)) > limit {
-			return append(dst, raw[:limit]...), ErrTruncated
+			return append(dst, raw[:limit]...), limit, ErrTruncated
 		}
 		if dst == nil {
-			return raw, damage // no copy: the caller must not modify it
+			return raw, int64(len(raw)), damage // no copy: the caller must not modify it
 		}
-		return append(dst, raw...), damage
+		return append(dst, raw...), int64(len(raw)), damage
 	}
 	if len(names) > 8 {
-		return dst, fmt.Errorf("%w: %d chained filters", gofastcore.ErrMalformed, len(names))
+		return dst, 0, fmt.Errorf("%w: %d chained filters", gofastcore.ErrMalformed, len(names))
 	}
 
 	// Each filter's output is the next one's input. Only the last writes
@@ -396,21 +417,29 @@ func (f *File) filter(stm syntax.Value, raw, dst []byte, limit int64, depth int,
 			// through. In a file that is not encrypted, only the
 			// Identity filter means anything.
 			if n := f.resolve(parm.Get("Name"), depth+1); f.enc == nil && !n.IsNull() && !n.IsName("Identity") {
-				return dst, fmt.Errorf("%w: crypt filter /%s in a file that is not encrypted", gofastcore.ErrUnsupported, n.NameString())
+				return dst, took, fmt.Errorf("%w: crypt filter /%s in a file that is not encrypted", gofastcore.ErrUnsupported, n.NameString())
 			}
 			out = append(out, data...)
 		case "DCTDecode", "DCT", "JPXDecode", "CCITTFaxDecode", "CCF", "JBIG2Decode":
 			if codec == nil || !last {
-				return dst, fmt.Errorf("%w: stream filter /%s", gofastcore.ErrUnsupported, name.NameString())
+				return dst, took, fmt.Errorf("%w: stream filter /%s", gofastcore.ErrUnsupported, name.NameString())
 			}
 			// What the filters before it produced is the codec's input.
 			*codec = name.NameString()
 			if int64(len(data)) > limit {
-				return append(dst, data[:limit]...), ErrTruncated
+				data, damage = data[:limit], ErrTruncated
 			}
-			return append(dst, data...), damage
+			if i == 0 {
+				took = int64(len(data))
+			}
+			return append(dst, data...), took, damage
 		default:
-			return dst, fmt.Errorf("%w: stream filter /%s", gofastcore.ErrUnsupported, name.NameString())
+			return dst, took, fmt.Errorf("%w: stream filter /%s", gofastcore.ErrUnsupported, name.NameString())
+		}
+		if n := int64(len(out) - start); err == ErrTruncated {
+			took += n // how much of its input it read is not known
+		} else {
+			took += max(n, int64(len(data)))
 		}
 		if predict && parm.IsDict() {
 			var perr error
@@ -420,13 +449,13 @@ func (f *File) filter(stm syntax.Value, raw, dst []byte, limit int64, depth int,
 		}
 		if err != nil {
 			if last {
-				return out, err
+				return out, took, err
 			}
-			return dst, err
+			return dst, took, err
 		}
 		data = out
 	}
-	return data, damage
+	return data, took, damage
 }
 
 // filterName returns the full name of a stream filter. The abbreviations
