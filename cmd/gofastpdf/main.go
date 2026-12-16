@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/imagefile"
 	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
 )
 
@@ -99,12 +100,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	password := flags.String("password", "", "the password of an encrypted file")
 	keys := gofastcore.AddKeyFlag(flags)
 	pages := flags.String("pages", "", "the pages to read: 3, 2-5, 4- or -7 (default: all)")
-	images := flags.String("images", "meta", "images: meta (a block for each, with where it is and how large), data (their bytes too) or none")
 	workers := flags.Int("workers", 0, "pages read at a time (default: one per processor)")
 	offPage := flags.Bool("exclude-off-page", false, "leave out the text that is wholly outside the visible box of its page")
 	skipScans := gofastcore.AddSkipScanImagesFlag(flags)
-	spans := flags.Bool("spans", false, "report bold, italic and the like, and links, as spans; with them the names of destinations are anchors")
-	// The flags for the renderers, which every go-fast command has.
+	// The flags that every go-fast command has.
+	gofastcore.AddSpansFlag(flags, "with them the names of destinations are anchors")
+	pictures := imagefile.AddFlags(flags, "")
 	renderFlags := gofastcore.AddRenderFlags(flags)
 	flags.Lookup("stored").Usage += "; a PDF file has macro, custom_property, custom_xml, form_field and after_end"
 	maxBytes := flags.Int64("max-decoded-bytes", 0, "decompressed bytes read from a file and the files embedded in it (0: the default, 1 GiB and 8 times the size of the file; -1: no limit)")
@@ -136,7 +137,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	opts := &gofastcore.Options{Workers: *workers, Password: *password, Keys: keys.Keys(), Spans: *spans}
+	opts := &gofastcore.Options{Workers: *workers, Password: *password, Keys: keys.Keys(), Spans: renderFlags.Spans(*format)}
 	opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxBytes, *maxText
 	render := &gofastcore.RenderOptions{}
 	renderFlags.Apply(render)
@@ -144,16 +145,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "json", "markdown", "text":
 	default:
 		return usage("-format %q: write json, markdown or text", *format)
-	}
-	switch *images {
-	case "none":
-		opts.Images = gofastcore.ImagesNone
-	case "meta":
-		opts.Images = gofastcore.ImagesMeta
-	case "data":
-		opts.Images = gofastcore.ImagesData
-	default:
-		return usage("-images %q: write none, meta or data", *images)
 	}
 	if *pages != "" {
 		r, err := pageRange(*pages)
@@ -168,6 +159,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *workers < 0 {
 		return usage("-workers %d: not a number of workers", *workers)
 	}
+
+	mode, saver, err := pictures.Output(imagefile.Target{Format: *format, File: *output}, renderFlags)
+	if err != nil {
+		return usage("%v", err)
+	}
+	opts.Images = mode
 
 	// The inputs: files as given, and of directories the files named as
 	// those of the formats that are read.
@@ -235,6 +232,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fctx, timed := startFile(ctx, *timeout)
 		doc, err := extractor.ExtractFile(fctx, path, opts)
 		err = timed(err)
+		if err == nil {
+			err = saver.Save(doc, "")
+		}
 		if err != nil {
 			failed(path, err)
 			continue

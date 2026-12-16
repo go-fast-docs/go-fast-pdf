@@ -63,7 +63,7 @@ changed, beyond that:
 
 ## JSON
 
-The JSON form is that of the shared model, `schema_version` `"0.4"`; the README shows an example. A
+The JSON form is that of the shared model, `schema_version` `"0.5"`; the README shows an example. A
 decoder for it is `encoding/json` into `gofastcore.Document`.
 
 ## Minimum Go version

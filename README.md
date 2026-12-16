@@ -91,6 +91,9 @@ gofastpdf --pages 10-20 --workers 8 --images none document.pdf
 # With the data of the images
 gofastpdf --images data document.pdf
 
+# As Markdown that links to the pictures, which are saved to the folder document.images
+gofastpdf --format markdown --images files -o document.md document.pdf
+
 # The same, but for scanned pages that hold at least 200 characters of text under their pictures
 gofastpdf --images data --skip-scan-images 200 document.pdf
 
@@ -109,8 +112,11 @@ gofastpdf --exclude-display=hidden --format text document.pdf
 # Text that is wholly outside the visible box of its page left out, of JSON too
 gofastpdf --exclude-off-page document.pdf
 
-# Bold, italic and links as spans, and the names of destinations as anchors
+# Bold, italic and links as spans, and the names of destinations as anchors (Markdown has them by default)
 gofastpdf --spans document.pdf
+
+# Markdown of the text alone, with no bold, italic or links
+gofastpdf --spans=false --format markdown document.pdf
 
 # Text with the running headers and footers, the scripts and the stored part,
 # and a line before each page saying which it is
@@ -122,6 +128,8 @@ gofastpdf --stored=macro --format text document.pdf
 
 The flags for Markdown and text are those of every go-fast command: `--furniture`, `--stored[=kinds]`,
 `--part-markers`, `--loc-markers` (a line before each block giving its place, as the JSON's `loc` has it),
+`--emphasis` (on by default, in Markdown only: bold, italic, struck out, code, superscript and subscript text is written
+as such, and the characters of the text that would be read as markup within a line are escaped; `--emphasis=false` leaves both out and keeps the links),
 `--exclude-display[=reasons]`, and `--children` (on by default: a line naming each attached file;
 `--children=false` leaves them out; `--children=separate` writes each attached file, in every format, as a
 document of its own after its PDF, with its `source.origin`, and JSON one line per document). The command
@@ -131,6 +139,13 @@ error naming them (`file.pdf: warnings: limit.exceeded; part of the file was cut
 raise -max-text-bytes to read more of it`, go-fast-core's `Document.Remarks`, as in every
 go-fast command; `--quiet` leaves that out); a file that cannot be read is reported there and makes the
 exit status 1.
+
+`--spans` reports bold, italic and the like, and links, as spans; it is on for Markdown, which writes them,
+unless `--spans=false` is given. `--images files` saves the pictures to files, which Markdown and JSON (`src`)
+link to: in the folder `--images-dir` names, which stands for `--images files`, or beside the output,
+`report.images` for `-o report.md`. A picture has one file, named after its bytes, and nothing in the folder
+is ever replaced (go-fast-core's README, Images). A picture with no file, as without this option or one whose data
+this library does not give, is the comment `<!-- image -->` in Markdown, with its alternative text on the next line.
 
 `--timeout` is the longest one file may take, with the files embedded in it (a duration such as `10s`;
 30s by default, `0` for no limit): one that takes longer fails with a line that names it and the limit,
@@ -489,7 +504,7 @@ which every go-fast library that reads packages shares.
 
 ```json
 {
-  "schema_version": "0.4",
+  "schema_version": "0.5",
   "source": {"format": "pdf", "name": "manual.pdf", "mime": "application/pdf", "size": 48213},
   "metadata": {"title": "Technical Manual", "authors": ["A. Writer"], "extra": {"producer": "..."}},
   "outline": [{"title": "Introduction", "level": 1, "part": 1, "y": 72}],
