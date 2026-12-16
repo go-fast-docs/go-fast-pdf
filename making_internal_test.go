@@ -119,7 +119,11 @@ func TestPicturesSameForAnyWorkers(t *testing.T) {
 		return string(js), string(ps) + last
 	}
 	cut := map[string]bool{}
-	for _, limit := range []int64{0, 2_000, 60_000, 200_000, 500_000, 700_000, 900_000, 1_100_000, 1_300_000, 1_600_000, 2_000_000, 2_600_000, 3_500_000} {
+	limits, again := []int64{0, 2_000, 60_000, 200_000, 500_000, 700_000, 900_000, 1_100_000, 1_300_000, 1_600_000, 2_000_000, 2_600_000, 3_500_000}, 2
+	if pdftest.RaceEnabled {
+		limits, again = []int64{0, 2_000, 200_000, 900_000, 2_000_000}, 1
+	}
+	for _, limit := range limits {
 		doc, parts := read(1, limit)
 		for _, code := range []string{warnImageAsStored, boundPictures.Message(1, 0)[:40], "what follows page", "the data of some images is not included"} {
 			if strings.Contains(doc, code) {
@@ -127,7 +131,7 @@ func TestPicturesSameForAnyWorkers(t *testing.T) {
 			}
 		}
 		for _, workers := range []int{2, 5, 16} {
-			for range 2 {
+			for range again {
 				if d, p := read(workers, limit); d != doc || p != parts {
 					t.Errorf("limit %d: %d workers give another document than one", limit, workers)
 				}

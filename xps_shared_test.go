@@ -10,6 +10,7 @@ import (
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 	"github.com/go-fast-docs/go-fast-pdf/internal/xpstest"
 )
 
@@ -57,7 +58,7 @@ func sharedFontsXPS(fontBytes, propsBytes int) []byte {
 // that moment (as was found on ms-XPS_1_0.xps of the corpus).
 func TestXPSSharedFontsWorkers(t *testing.T) {
 	runs := 50
-	if testing.Short() {
+	if testing.Short() || pdftest.RaceEnabled {
 		runs = 10
 	}
 	for _, c := range []struct {

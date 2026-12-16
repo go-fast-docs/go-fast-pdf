@@ -118,9 +118,13 @@ func TestPicturesCostNoPage(t *testing.T) {
 			}
 			data := d.bytes()
 			given := map[int]bool{}
-			for _, limit := range []int64{4_500, 9_000, 20_000, 70_000, 200_000, 600_000, 1_500_000, 0} {
+			limits, with := []int64{4_500, 9_000, 20_000, 70_000, 200_000, 600_000, 1_500_000, 0}, []int{1, 2, 7}
+			if pdftest.RaceEnabled {
+				limits, with = []int64{9_000, 200_000, 0}, []int{1, 7}
+			}
+			for _, limit := range limits {
 				want := ""
-				for _, workers := range []int{1, 2, 7} {
+				for _, workers := range with {
 					opts := &gofastcore.Options{Images: gofastcore.ImagesData, Workers: workers, Limits: gofastcore.Limits{MaxDecodedBytes: limit}}
 					doc := mustExtract(t, data, opts)
 					if lost := textLost(doc.Parts, pages); lost != "" {
@@ -151,7 +155,7 @@ func TestPicturesCostNoPage(t *testing.T) {
 					}
 				}
 			}
-			if !given[pages] || len(given) < 3 {
+			if !given[pages] || len(given) < 3 && !pdftest.RaceEnabled {
 				t.Errorf("the data of so many pictures was given, by the limits: %v", given)
 			}
 		})
@@ -305,7 +309,11 @@ func TestDataHandedOn(t *testing.T) {
 	seen := map[int]bool{}
 	for _, limit := range []int64{130_000, 145_000, 200_000, 300_000, 1_000_000} {
 		want := ""
-		for _, workers := range []int{1, 2, 3, 12, 12, 12} {
+		with := []int{1, 2, 3, 12, 12, 12}
+		if pdftest.RaceEnabled {
+			with = []int{1, 3, 12}
+		}
+		for _, workers := range with {
 			opts := &gofastcore.Options{Images: gofastcore.ImagesData, Workers: workers, Limits: gofastcore.Limits{MaxDecodedBytes: limit}}
 			doc := mustExtract(t, data, opts)
 			if lost := textLost(doc.Parts, pages); lost != "" && !strings.HasPrefix(lost, "page 3 does not") {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 )
 
 // shape is a file as ordinary programs write a long document: its
@@ -284,6 +285,9 @@ func TestLongDocumentsAreReadWhole(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			data := s.write()
 			for _, workers := range []int{1, 4} {
+				if workers == 1 && pdftest.RaceEnabled {
+					continue
+				}
 				doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Workers: workers, Spans: true, Child: child})
 				if err != nil {
 					t.Fatal(err)

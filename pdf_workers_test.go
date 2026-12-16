@@ -72,7 +72,7 @@ func sharedStreamsPDF(pages, pad int) []byte {
 // document adds nothing to it.
 func TestPDFSharedObjectStreamsWorkers(t *testing.T) {
 	runs := 50
-	if testing.Short() {
+	if testing.Short() || pdftest.RaceEnabled {
 		runs = 10
 	}
 	const pages, pad = 24, 64 << 10

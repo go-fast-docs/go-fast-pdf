@@ -124,7 +124,11 @@ func TestFinerMaskRoom(t *testing.T) {
 		data := synthDoc{Objects: c.objects, Pages: []synthPage{{Content: "q " + positions[4].cm + " cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"}}}.bytes()
 		const coarse, fine = picW * picH, fineW * fineH
 		seen := map[string]bool{}
-		for limit := int64(1000); limit < fine; limit += 300 {
+		step := int64(300)
+		if pdftest.RaceEnabled {
+			step = 2100
+		}
+		for limit := int64(1000); limit < fine; limit += step {
 			doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: limit}})
 			im, p := onlyImage(t, doc), &doc.Parts[0]
 			msg, limited := asStoredMessage(p), p.Has(gofastcore.WarnLimitExceeded)

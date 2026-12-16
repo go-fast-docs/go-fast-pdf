@@ -10,6 +10,7 @@ import (
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	gofastpdf "github.com/go-fast-docs/go-fast-pdf"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 	"github.com/go-fast-docs/go-fast-pdf/internal/xps"
 	"github.com/go-fast-docs/go-fast-pdf/internal/xpstest"
 )
@@ -78,7 +79,7 @@ func fallbackXPS() []byte {
 // xps.font_unreadable.
 func TestXPSFontCaps(t *testing.T) {
 	runs := 50
-	if testing.Short() {
+	if testing.Short() || pdftest.RaceEnabled {
 		runs = 10
 	}
 	parts := func(fonts, pad int) (func(int) string, func(*xpstest.Package)) {

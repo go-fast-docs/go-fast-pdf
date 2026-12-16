@@ -127,6 +127,9 @@ func maskedPictures(n, side int, whole bool) []byte {
 // and large pictures were refused at the default limits. Pictures that share
 // one mask take no more than the limit together, sound or not.
 func TestPicturesWithProgressiveMask(t *testing.T) {
+	if pdftest.RaceEnabled {
+		t.Skip("what one worker allocates and decodes")
+	}
 	const side = 1000
 	// given is how many of the pictures of a file have data, where the limit
 	// allows them so many bytes a pixel, and made is what was allocated.

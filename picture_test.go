@@ -414,6 +414,10 @@ func TestPictureAsShown(t *testing.T) {
 			}
 			return color.NRGBA{255, 255, 255, 255}
 		}})
+	rotates := []int{0, 90, 180, 270}
+	if pdftest.RaceEnabled {
+		rotates = rotates[:1] // one worker, and all eight positions
+	}
 	for _, c := range cases {
 		w, h := picW, picH
 		if c.name == "CCITT fax" {
@@ -424,7 +428,7 @@ func TestPictureAsShown(t *testing.T) {
 		}
 		t.Run(c.name, func(t *testing.T) {
 			ids := map[string]string{}
-			for _, rotate := range []int{0, 90, 180, 270} {
+			for _, rotate := range rotates {
 				for _, p := range positions {
 					t.Run(fmt.Sprintf("%s on a page turned by %d", p.name, rotate), func(t *testing.T) {
 						data := synthDoc{Objects: c.objects, Pages: []synthPage{{Content: "q " + p.cm + " cm /Im1 Do Q",

@@ -120,7 +120,16 @@ func TestPicturesPastTheCut(t *testing.T) {
 		return fmt.Sprint(len(d.Parts), s)
 	}
 	cuts, ends := 0, 0
-	for limit := int64(20_000); limit < 600_000; limit = limit * 6 / 5 {
+	// Under the race detector, every third limit, and each read once with
+	// each number of workers.
+	step, again := 1, 2
+	if pdftest.RaceEnabled {
+		step, again = 3, 1
+	}
+	for i, limit := 0, int64(20_000); limit < 600_000; i, limit = i+1, limit*6/5 {
+		if i%step != 0 {
+			continue
+		}
 		_, _, _, plain := readings(t, data, gofastcore.ImagesMeta, 1, limit)
 		whole, parts, embedded, doc := readings(t, data, gofastcore.ImagesData, 1, limit)
 		if text(doc) != text(plain) {
@@ -133,7 +142,7 @@ func TestPicturesPastTheCut(t *testing.T) {
 			ends++
 		}
 		for _, workers := range []int{2, 3, 6} {
-			for range 2 {
+			for range again {
 				w, p, e, d := readings(t, data, gofastcore.ImagesData, workers, limit)
 				if text(d) != text(doc) {
 					t.Errorf("limit %d: with %d workers the text is %q, want %q", limit, workers, text(d), text(doc))
@@ -149,7 +158,7 @@ func TestPicturesPastTheCut(t *testing.T) {
 			}
 		}
 	}
-	if cuts < 5 || ends < 5 {
+	if cuts < 5/step || ends < 5/step {
 		t.Errorf("%d limits cut the pictures, %d the pages", cuts, ends)
 	}
 }
@@ -160,7 +169,11 @@ func TestDamagedPicturesForAnyWorkers(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	base := [][]byte{picturesInStreams(5), picturesInStreams(2)}
 	read, cuts := 0, 0
-	for i := range 100 {
+	docs := 100
+	if pdftest.RaceEnabled {
+		docs = 20
+	}
+	for i := range docs {
 		data := append([]byte{}, base[i%2]...)
 		for range 1 + r.IntN(6) {
 			at := r.IntN(len(data))
@@ -189,7 +202,7 @@ func TestDamagedPicturesForAnyWorkers(t *testing.T) {
 			}
 		}
 	}
-	if read < 70 || cuts < 30 {
+	if read < docs*7/10 || cuts < docs*3/10 {
 		t.Errorf("%d documents read, the pictures of %d cut", read, cuts)
 	}
 }

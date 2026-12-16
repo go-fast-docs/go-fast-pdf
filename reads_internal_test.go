@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
 
@@ -182,6 +183,9 @@ func TestContentMapGivenUpIsNotKept(t *testing.T) {
 // with their strings: 100 objects of one string of 1 MB, in a file of 3
 // KB, held 100 MB.
 func TestObjectsHeldByAnOpenFileAreBounded(t *testing.T) {
+	if pdftest.RaceEnabled {
+		t.Skip("the memory of one worker, which the race detector changes")
+	}
 	const n, long = 60, 1 << 20
 	objects := make([]string, n)
 	var annots strings.Builder
