@@ -46,6 +46,9 @@ func (b *builder) spansOf(res *Result, final []int32) {
 			raw := b.text[ln.tlo:ln.thi]
 			atoms = b.atoms(atoms[:0], ln)
 			b.eachWord(raw, atoms, ln, func(i, j int, box gofastcore.Rect, style gofastcore.Style) {
+				if b.stopped() {
+					return
+				}
 				var start, n int
 				if w := raw[i:j]; printableASCII(w) {
 					// Cleaning leaves it as it is.
@@ -58,6 +61,9 @@ func (b *builder) spansOf(res *Result, final []int32) {
 					return
 				}
 				w := placed{start: start, end: start + n, style: style}
+				if len(b.opts.Links) > 0 {
+					b.stats.LinkWords++
+				}
 			links:
 				for _, l := range b.opts.Links {
 					for _, r := range l.Boxes {

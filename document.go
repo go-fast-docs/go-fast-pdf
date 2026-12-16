@@ -334,7 +334,7 @@ func plainASCII(data []byte) bool {
 // cleanText makes a string from outside the pages fit the shared
 // model's text rules: no control characters but line breaks and tabs.
 // A carriage return is a line break; a vertical tab, a form feed and
-// U+0085 are white space, as on a page, and become a space. Any other
+// U+0085 are white space and become a space. Any other
 // control character (U+0000 to U+001F, U+007F to U+009F) has no meaning
 // as text and is removed, zero bytes at the end, which C programs leave
 // there, among them; rm, which may be nil, counts them. Bytes that are

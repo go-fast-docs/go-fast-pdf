@@ -160,6 +160,7 @@ type core struct {
 	// while the file is opened, and read after that.
 	xrefStms []int64
 	stms     objStmCache
+	bigTurn  bigTurn
 	// left is what is left of Limits.MaxDecodedBytes (charge). chargeMu
 	// is held while the file is charged for object streams and while
 	// what views read is done to it (Apply).
@@ -213,6 +214,9 @@ type objCache struct {
 	// pinned is the estimated size of the objects kept for the rest of
 	// the reading (keepAfter): pinTimes times ObjCacheBytes at most.
 	pinned atomic.Int64
+	// lastBig is the big object parsed last (parse). It is not weighed
+	// with the others: it is one object, and the next one takes its place.
+	lastBig atomic.Pointer[bigObject]
 	// kept is the estimated size of what objs holds, and letGo is set
 	// while it is being emptied. filled are the numbers of the objects
 	// held, so that emptying it clears those and not every slot of a
@@ -1333,9 +1337,7 @@ func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num
 		return syntax.Value{}, 0, faults{}, pos, 0, fmt.Errorf("offset %d holds object %d, not %d", offset, num, want)
 	}
 	keyword = pos - 3
-	p.Limit(f.maxElems())
-	p.Skipped, p.Unclosed = 0, false
-	v, err := p.Object()
+	v, err := f.parse(&p, bigKey{at: pos, end: end})
 	found, pos = faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed}, p.Pos()
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
 		found.empty = true

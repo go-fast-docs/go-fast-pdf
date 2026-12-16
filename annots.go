@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -161,12 +162,18 @@ func (pa *pageAnnots) readLinks() {
 // the annotations the element refers to), else a link whose box covers
 // the image by the rule that makes a word the text of a link (the most
 // of it, of several); "" for none.
-func (pa *pageAnnots) imageHref(box gofastcore.Rect, objs []int64) string {
+func (pa *pageAnnots) imageHref(box gofastcore.Rect, objs []int64, stop *atomic.Bool) string {
 	if pa == nil {
 		return ""
 	}
 	pa.readLinks()
 	for _, obj := range objs {
+		if panicHook != nil {
+			panicHook("link")
+		}
+		if stopped(stop) {
+			return "" // the page is thrown away
+		}
 		for i, o := range pa.linkObjs {
 			if o == obj && obj != 0 {
 				return pa.links[i].Href

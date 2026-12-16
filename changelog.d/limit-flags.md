@@ -1,0 +1,2 @@
+- **`gofastpdf --max-decoded-bytes` and `--max-text-bytes`** set `Limits.MaxDecodedBytes` and `Limits.MaxTextBytes`, as in the other go-fast commands (`0`: the default, `-1`: no limit). The command had no way to raise either, so a document cut by one could be read whole only through the library.
+  - New `TestLimitFlags`; it failed before the change.

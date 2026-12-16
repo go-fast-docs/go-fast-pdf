@@ -1,6 +1,8 @@
 package gofastpdf
 
 import (
+	"context"
+
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 
@@ -128,9 +130,12 @@ func (d *destinations) readNamed() {
 
 // nameAnchors gives the blocks of a part the names of the destinations
 // on it.
-func nameAnchors(part *gofastcore.Part, names []named) {
+//
+// Each name is compared with every block, and ctx is looked at for each. It
+// reports false when ctx ended that: the part is then not whole.
+func nameAnchors(ctx context.Context, part *gofastcore.Part, names []named) bool {
 	if len(names) == 0 {
-		return
+		return true
 	}
 	type pick struct {
 		name int
@@ -138,6 +143,12 @@ func nameAnchors(part *gofastcore.Part, names []named) {
 	}
 	var won []pick // by block; name is one more than the index of the name
 	for n := range names {
+		if panicHook != nil {
+			panicHook("name")
+		}
+		if ctx.Err() != nil {
+			return false
+		}
 		at := &names[n]
 		k, dist, inside := -1, 0.0, false
 		for i := range part.Blocks {
@@ -174,4 +185,5 @@ func nameAnchors(part *gofastcore.Part, names []named) {
 			part.Blocks[i].Loc.Anchor = names[w.name-1].name
 		}
 	}
+	return true
 }

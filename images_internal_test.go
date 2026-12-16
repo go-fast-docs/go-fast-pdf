@@ -47,6 +47,7 @@ func FuzzImageData(f *testing.F) {
 		{"/Width 2 /Height 1 /ColorSpace [/Separation /S /DeviceGray 2 0 R] /BitsPerComponent 8", "\x00\xFF", "/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [3] /BitsPerSample 8", "\x00\x80\xFF"},
 		{"/Width 16 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 16 >>", "\x26\xA0\x00\x10\x01", "", ""},
 		{"/Width 16 /Height 4 /ImageMask true /Filter /CCITTFaxDecode /DecodeParms << /K 2 /EncodedByteAlign true /BlackIs1 true >>", "\x00\x1B\x59\x80", "", ""},
+		{"/Width 36 /Height 433333 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 >>", "\xFF\xFF\xFF", "", ""}, // its samples fit the limit, its pixels would not
 		{"/Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 2 0 R", "0123456789abcdef", img + "/Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode", "\xFF\xD8\xFF\xC0\x00\x0B\x08\xFF\xFF\xFF\xFF\x01\x01\x11\x00"},
 	} {
 		f.Add(s[0], []byte(s[1]), s[2], []byte(s[3]))
@@ -101,7 +102,9 @@ func byPixel(t *testing.T, fl *file.File, xobj syntax.Value, kind imageKind, lim
 	t.Helper()
 	pixelByPixel = true
 	defer func() { pixelByPixel = false }()
-	out, _, err := testData(fl, imageSrc{v: xobj}, kind, limit)
+	// It makes a byte of each pixel, up to eight for one of the samples
+	// that are counted by their rows (pixelBytes).
+	out, _, err := testData(fl, imageSrc{v: xobj}, kind, 16*limit)
 	if err != nil {
 		t.Fatalf("a sample at a time: %v", err)
 	}

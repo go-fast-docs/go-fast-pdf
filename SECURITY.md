@@ -75,7 +75,8 @@ The library
     An object is parsed four times at most, however often the pages read it, while what is kept for good fits:
     what is kept of the objects read is let go when it passes `ObjectCacheBytes`, and an object parsed for the
     fourth time is kept from then on, up to four times `ObjectCacheBytes` (16 MiB by default). An object weighs
-    the bytes of its names and strings and 64 bytes for each of its values, at any depth.
+    the bytes of its names and strings and 64 bytes for each of its values, at any depth. The first 65,536
+    values of an object that has more are parsed twice, and counted once here.
 
   An object found by scanning is parsed no further than the next object, unless it is not closed there and
   closes further on as an object does (a string can hold what reads as the header of an object): it is then
@@ -98,11 +99,13 @@ The library
   The header of an object is looked for in the first 4 KiB where the cross-reference data leads to, white space
   and comments included; an object whose header ends further on is found by scanning.
 
-  **Three costs are of time only, are not bounded by the library, and are ended by the deadline of the caller. A
+  **Four costs are of time only, are not bounded by the library, and are ended by the deadline of the caller. A
   service that reads untrusted files must set one**, on the context of `Extract`, `ExtractFile`, `Document` or
   `Parts`:
-  - An object that many pages name and that does not fit what is kept is parsed for each of them. 400 pages and one
-    object of 300,000 values, a file of 5 KB, take 6.2 seconds.
+  - Objects that many pages name and that do not fit what is kept are parsed again and again. Of those with
+    more than 65,536 values the last one parsed is kept too, so one of them costs little (400 pages and one
+    object of 300,000 values, a file of 7 KB: 0.13 seconds, where it took 6), and two in turn do not: 200 pages
+    that each name two objects of 1,048,576 values, a file of 12 KB, take 20 seconds with one worker.
   - Objects named in turn from object streams that are not kept together (`ObjectStreamCacheBytes`) have a
     stream decoded for each, and an object of a stream that is never closed is parsed to the end of the stream.
     400 objects in turn from two streams of 36 MiB, a file of 154 KB, take 5.9 seconds; a page that names 600
@@ -111,21 +114,44 @@ The library
     An outline of 100 entries onto a node of 50,000 names whose destinations are written `/XYZ 40 700 0`, a
     file of 918 KB, takes 1.7 seconds. The same node with destinations written `/Fit` fits, and takes 0.06
     seconds, as 20,000 entries onto a node of 20,000 names do (0.05).
+  - Each word of a page is compared with each box of its links, with `Spans`, and each picture also
+    without it: a page of 32,768 cells and as many links, a file of 322 KB, takes 2.9 seconds, and 4,000
+    pictures drawn on a page that names one link of 64 boxes 4,000 times, a file of 1,266 bytes, 2.2. The context
+    is looked at for each word and each picture. No list of what lies over what is kept: it took 16 bytes for
+    each cell and link that lie over one another, 288 MiB for a file of 1 KB.
 
-  With a deadline of 100 ms each of these files is given up within 120 ms, and so is every other that was made to
-  test this, within 220 ms. One object, and one stream, is read to its end before the context is looked at again.
+  With a deadline of 100 ms each of these files is given up within 160 ms, and so is every other that was made to
+  test this, within 220 ms, but for the largest objects and the largest pages. One object, and
+  one stream, is read to its end before the context is looked at again: with an object of 8.4 million values that is after 0.6 seconds.
+  The search for tables looks at the context too, once in 32,768 steps. Without a deadline its time grows with the
+  square of the columns, with the cube where level rules are drawn between the rows, and for tables drawn with
+  upright rules with the square of the rows: 8 rows of 60,000 columns, a file of 31 KB, take 39 seconds, 8 rows of
+  2,000 columns with a rule under each, 1.8 KB, 12.8, and 100,000 rows of text in 3 columns between two rules, 21
+  KB, 50. So does the choice of the block that a named destination is at, with `Spans` (120,000 names and 60,000
+  pictures on one page, 318 KB: 12 seconds), and of the link of a picture in a `Link` element (500,000 annotations
+  in the element and 60,000 links on the page, 7 KB: 6 seconds). With a deadline of 1 second each of these files is
+  given up within 0.2 seconds of it. What is done once for each piece of text of a page does not look at it: a page
+  with 500,000 of them, about the most that are read, was given up 0.34 seconds after it.
+
   What describes a document (its outline, destinations, form fields and the like) is read once for a `File`: a
   caller that waits while another goroutine reads it is not stopped by its own deadline until that reading ends,
   so each caller of a `File` that is shared needs a deadline.
-- **bounds its memory** by the limits below, with one exception. Each is a number that a caller can lower. The
-  objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings: a file
+- **parses one object of more than 65,536 values at a time**, however many pages are read side by side. Each page
+  had one of its own, so that a file of 5 KB took more than 2 GB with 8 workers, and a deadline ended it only
+  after that. What remains is the cost of one such object: one of 8.4 million values, a file of 35 KB, takes about 2
+  GB at the peak, with 1 worker or with 24. An object has at most `MaxDecodedBytes` divided by 64 bytes of
+  values, 16.8 million by default, which would take about 4 GB (not measured: twice the one above). A service
+  that reads files from strangers sets `MaxDecodedBytes` lower: at 64 MiB an object has 1 million values at most.
+- **bounds its memory** by the limits below, with two exceptions. Each is a number that a caller can lower. The
+  objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings, and the one of more than
+  65,536 values parsed last is kept beside them until the next one takes its place or the file is closed: a file
   of 3.3 KB, 100 objects that lead to one string of 1 MiB, holds 1.1 MiB after it is read once, and 19 MiB
-  after six readings. The exception is a name tree that is not in order, or does not have a name that is
+  after six readings. One exception is a name tree that is not in order, or does not have a name that is
   looked for: it is read whole, once, and the destinations in it are kept as the file gives them, outside these
   limits. 60 nodes that open in front of one
   array of 30,000 numbers, a file of 1.2 KB, take about 160 MiB at the peak, and 90 MiB are held for as long as the
-  file is open. A caller that reads untrusted files should bound the
-  memory of the process from outside.
+  file is open. The other is the search for tables: on a page of very many columns and rows it can take more
+  memory than the limits say. A caller that reads untrusted files should bound the memory of the process from outside.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 
 It does **not**
@@ -150,13 +176,24 @@ that the limits bound, but for the names above. A service should set
 `MaxInputBytes` to what it is willing to hold, pass a context with a deadline, and bound the number of files
 it reads at once.
 
+Two defaults grow with the size of the file, so that a large file that is full of text or of pictures is read
+whole: `MaxDecodedBytes`, 1 GiB and 8 times its bytes, and `MaxTextBytes`, 256 MiB and 8 times its bytes. A
+hostile file gains by it too: one of 100 MB may have 1.87 GB (1.75 GiB) decoded, where it was 1.07 GB (1 GiB). The
+dearest content tried, pages of text in tables with ruled lines, all drawn from one stream of 39 KB, takes
+1.37, 2.74 and 5.14 seconds of processor time for 32, 64 and 128 MiB decoded, so about 70 seconds for 1.87 GB if it goes
+on so (about 40 for 1 GiB), shared by the cores. The dearest pictures tried, CCITT fax 8 pixels wide that
+changes colour at every pixel, take 33 seconds for 1 GiB, with `ImagesData` alone, and the cores do not share it. The PNG data made of the pictures is
+held in the document and can be somewhat more than the limit: pictures 8 pixels wide of 1 bit, filled with noise,
+hold 82 MB under a limit of 64 MiB. A service that reads files from strangers sets both limits
+itself, beside the deadline.
+
 Limits of `gofastcore.Limits`, set through `Options.Limits`:
 
 | Limit | Default | What happens at the limit |
 |---|---|---|
 | `MaxInputBytes` | 1 GiB | `ErrLimitExceeded`, before the input is read |
-| `MaxDecodedBytes` | 1 GiB | The document ends before the page that would pass it, with `limit.exceeded`. Counted in page order: the content of each page and what it draws, each font's CMaps and program once, with the first page that uses it, each object stream whole and once, with the first page that uses it (or, read for no page, when it is first used: one that does not fit what is left then is not read), and 280 bytes for each page of the page tree. One page decodes no more than 512 MiB, nor more than the limit, and the pages read side by side no more than what is left of it together. The first page of a document that is not attached to another is read as far as the limit goes, with `limit.exceeded` on it, rather than leave the document with no part. A content stream that the limit cuts is read up to the cut, and the warning gives the bytes read; a font that decodes nothing when it is loaded (one of the standard 14 with no program, or one whose program is read only where its text needs it) takes no room and is still used, while one that decodes anything is not loaded once the page has used its limit, and neither its text nor any after it is read |
-| `MaxTextBytes` | 256 MiB | The titles of the outline, the names of the parts, and for every block its text and 128 bytes are counted. The page that reaches the limit is cut before the block that does not fit, with `limit.exceeded`; nothing after it is read and attached files are listed only. The pages after it that were already being read add nothing, neither warnings nor attached files. Before a page is laid out, its text with 128 bytes for each piece of it is held to the limit: a page that passes it is cut there, with `limit.exceeded`, and ends the document. The pages read side by side hold no more of such text together than the limit, besides the first of them |
+| `MaxDecodedBytes` | 1 GiB and 8 times the size of the file | The document ends before the page that would pass it, with `limit.exceeded`. Counted in page order: the content of each page and what it draws, each font's CMaps and program once, with the first page that uses it, each object stream whole and once, with the first page that uses it (or, read for no page, when it is first used: one that does not fit what is left then is not read), and 280 bytes for each page of the page tree. One page decodes no more than 512 MiB, nor more than the limit, and the pages read side by side no more than what is left of it together. The first page of a document that is not attached to another is read as far as the limit goes, with `limit.exceeded` on it, rather than leave the document with no part. A content stream that the limit cuts is read up to the cut, and the warning gives the bytes read; a font that decodes nothing when it is loaded (one of the standard 14 with no program, or one whose program is read only where its text needs it) takes no room and is still used, while one that decodes anything is not loaded once the page has used its limit, and neither its text nor any after it is read |
+| `MaxTextBytes` | 256 MiB and 8 times the size of the file | The titles of the outline, the names of the parts, and for every block its text and 128 bytes are counted, with 48 bytes for each row of a table, 16 for each cell and 24 for each cell that is a link. The page that reaches the limit is cut before the block that does not fit, with `limit.exceeded`; nothing after it is read and attached files are listed only. The pages after it that were already being read add nothing, neither warnings nor attached files. Before a page is laid out, its text with 128 bytes for each piece of it is held to the limit: a page that passes it is cut there, with `limit.exceeded`, and ends the document. The pages read side by side hold no more of such text together than the limit, besides the first of them |
 | `MaxParts` | none | The first pages of the range are returned, with `limit.exceeded` |
 | `MaxDepth` | 4 | Attached files further down are listed and not extracted |
 
@@ -187,7 +224,7 @@ Bounds that are fixed:
 | Tiling patterns whose cell is read for its images, on one page | 256 |
 | Rules of tables recorded on one page | 65,536; 16,384 for one path. Past 131,072 path operators, or 32,768 segments along an axis, a page's paths are not followed further |
 | Work of finding the grids of rules on one page | 262,144 comparisons; 16,384 cells for one grid |
-| Pixels of an image whose data is handed on | 268,435,456; its pixels, at one byte each for gray or a table of colours and four with a mask or in colour, count against `MaxDecodedBytes` |
+| Pixels of an image whose data is handed on | 268,435,456. Against `MaxDecodedBytes` count its samples, each row rounded up to a byte, and the pixels made of them: none for samples handed on as they are (a stencil, gray of up to 4 bits, a table of colours of up to 8: a black-and-white page of 300 dpi takes about 1 MB), one byte each for other gray and for one ink, four with a mask, in colour, or for a table of colours or an ink of 16 bits. The pictures of a page take theirs before the pages after it are read, so a document that meets the limit may end sooner with its pictures than without |
 | Width of a row of CCITT fax data | 1,048,576 pixels |
 | Functions of the colour spaces of images (Separation, DeviceN) | Each function object is read once for a reading of a document, and no deeper than 8 functions within functions; 1,024 functions stitched by one, 32 in an array; 4,194,304 values read from their dictionaries over the document. A sampled function has at most 4,194,304 samples and 12 inputs; a calculator program 1 MiB and 65,536 operators, a stack of 100. Samples and programs count against `MaxDecodedBytes`, and 64 MiB of them are kept for the functions referred to again |
 | Work of those functions | 268,435,456 operations over one image, 1,073,741,824 over a reading of a document; the colour of each sample, or of each set of samples among the last 4,096, is made once. An image past it is not delivered, with `limit.exceeded` |
@@ -233,10 +270,12 @@ handed on: at most three for each worker, each of at most 16 MiB of text.
 **Blocks count as text.** A block takes memory beyond its text: its place, its kind, and for an image
 its size and identifier. A file can draw one small image a hundred thousand times on every page with a
 few bytes of content for each. So every block takes 128 bytes from `MaxTextBytes` beyond its text, about
-what a block takes written down (the documents of 3,150 real files write 157 bytes a block). At the
-default of 256 MiB a document has at most two million blocks, and holds at most about five times the
-limit in memory (an image block was measured at 662 bytes). The largest real document met so far, 21
-pages that draw 271,808 images, takes an eighth of the default.
+what a block takes written down (the documents of 3,150 real files write 157 bytes a block). Under a
+limit of 256 MiB, the default for a small file, a document has at most two million blocks, and it holds about five times the
+limit in memory (an image block was measured at 662 bytes), and with `ImagesData`, whose blocks hold the data of
+small inline pictures too, up to 16 times. The largest real document met so far, 21
+pages that draw 271,808 images, takes an eighth of 256 MiB. The default grows with the size of the file
+(8 bytes for each of its bytes), so a service that reads files from strangers sets `MaxTextBytes` itself.
 
 ## Encrypted files
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -32,9 +33,27 @@ const (
 	// DefaultMaxInputBytes is the largest input read.
 	DefaultMaxInputBytes = 1 << 30
 	// DefaultMaxDecodedBytes is the most that the streams of one
-	// document may decode to, taken together.
+	// document may decode to, taken together, besides 8 bytes for each
+	// byte of the file: the default grows with the file.
 	DefaultMaxDecodedBytes = 1 << 30
 )
+
+// decodedPerInputByte is what the default limit on decoded bytes grows by
+// for each byte of the file, as that on text does (gofastcore's
+// Limits.TextLimit).
+const decodedPerInputByte = 8
+
+// defaultDecoded returns the default of Limits.MaxDecodedBytes for a file
+// of size bytes: DefaultMaxDecodedBytes and 8 times size, or the largest
+// int64 where that does not fit in one. The limit is there for a small
+// file that stands for far more than it is, and a large one full of
+// pictures is none: a report of 404 MiB needs more than 1 GiB for them.
+func defaultDecoded(size int64) int64 {
+	if size = max(size, 0); size > (math.MaxInt64-DefaultMaxDecodedBytes)/decodedPerInputByte {
+		return math.MaxInt64
+	}
+	return DefaultMaxDecodedBytes + decodedPerInputByte*size
+}
 
 // maxStreamBytes is the most one stream may decode to, unless the limit
 // on all of them together is lower.
@@ -69,7 +88,9 @@ type Extractor struct {
 	// page that is read. An object parsed for the fourth time is kept
 	// from then on, beside it, up to four times ObjectCacheBytes: an
 	// object that the pages need again and again is parsed four times at
-	// most, however many pages there are, while it fits (SECURITY.md). The
+	// most, however many pages there are, while it fits (SECURITY.md). Of
+	// the objects of more than 65,536 values the last one parsed is kept
+	// beside all that until the file is closed. The
 	// long leaves of a tagged file's parent tree are kept within it as
 	// well, without the arrays in them, and the arrays of those in object
 	// streams as they are written, in half of it at most.
@@ -147,7 +168,9 @@ func internalError(r any) string {
 }
 
 // panicHook, when set by a test, is called where a panic is recovered
-// from: "page", "image", "describe", "child".
+// from: "page", "image", "describe", "child"; at "layout", before a
+// page that was read is laid out; and for each "name" and each "link" that
+// is compared with the blocks and the links of a page.
 var panicHook func(where string)
 
 // Warning codes that only this library uses. Each states a fact about
@@ -286,6 +309,10 @@ type want struct {
 	// (extract.Options.MaxDecodedBytes): 0 for File.pageLimit, negative
 	// for nothing.
 	limit int64
+	// textLimit is what the text of the page may be at most before it is
+	// laid out (extract.Options.MaxTextBytes): File.textLimit, which
+	// File.readPageInto sets.
+	textLimit int64
 	// ticket is the page's share of what the pages read side by side may
 	// decode at once (extract.Pool); nil for a page read by itself.
 	// textTicket is its share of the text they may hold.
@@ -307,6 +334,10 @@ type want struct {
 	// nil for those the document has read so far.
 	answers *xps.Answers
 }
+
+// stopped reports whether a page that is read with stop (want.stop) was
+// called off.
+func stopped(stop *atomic.Bool) bool { return stop != nil && stop.Load() }
 
 // page extracts one page into a part. It never fails: a page that
 // cannot be read is a part with a part.failed warning.
@@ -457,9 +488,9 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	}
 	// The function that lays the page out takes of w only what it uses:
 	// it is held with what it takes, for each page.
-	lines, structure := w.lines, w.structure
+	lines, structure, stop := w.lines, w.structure, w.stop
 	res := extract.Page(f, p, extract.Options{Words: w.lines, Rules: !e.NoRuledTables, Stop: w.stop, Annot: annot, Worker: exWorker,
-		MaxDecodedBytes: w.limit, Ticket: w.ticket, MaxTextBytes: textLimit(opts), TextTicket: w.textTicket, TextEnd: w.textEnd,
+		MaxDecodedBytes: w.limit, Ticket: w.ticket, MaxTextBytes: w.textLimit, TextTicket: w.textTicket, TextEnd: w.textEnd,
 		InlineDicts: opts.Images != gofastcore.ImagesNone, InlineData: opts.Images == gofastcore.ImagesData,
 		Use: func(c *extract.Content) {
 			// The links of the page's annotations, read by now, make
@@ -480,11 +511,14 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 			// Made here, where nothing outside holds it: it stays off the heap.
 			lopts := layout.Options{
 				Worker: layWorker, Images: !noImages || placed != nil, Placed: placed, Lines: lines,
-				Spans: opts.Spans, Links: links, Heading: headingOf, Item: itemOf, Rank: rankOf,
+				Spans: opts.Spans, Links: links, Stop: stop, Heading: headingOf, Item: itemOf, Rank: rankOf,
 				Para: paraOf, ParaBreaksOnly: true,
 				OnPage: e.NoOffPageText,
 			}
 			tables.options(tags, &lopts)
+			if panicHook != nil {
+				panicHook("layout")
+			}
 			lay = layout.Build(layout.Page{M: m, Width: width, Height: height}, c, lopts)
 			if tables.drop(&lay) {
 				// Tables that the page does not bear out are its text again.
@@ -521,13 +555,19 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						if mc := c.Images[i].MCID; ordered != nil && mc >= 0 && int(mc) < len(ordered.elems) {
 							objs = structure.linkAnnots(ordered.elems[mc])
 						}
-						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs)
+						if stopped(stop) {
+							return // each image is compared with every link
+						}
+						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs, stop)
 					}
 					out.images = append(out.images, imageRef{block: int32(k), obj: c.Images[i].Obj, inline: c.Images[i].Inline,
 						dict: c.Images[i].Dict, data: c.Images[i].Data})
 				}
 			}
 		}})
+	if res.Err == extract.ErrStopped {
+		lay, out.images = layout.Result{}, nil // not whole
+	}
 	out.lines, out.styles, out.marks = lay.Lines, lay.Styles, lay.Marks
 	out.decoded, out.pdfFonts, out.textCut = res.Decoded, res.Fonts, res.TextCut
 	streamPlaces(&out.external, p.Number, res.External)

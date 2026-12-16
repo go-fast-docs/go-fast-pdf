@@ -124,9 +124,22 @@ The flags for Markdown and text are those of every go-fast command: `--furniture
 document of its own after its PDF, with its `source.origin`, and JSON one line per document). The command
 reads no attached file: each is listed only, and the umbrella command `gofast` of [go-fast](https://github.com/go-fast-docs/go-fast) reads documents with files of other formats in them (a Factur-X invoice's XML, for one). JSON always has everything, with what the file
 declares about each block. A file that was read with warnings of severity error gets a line on standard
-error naming them (`file.pdf: warnings: limit.exceeded (2)`, go-fast-core's `Document.Remarks`, as in every
+error naming them (`file.pdf: warnings: limit.exceeded; part of the file was cut or left out at a limit:
+raise -max-text-bytes to read more of it`, go-fast-core's `Document.Remarks`, as in every
 go-fast command; `--quiet` leaves that out); a file that cannot be read is reported there and makes the
 exit status 1.
+
+`--timeout` is the longest one file may take, with the files embedded in it (a duration such as `10s`;
+30s by default, `0` for no limit): one that takes longer fails with a line that names it and the limit,
+nothing of it is written, and the next is read.
+The default comes from measurement: on a Raspberry Pi 4 with 2 GB the slowest legitimate file that fitted in
+its memory took 23.8 s beside other work; a PDF report of 423 MB, read there with `GOMEMLIMIT=1000MiB`, took
+36.7 s and needs a longer `--timeout` on such a board.
+`--max-decoded-bytes` and `--max-text-bytes` set the library's limits of those names
+(`Limits.MaxDecodedBytes`, by default 1 GiB and 8 times the size of the file, and `Limits.MaxTextBytes`, 256
+MiB and 8 times the size of the file): a document that passes one is cut there, with `limit.exceeded` (`0`
+for the default, `-1` for no
+limit).
 
 ### Library
 
@@ -554,14 +567,15 @@ That is a rule of position, which you choose, and not a judgement of this librar
 ## Untrusted files
 
 The library is made to be given files from anywhere. Every size that a file decides is bounded: the
-input (1 GiB by default), what its streams decode to (1 GiB together, 64 MiB each), the text and the
-blocks of the document (256 MiB), pages, objects, nesting, the text and the shapes of one page. Decoded bytes and text
+input (1 GiB by default), what its streams decode to (1 GiB and 8 times the size of the file together, 64
+MiB each), the text and the blocks of the document (256 MiB and 8 times the size of the file), pages,
+objects, nesting, the text and the shapes of one page. Decoded bytes and text
 are counted for a document and the files attached to it together. Fonts, object streams and the pages of the page
 tree count against the limit on decoded bytes, and the pages read side by side decode no more than what is left of
 it together, and hold no more text than the limit on text, so the memory of a reading follows its limits whatever
 the file stands for and however many workers read it, but for what [SECURITY.md](SECURITY.md) says is not bounded. For an XPS document the same limits bound what its package
 decompresses to, counted page by page. A limit that cuts a document is reported as a warning or
-an error, never passed over. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
+an error, never passed over. When `Extract` fails because its input could not be read, `errors.Is` finds both `ErrMalformed` and the reader's own error; when the context is done, the error is the context's. The library sets no limit of time of its own: a program sets one by giving `Extract` a context with a deadline (`context.WithTimeout`), and a service that reads untrusted files must. Reading stops when the context ends, also inside a long page and, in `Extract` and `ExtractFile`, while a
 file whose cross-reference data is unusable, or wrong about an object, is scanned for its objects. One opened
 file can be read from many goroutines, and the result is the same for any number of workers.
 [SECURITY.md](SECURITY.md) has the threat model, every default, and how to report a problem.
@@ -627,6 +641,14 @@ file can be read from many goroutines, and the result is the same for any number
   programs are read, and the legacy Chinese, Japanese and Korean encodings are built in. What no table
   says cannot be read: Type 3 fonts, TrueType subsets without cmap and post tables, CID-keyed CFF fonts
   of no collection. Their glyphs are read by their codes where those are ASCII, or reported as unmapped
+- **Characters U+0080 to U+009F** - go-fast-core's text conventions read these code points as windows-1252
+  characters; this library does not. On a page they are U+FFFD, with the warning `text.unmapped_glyphs`,
+  because there the number is a glyph's: four of the development files have them on their pages, 226 in all,
+  from ToUnicode maps and `/ActualText`, every one for a bullet of a Wingdings font, for which the
+  windows-1252 character is wrong or does not exist. In the strings outside the content of the pages they
+  are removed and counted (`text.control_characters_removed`), and U+0085 becomes a space; three of the
+  development files have 14, in meaningless characters at the end of descriptions of figures, and none of
+  the 14 has a windows-1252 character
 - **Vertical writing** - glyphs set down the page all advance by the font's default (`/DW2`); the
   advance of each glyph (`/W2`) is not read
 - **Passwords** - for AES-256 (revisions 5 and 6) a password is used as UTF-8 as given, without the

@@ -38,7 +38,7 @@ func TestDecodeCutKeepsTheTextBefore(t *testing.T) {
 		warn       string // in the page's limit.exceeded
 	}{
 		{"standard font", pdftest.FontHelvetica, "Line 1 of a long page.",
-			fmt.Sprintf("a content stream decodes to more than the %d bytes left of the page's limit on decoded bytes; it was cut there, its first %d bytes are read and the rest is not", limit, limit)},
+			fmt.Sprintf("a content stream decodes to more than the %d bytes left of the page's limit on decoded bytes (Limits.MaxDecodedBytes); it was cut there, its first %d bytes are read and the rest is not", limit, limit)},
 		// A font that decodes something (its ToUnicode map) does not fit
 		// what the content left: its text is not read, and the warning
 		// says why; the page is not said to have no text.
@@ -79,6 +79,9 @@ func TestDecodeCutKeepsTheTextBefore(t *testing.T) {
 			}
 			if !strings.Contains(strings.Join(limits, "\n"), c.warn) {
 				t.Errorf("limit.exceeded %q, want %q", limits, c.warn)
+			}
+			if got, want := doc.Remarks("-max-decoded-bytes"), "raise -max-decoded-bytes to read more of it"; !strings.Contains(got, want) {
+				t.Errorf("the remark %q, want one with %q", got, want)
 			}
 		})
 	}

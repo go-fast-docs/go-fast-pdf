@@ -1,0 +1,2 @@
+- **A failed read reports its cause and `ErrMalformed`.** When the input cannot be read (a disk or a connection that fails), `errors.Is` finds both `gofastcore.ErrMalformed` and the reader's own error in the error `Extract` returns, as in the other go-fast libraries; it found the reader's only. When the context is done, the error is the context's.
+  - New `TestReadError`; it failed before the change.

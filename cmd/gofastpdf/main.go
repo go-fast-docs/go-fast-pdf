@@ -16,6 +16,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -105,6 +106,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// The flags for the renderers, which every go-fast command has.
 	renderFlags := gofastcore.AddRenderFlags(flags)
 	flags.Lookup("stored").Usage += "; a PDF file has macro, custom_property, custom_xml, form_field and after_end"
+	maxBytes := flags.Int64("max-decoded-bytes", 0, "decompressed bytes read from a file and the files embedded in it (0: the default, 1 GiB and 8 times the size of the file; -1: no limit)")
+	maxText := flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)")
+	timeout := flags.Duration("timeout", defaultTimeout, timeoutHelp)
 	quiet := flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	flags.Usage = func() {
@@ -132,6 +136,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	opts := &gofastcore.Options{Workers: *workers, Password: *password, Keys: keys.Keys(), Spans: *spans}
+	opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxBytes, *maxText
 	render := &gofastcore.RenderOptions{}
 	renderFlags.Apply(render)
 	switch *format {
@@ -155,6 +160,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return usage("-pages: %v", err)
 		}
 		opts.Parts = r
+	}
+	if *timeout < 0 {
+		return usage("-timeout %v: 0 for no limit, or more", *timeout)
 	}
 	if *workers < 0 {
 		return usage("-workers %d: not a number of workers", *workers)
@@ -209,6 +217,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}()
 		out = file
 	}
+	w := bufio.NewWriter(out)
 	several := len(inputs) > 1 || len(flags.Args()) > 1
 	extractor := &gofastpdf.Extractor{NoOffPageText: *offPage}
 	// JSON: indented for one input, one line per document for several.
@@ -216,19 +225,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !several {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
 	}
-	var buf []byte // see jsonBufferLimit
 
 	for _, path := range inputs {
 		if ctx.Err() != nil {
 			failed(path, ctx.Err())
 			break
 		}
-		doc, err := extractor.ExtractFile(ctx, path, opts)
+		fctx, timed := startFile(ctx, *timeout)
+		doc, err := extractor.ExtractFile(fctx, path, opts)
+		err = timed(err)
 		if err != nil {
 			failed(path, err)
 			continue
 		}
-		if note := doc.Remarks(); note != "" && !*quiet {
+		if note := doc.Remarks("-max-decoded-bytes", "-max-text-bytes"); note != "" && !*quiet {
 			fmt.Fprintf(stderr, "%s: %s\n", path, note)
 		}
 		// With -children=separate, each attached file is a document of
@@ -247,31 +257,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				if len(docs) > 1 {
 					o = nil // one line per document
 				}
-				buf, err = d.AppendJSON(buf[:0], o)
-				if err == nil {
-					buf = append(buf, '\n')
-					_, err = out.Write(buf)
-				}
-				if cap(buf) > jsonBufferLimit {
-					buf = nil
+				if err = d.WriteJSON(w, o); err == nil {
+					err = w.WriteByte('\n')
 				}
 			case "markdown":
 				if several && i == 0 {
-					fmt.Fprintf(out, "<!-- %s -->\n\n", path)
+					fmt.Fprintf(w, "<!-- %s -->\n\n", path)
 				}
 				if i > 0 {
-					fmt.Fprintln(out)
+					fmt.Fprintln(w)
 				}
-				err = d.WriteMarkdown(out, render)
+				err = d.WriteMarkdown(w, render)
 			case "text":
 				if several && i == 0 {
-					fmt.Fprintf(out, "==> %s <==\n", path)
+					fmt.Fprintf(w, "==> %s <==\n", path)
 				}
 				if i > 0 {
-					fmt.Fprintln(out)
+					fmt.Fprintln(w)
 				}
-				err = d.WriteText(out, render)
+				err = d.WriteText(w, render)
 			}
+		}
+		if e := w.Flush(); err == nil {
+			err = e
 		}
 		if err != nil {
 			failed(path, err)
@@ -279,13 +287,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	return status
 }
-
-// jsonBufferLimit is the largest JSON buffer kept from one document to
-// the next. Each goroutine that writes JSON appends a document's JSON to a
-// buffer of its own, reused for every document it writes; a buffer larger
-// than this after a document is dropped, so that one huge document does
-// not hold its memory for the rest of the run.
-const jsonBufferLimit = 64 << 20 // 64 MiB
 
 // readable reports whether ext is the extension of a format the command
 // reads. A file given by its name is read whatever it is called: what a

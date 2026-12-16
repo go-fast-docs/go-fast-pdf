@@ -407,11 +407,17 @@ func (f *File) closes(off int64) (end int, how int, err error) {
 		if err != nil {
 			return 0, 0, f.gaveUp(err)
 		}
-		// From here the object at at is looked at whole: nothing ends it.
+		// From here the object at at is looked at whole, or not at all: the
+		// parsing of a big one is given up where it waits for its turn.
 		if p.next = next; p.next < 0 {
 			break // the last object ends with the file
 		}
-		if _, _, found, _, _ := f.parseTo(at, -1, int(p.next)); !found.short {
+		_, _, found, _, err := f.parseTo(at, -1, int(p.next))
+		if isGivenUp(err) {
+			p.next = at // not looked at: the next reader begins with it
+			return 0, 0, f.gaveUp(err)
+		}
+		if !found.short {
 			continue
 		}
 		if p.left <= 0 || len(p.closed) >= pastObjects {
@@ -419,7 +425,11 @@ func (f *File) closes(off int64) (end int, how int, err error) {
 			break
 		}
 		limit := min(int64(len(f.data)), at+p.left)
-		_, _, found, pos, _ := f.parseTo(at, -1, int(limit))
+		_, _, found, pos, err := f.parseTo(at, -1, int(limit))
+		if isGivenUp(err) {
+			p.next = at
+			return 0, 0, f.gaveUp(err)
+		}
 		p.left -= int64(pos) - at
 		switch {
 		case found.short && limit < int64(len(f.data)):
@@ -1160,7 +1170,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 		// reader may not use it: what is kept is the same for any.
 		key := -loc.e.off - 1
 		if o, _, err = f.loadObjStm(key, depth, objStmGet(found{num: -1, off: loc.e.off})); err == nil {
-			s.v, what, err = o.object(f, num, int(loc.e.idx))
+			s.v, what, err = o.object(f, key, num, int(loc.e.idx))
 			s.stm = key
 		}
 	}

@@ -27,15 +27,18 @@ func (b *builder) cellLinks(n int, words func(k int, fn func(w gofastcore.Rect))
 	if len(links) == 0 || n == 0 {
 		return nil
 	}
-	type cover struct {
-		cell, link int32
-		area       float64
-	}
-	var covers []cover // by cell, and in a cell by link
-	area := make([]float64, len(links))
-	var touched []int32
-	for k := range n {
+	// The cell each link covers most, and how much of it. No more is kept:
+	// each of many links can lie over each of many cells.
+	best, most := make([]int32, len(links)), make([]float64, len(links))
+	area := make([]float64, len(links)) // of the links over cell k
+	var touched []int32                 // those links
+	found := false
+	for k := 0; k < n && !b.stopped(); k++ {
 		words(k, func(w gofastcore.Rect) {
+			if b.stopped() {
+				return
+			}
+			b.stats.LinkWords++
 			for i := range links {
 				for _, r := range links[i].Boxes {
 					if !Linked(w, r) {
@@ -49,34 +52,55 @@ func (b *builder) cellLinks(n int, words func(k int, fn func(w gofastcore.Rect))
 				}
 			}
 		})
-		slices.Sort(touched)
 		for _, i := range touched {
-			covers = append(covers, cover{int32(k), i, area[i]})
-			area[i] = 0
+			if area[i] > most[i] {
+				best[i], most[i] = int32(k), area[i]
+			}
+			area[i], found = 0, true
 		}
 		touched = touched[:0]
 	}
-	if len(covers) == 0 {
+	if !found {
 		return nil
-	}
-	// The cell each link covers most.
-	best := make([]int32, len(links))
-	most := area // all 0 again
-	for _, c := range covers {
-		if c.area > most[c.link] {
-			most[c.link], best[c.link] = c.area, c.cell
-		}
 	}
 	// Of the links that go to a cell, the one that covers most of it.
 	hrefs := make([]string, n)
 	took := make([]float64, n)
-	for _, c := range covers {
-		if best[c.link] == c.cell && c.area > took[c.cell] {
-			took[c.cell], hrefs[c.cell] = c.area, links[c.link].Href
+	for i := range links {
+		if c := best[i]; most[i] > took[c] {
+			took[c], hrefs[c] = most[i], links[i].Href
 		}
 	}
 	return hrefs
 }
+
+// stopped reports whether the page was called off (Options.Stop).
+func (b *builder) stopped() bool { return b.opts.Stop != nil && b.opts.Stop.Load() }
+
+// ended is stopped for the loops of the search for tables, asked before each
+// n steps: it looks once in stopEvery of them, which take well under a
+// millisecond, so that a page of small tables does not pay for it.
+func (b *builder) ended(n int) bool {
+	b.steps += n
+	return b.steps > stopEvery && b.lookStopped()
+}
+
+func (b *builder) lookStopped() bool {
+	if stopHook != nil {
+		stopHook()
+	}
+	if b.stopped() {
+		return true // and at the next question: steps stays
+	}
+	b.steps = 0
+	return false
+}
+
+// stopEvery and stopHook, called at each look, are variables for the tests.
+var (
+	stopEvery = 1 << 15
+	stopHook  func()
+)
 
 // segWords gives fn the box of each word of segment s.
 func (b *builder) segWords(s seg, fn func(w gofastcore.Rect)) {

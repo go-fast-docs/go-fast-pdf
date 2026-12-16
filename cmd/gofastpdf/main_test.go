@@ -486,6 +486,33 @@ func TestRemarks(t *testing.T) {
 	}
 }
 
+// --max-text-bytes and --max-decoded-bytes set the library's two limits:
+// a file that passes one is cut there and says which, 0 is the default and
+// -1 no limit.
+func TestLimitFlags(t *testing.T) {
+	file := filepath.Join(fixtures, "english.pdf")
+	whole, _, _ := command(t, file)
+	for flag, field := range map[string]string{"--max-text-bytes": "Limits.MaxTextBytes", "--max-decoded-bytes": "Limits.MaxDecodedBytes"} {
+		stdout, stderr, status := command(t, flag, "100", file)
+		if status != 0 || !strings.Contains(stderr, "limit.exceeded (2); part of the file was cut or left out at a limit: raise "+flag[1:]+" to read more of it") || len(stdout) >= len(whole) {
+			t.Errorf("%s 100: status %d, %q, %d bytes of %d", flag, status, stderr, len(stdout), len(whole))
+		} else {
+			said := false
+			for _, w := range document(t, stdout).AllWarnings() {
+				said = said || w.Code == gofastcore.WarnLimitExceeded && strings.Contains(w.Message, field)
+			}
+			if !said {
+				t.Errorf("%s 100: no warning names %s", flag, field)
+			}
+		}
+		for _, n := range []string{"0", "-1"} {
+			if stdout, stderr, status := command(t, flag, n, file); stdout != whole || stderr != "" || status != 0 {
+				t.Errorf("%s %s: not the output with the default: status %d, %q", flag, n, status, stderr)
+			}
+		}
+	}
+}
+
 // -key opens a file encrypted for a certificate (the public-key security
 // handler): with the key that opens it the text is read; without, or
 // with a file that holds no key, the command says why.

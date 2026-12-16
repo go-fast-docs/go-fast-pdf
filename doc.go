@@ -720,15 +720,17 @@
 //     gofastcore.ErrNoPartsSelected. File.Page gives any page.
 //
 //   - Limits: MaxInputBytes (default 1 GiB) is checked before the input
-//     is read. MaxDecodedBytes (default 1 GiB) bounds what the streams
-//     of a document decode to, taken together and counted in page
+//     is read. MaxDecodedBytes (default 1 GiB and 8 times the size of
+//     the file) bounds what the streams of a document decode to, taken
+//     together and counted in page
 //     order: the document ends before the page that would exceed it.
 //     Fonts, object streams and the pages of the page tree count
 //     against it too, and the pages read side by side decode no more
 //     than what is left of it together. The first page of a document
 //     that is not attached to another is read as far as the limit
 //     goes, so that the document has a part.
-//     MaxTextBytes (default 256 MiB) bounds the text of a document: the
+//     MaxTextBytes (default 256 MiB and 8 times the size of the file)
+//     bounds the text of a document: the
 //     titles of its outline, the names that page labels give its parts,
 //     and the text of its blocks. Every block counts as its text and
 //     128 bytes more, about what a block takes written down, so that a
@@ -810,8 +812,9 @@
 // Ligatures are written as their letters, and so are the Arabic
 // presentation forms, the forms of letters at the start, in the middle
 // and at the end of a word. A character the file gives no meaning for is
-// U+FFFD, and so is a glyph of a page whose text is a control character
-// (text.unmapped_glyphs).
+// U+FFFD, and so is a glyph of a page whose text is a control character,
+// U+0080 to U+009F included (text.unmapped_glyphs). What /ActualText says
+// of the content of a page is text of the page.
 //
 // The strings of the file outside the content of its pages (the document
 // information and the metadata packet, the outline, page labels, names,
@@ -1185,7 +1188,7 @@
 //
 // An error means that there is no document. It wraps one of the errors
 // of the shared model: ErrMalformed for input that is not a readable
-// PDF, including one without pages; ErrPasswordRequired and
+// PDF, including one without pages, or that cannot be read; ErrPasswordRequired and
 // ErrWrongPassword; ErrKeyRequired for a file encrypted for a
 // certificate that no key of Options.Keys opens (a file that encrypts
 // only its attached files is read without them, see Options above);
@@ -1193,6 +1196,8 @@
 // encryption this package does not have, for an XPS package with an
 // encrypted zip member that the document is not read without, and for
 // a zip archive that holds no XPS document and is no PDF file; ErrLimitExceeded for input larger than MaxInputBytes;
-// ErrNoPartsSelected. A file that can be read in part is not an error:
+// ErrNoPartsSelected. When the input could not be read, errors.Is finds
+// both ErrMalformed and the reader's own error; when the context is done,
+// the error is the context's. A file that can be read in part is not an error:
 // a page that cannot be read is a part with part.failed, in its place.
 package gofastpdf

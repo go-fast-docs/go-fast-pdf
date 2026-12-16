@@ -130,7 +130,7 @@ fills:
 	// shaded, when its text keeps to the columns: the edges go on from
 	// the one to the other. Text that runs across an edge there is a
 	// note or a title between two tables.
-	for i := 0; i+1 < len(rows); i++ {
+	for i := 0; i+1 < len(rows) && !b.ended(len(b.pieces)); i++ {
 		a, c := &rows[i], &rows[i+1]
 		if c.y0 < a.y1+tileSnap || len(a.xs) != len(c.xs) {
 			continue

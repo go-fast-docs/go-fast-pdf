@@ -255,8 +255,9 @@ func TestTextConventions(t *testing.T) {
 		}
 		part := &mustExtract(t, d.bytes(), nil).Parts[0]
 		// A ligature is its letters; white space of any kind is a space
-		// inside a line; a control character is U+FFFD.
-		if got := texts(part); !reflect.DeepEqual(got, []string{"afib c d�e f g"}) {
+		// inside a line; a control character is U+FFFD, and U+0085 is one:
+		// where a page has it, it is the number of a glyph.
+		if got := texts(part); !reflect.DeepEqual(got, []string{"afib c d�e f�g"}) {
 			t.Errorf("blocks %q", got)
 		}
 		if w, ok := warning(part.Warnings, gofastcore.WarnTextUnmappedGlyphs); !ok || w.Severity != gofastcore.SeverityWarning {

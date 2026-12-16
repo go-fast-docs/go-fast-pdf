@@ -29,6 +29,7 @@ package layout
 
 import (
 	"sync"
+	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-pdf/internal/extract"
@@ -60,6 +61,10 @@ type Options struct {
 	// links of the page, Links.
 	Spans bool
 	Links []Link
+	// Stop, when set, is looked at for each word that is compared with the
+	// links. Once it holds true the page is abandoned: the result is not
+	// whole, and is to be thrown away.
+	Stop *atomic.Bool
 	// Heading, when set, gives the level of the heading of a tagged PDF
 	// that the content under a marked-content identifier is part of, 0
 	// for none (see Style.Heading).
@@ -220,6 +225,9 @@ type Stats struct {
 	// Tabs is the number of wide gaps written as a tab, and LetterSpaced
 	// the number of lines whose letters stood apart.
 	Tabs, LetterSpaced int
+	// LinkWords is the number of words compared with the links of the page,
+	// of cells and of blocks.
+	LinkWords int
 	// Reordered reports that the blocks are not in the order drawn.
 	Reordered bool
 }
@@ -248,6 +256,7 @@ type builder struct {
 	out    []byte
 	hyph   []int32 // the hyphens at line ends in out
 	stats  Stats
+	steps  int // of the search for tables since it last looked at Options.Stop
 	// The words of a block and their atoms, for its spans.
 	atomBuf   []atom
 	placedBuf []placed
@@ -446,6 +455,7 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 	}
 	if opts.Spans {
 		b.spansOf(&res, final)
+		res.Stats = b.stats
 	}
 	if opts.Images && len(c.Images) > 0 {
 		b.placeImages(&res)
