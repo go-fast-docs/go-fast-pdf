@@ -15,9 +15,17 @@ import (
 )
 
 const (
-	bigLen     = bigElems + 5000 // the elements of the big arrays here
+	bigLen     = 6000 // the elements of the big arrays here
 	bigReaders = 8
 )
+
+// fewBig makes objects of more than 5000 elements big ones for a test, which
+// parses them many times: more than longNode, and than small keeps.
+func fewBig(t *testing.T) {
+	was := bigElems
+	bigElems = 5000
+	t.Cleanup(func() { bigElems = was })
+}
 
 // bigArray is an array of n elements, the last of them a string that says
 // which array it is.
@@ -82,6 +90,7 @@ var small = Limits{ObjCacheBytes: 64 << 10}
 // Readers side by side parse one big object at a time, and one that they all
 // need once: each parsed it, all at the same time.
 func TestBigObjectsAreParsedOneAtATime(t *testing.T) {
+	fewBig(t)
 	const pages = 5 // that each reader reads
 	var bodies []string
 	for i := range bigReaders * pages {
@@ -130,9 +139,9 @@ func TestBigObjectsAreParsedOneAtATime(t *testing.T) {
 // A big object that is cut at the limit on elements is the same for every
 // reader: it is parsed once, and each reader is told that it is cut.
 func TestBigObjectCutIsShared(t *testing.T) {
-	const most = bigElems + 1000
+	const most, all = minElems + 1000, minElems + 5000 // the limit is no lower than minElems
 	for _, packed := range []bool{false, true} {
-		f, err := Open(bigFile(packed, bigArray(0, bigLen)), Limits{ObjCacheBytes: 64 << 10, MaxDecodedBytes: most * int64(unsafe.Sizeof(syntax.Value{}))})
+		f, err := Open(bigFile(packed, bigArray(0, all)), Limits{ObjCacheBytes: 64 << 10, MaxDecodedBytes: most * int64(unsafe.Sizeof(syntax.Value{}))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,6 +181,7 @@ func TestBigObjectCutIsShared(t *testing.T) {
 // in an object stream that is past it is null for that reader, though it was
 // parsed for another, and stays there for a third.
 func TestBigObjectPastTheLimitOfItsReader(t *testing.T) {
+	fewBig(t)
 	f, err := Open(bigFile(true, bigArray(0, bigLen)), small)
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +208,7 @@ func TestBigObjectPastTheLimitOfItsReader(t *testing.T) {
 // A reader that waits for its turn stops when its reading is given up, and
 // leaves the turn to the others.
 func TestBigObjectGivenUpWhileWaiting(t *testing.T) {
+	fewBig(t)
 	f, err := Open(bigFile(false, bigArray(0, bigLen)), small)
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +249,7 @@ func TestBigObjectGivenUpWhileWaiting(t *testing.T) {
 
 // A parse that panics gives the turn back, and keeps nothing.
 func TestBigObjectPanicGivesTheTurnBack(t *testing.T) {
+	fewBig(t)
 	f, err := Open(bigFile(false, bigArray(0, bigLen)), small)
 	if err != nil {
 		t.Fatal(err)
@@ -268,6 +280,7 @@ func TestBigObjectPanicGivesTheTurnBack(t *testing.T) {
 // big object that leads to itself or to another big one is read as any other,
 // by readers that begin at either end.
 func TestBigObjectsThatLeadToEachOther(t *testing.T) {
+	fewBig(t)
 	stream := func(length int) string {
 		return fmt.Sprintf("<< /Big %s /Length %d 0 R >>\nstream\nabc\nendstream", bigArray(length, bigLen), length)
 	}
@@ -326,6 +339,7 @@ func TestBigObjectsThatLeadToEachOther(t *testing.T) {
 // An object that is shared is as one that is parsed for its reader alone, and
 // says the same: packed, encrypted, damaged and cut ones.
 func TestBigObjectSharedIsAsParsed(t *testing.T) {
+	fewBig(t)
 	whole := bigArray(0, bigLen)
 	zeros := strings.Repeat("0 ", bigLen)
 	bodies := []string{
@@ -396,6 +410,7 @@ func TestBigObjectSharedIsAsParsed(t *testing.T) {
 // The long leaves of a number tree are kept without their arrays, and are
 // parsed once, also where every page has another big object to read between.
 func TestBigObjectsBesideLongLeaves(t *testing.T) {
+	fewBig(t)
 	for _, packed := range []bool{false, true} {
 		b := doc(func(b *pdftest.Builder) { b.ObjStm = packed }, "BT ET")
 		b.Update()

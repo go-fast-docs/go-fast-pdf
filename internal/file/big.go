@@ -16,8 +16,8 @@ import (
 // of values: a file of 5 KB took more than 2 GB with 8 workers.
 //
 // So one big object is parsed at a time, and the last one is kept for the
-// readers that need it next.
-const bigElems = minElems
+// readers that need it next. It is a variable for the tests.
+var bigElems = minElems
 
 // bigTurn is the turn to parse a big object, which one reader of the file
 // has at a time. Nothing is looked up in the file by the one that has it:
