@@ -403,8 +403,10 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		// Counted before it is decoded, for the decoder makes the pixels
 		// first, also of data that turns out to be damaged. That of a
 		// progressive JPEG holds four bytes more for each pixel until the
-		// end. Its marker is looked for anywhere: the coded pixels cannot
-		// hold it, and where a comment does too much is counted, no more.
+		// end: they are given back after a sound decode, for the decoder
+		// has let them go. Its marker is looked for anywhere: the coded
+		// pixels cannot hold it, and where a comment does too much is asked
+		// for.
 		take := w * h
 		if bytes.Contains(raw, []byte{0xFF, 0xC2}) {
 			take *= 5
@@ -422,6 +424,7 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 			return s, decoded, errors.New("a JPEG mask that is not gray")
 		}
 		s.bpc, s.data = 8, g.Pix
+		decoded -= take - w*h
 		if g.Stride != int(w) {
 			return s, decoded, errors.New("a JPEG mask with padded rows")
 		}
