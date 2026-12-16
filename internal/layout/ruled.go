@@ -312,7 +312,7 @@ func (b *builder) runCuts(dst []runCut, r *extract.Run, ups []arule) []runCut {
 	text := b.c.Text[r.Off : r.Off+r.Len]
 	_, ny := b.direction(r.Nx, r.Ny)
 	mid := sy + ny*0.3*r.Size*b.scale // the middle of the glyphs
-	for ; j < len(joins) && joins[j].Off < r.Off+r.Len; j++ {
+	for ; j < len(joins) && joins[j].Off < r.Off+r.Len && !b.ended(len(ups)-k0); j++ {
 		jn := &joins[j]
 		i := jn.Off - r.Off
 		// The spaces at the join: those the string before ends with,
@@ -492,6 +492,9 @@ type ruledCell struct {
 // The rules of g are in the order of their places, as ruleGrids leaves
 // them.
 func (b *builder) ruledTable(first int, g grid) (blk, []int32, bool) {
+	if b.ended(len(b.lines) - first) {
+		return blk{}, nil, false
+	}
 	hlo, hhi, vlo, vhi := g.hs[0].lo, g.hs[0].hi, g.vs[0].lo, g.vs[0].hi
 	for _, h := range g.hs {
 		hlo, hhi = min(hlo, h.lo), max(hhi, h.hi)
@@ -690,7 +693,7 @@ func (b *builder) ruledTable(first int, g grid) (blk, []int32, bool) {
 	newRow, newCol := renumber(keepRow), renumber(keepCol)
 	nr, nc := newRow[rows], newCol[cols]
 	multi := 0
-	for r := 0; r < rows; r++ {
+	for r := 0; r < rows && !b.ended(len(cells)); r++ {
 		n := 0
 		for k := range cells {
 			if x := &cells[k]; x.text != "" && x.r0 == r {
@@ -858,7 +861,7 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 	}
 	split := false
 	var ys []float64
-	for n := range bands {
+	for n := 0; n < len(bands) && !b.ended(len(cells)); n++ {
 		bd := &bands[n]
 		ys = ys[:0]
 		size := 0.0
@@ -891,7 +894,8 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 			}
 			filled++
 			hit := 0
-			for _, y := range bl {
+			for i := 0; i < len(bl) && !b.ended(len(x.segs)); i++ {
+				y := bl[i]
 				for _, s := range x.segs {
 					if d := mid(s) - y; d >= 0 && d <= 0.5*size {
 						hit++
@@ -917,7 +921,7 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 	// the same row and column: cells over one another in a column each
 	// have their text on baselines of their own, unless a line crosses
 	// the rule between them. Such a band keeps its rows.
-	for n := range bands {
+	for n := 0; n < len(bands) && !b.ended(len(cells)); n++ {
 		bd := &bands[n]
 		if bd.bl == nil {
 			continue
@@ -931,6 +935,9 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 			}
 			used := map[int]bool{}
 			for _, s := range x.segs {
+				if b.ended(len(bd.bl)) {
+					return cells, rows
+				}
 				used[bd.part(mid(s), b.lines[s.line].size)] = true
 			}
 			for i := range used {
@@ -979,6 +986,9 @@ func (b *builder) splitRows(cells []ruledCell, rows int, xs []float64) ([]ruledC
 			parts[i] = ruledCell{r0: start[bd.r0] + i, r1: start[bd.r0] + i, c0: x.c0, c1: x.c1, bold: true}
 		}
 		for _, s := range x.segs {
+			if b.ended(len(bd.bl)) {
+				return cells, rows
+			}
 			i := bd.part(mid(s), b.lines[s.line].size)
 			parts[i].segs = append(parts[i].segs, s)
 			parts[i].bold = parts[i].bold && s.bold
@@ -1041,6 +1051,9 @@ func (b *builder) keyRows(cells []ruledCell, r int, size float64, xs []float64) 
 		}
 		lines := b.cellLines(x.segs, size)
 		for i, ln := range lines {
+			if b.ended(len(keys)) {
+				return nil
+			}
 			at := slices.IndexFunc(keys, func(y float64) bool { return abs(ln.y-y) <= 0.5*size })
 			if at < 0 {
 				continue

@@ -121,19 +121,17 @@ The library
     each cell and link that lie over one another, 288 MiB for a file of 1 KB.
 
   With a deadline of 100 ms each of these files is given up within 160 ms, and so is every other that was made to
-  test this, within 220 ms, but for the largest objects and the one search named below. One object, and
+  test this, within 220 ms, but for the largest objects and the largest pages. One object, and
   one stream, is read to its end before the context is looked at again: with an object of 8.4 million values that is after 0.6 seconds.
-  The search for tables by how the text lines up, and with level rules between the rows, looks at the context too,
-  once in 32,768 steps. Without a deadline its time grows with the square of the columns, and with such rules with
-  the cube: 8 rows of 60,000 columns, a file of 31 KB, take 39 seconds, and 8 rows of 2,000 columns with a rule under
-  each, 1.8 KB, 12.8. So does the choice of the block that a named destination is at, with `Spans` (120,000 names
-  and 60,000 pictures on one page, 318 KB: 12 seconds), and of the link of a picture in a `Link` element (500,000
-  annotations in the element and 60,000 links on the page, 7 KB: 6 seconds). With a deadline of 100 ms or of 1
-  second each of these files is given up within 50 ms of it.
-
-  One search does not look at it, and a deadline can be passed by as long as it takes: that for the tables drawn
-  with upright rules, whose time grows with the square of their rows. 100,000 rows of text in 3 columns between two
-  rules, a file of 21 KB, take 50 seconds.
+  The search for tables looks at the context too, once in 32,768 steps. Without a deadline its time grows with the
+  square of the columns, with the cube where level rules are drawn between the rows, and for tables drawn with
+  upright rules with the square of the rows: 8 rows of 60,000 columns, a file of 31 KB, take 39 seconds, 8 rows of
+  2,000 columns with a rule under each, 1.8 KB, 12.8, and 100,000 rows of text in 3 columns between two rules, 21
+  KB, 50. So does the choice of the block that a named destination is at, with `Spans` (120,000 names and 60,000
+  pictures on one page, 318 KB: 12 seconds), and of the link of a picture in a `Link` element (500,000 annotations
+  in the element and 60,000 links on the page, 7 KB: 6 seconds). With a deadline of 1 second each of these files is
+  given up within 0.2 seconds of it. What is done once for each piece of text of a page does not look at it: a page
+  with 500,000 of them, about the most that are read, was given up 0.34 seconds after it.
 
   What describes a document (its outline, destinations, form fields and the like) is read once for a `File`: a
   caller that waits while another goroutine reads it is not stopped by its own deadline until that reading ends,
@@ -144,16 +142,16 @@ The library
   GB at the peak, with 1 worker or with 24. An object has at most `MaxDecodedBytes` divided by 64 bytes of
   values, 16.8 million by default, which would take about 4 GB (not measured: twice the one above). A service
   that reads files from strangers sets `MaxDecodedBytes` lower: at 64 MiB an object has 1 million values at most.
-- **bounds its memory** by the limits below, with one exception. Each is a number that a caller can lower. The
+- **bounds its memory** by the limits below, with two exceptions. Each is a number that a caller can lower. The
   objects that are kept weigh five times `ObjectCacheBytes` and one object at most, with their strings, and the one of more than
   65,536 values parsed last is kept beside them until the next one takes its place or the file is closed: a file
   of 3.3 KB, 100 objects that lead to one string of 1 MiB, holds 1.1 MiB after it is read once, and 19 MiB
-  after six readings. The exception is a name tree that is not in order, or does not have a name that is
+  after six readings. One exception is a name tree that is not in order, or does not have a name that is
   looked for: it is read whole, once, and the destinations in it are kept as the file gives them, outside these
   limits. 60 nodes that open in front of one
   array of 30,000 numbers, a file of 1.2 KB, take about 160 MiB at the peak, and 90 MiB are held for as long as the
-  file is open. A caller that reads untrusted files should bound the
-  memory of the process from outside.
+  file is open. The other is the search for tables: on a page of very many columns and rows it can take more
+  memory than the limits say. A caller that reads untrusted files should bound the memory of the process from outside.
 - **gives the same result for any number of workers**, also where a limit cuts the document.
 
 It does **not**

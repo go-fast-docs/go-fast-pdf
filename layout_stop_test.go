@@ -239,3 +239,79 @@ func TestCalledOffAmongNamesAndLinks(t *testing.T) {
 		}
 	}
 }
+
+// ownContext is a context of a caller's own type, which says that it has
+// ended before it closes its channel: what is made from it ends later.
+type ownContext struct {
+	context.Context
+	over atomic.Bool
+	done chan struct{}
+}
+
+func (c *ownContext) Done() <-chan struct{} { return c.done }
+func (c *ownContext) Err() error {
+	if c.over.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A page that is not handed on because the caller's context ended among its
+// names ends the document with that error, also when the context that the
+// pages are read with, made from the caller's, has not ended yet.
+func TestCalledOffAmongNamesByAnOwnContext(t *testing.T) {
+	const pages = furnitureReach + 3 // the first ones are handed on while others are read
+	b := pdftest.New()
+	b.Root = b.Add("<< /Type /Catalog /Pages 2 0 R /Dests 3 0 R >>")
+	b.Reserve()
+	b.Reserve()
+	b.Add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	var kids, names strings.Builder
+	for p := range pages {
+		content := b.AddStream("", []byte(fmt.Sprintf("BT /F1 12 Tf 72 400 Td (page %d) Tj ET", p)))
+		page := b.Add(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents %d 0 R >>", content))
+		fmt.Fprintf(&kids, "%d 0 R ", page)
+		fmt.Fprintf(&names, "/n%d [%d 0 R /XYZ 72 412 0] ", p, page)
+	}
+	b.Set(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids.String(), pages))
+	b.Set(3, "<< "+names.String()+">>")
+	data := b.Bytes()
+
+	t.Cleanup(func() { panicHook = nil })
+	for _, workers := range []int{1, 4} {
+		f, err := OpenBytes(data, &gofastcore.Options{Spans: true, Workers: workers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at := 1; at <= pages; at++ { // one name on each page
+			for _, parts := range []bool{false, true} {
+				ctx := &ownContext{Context: context.Background(), done: make(chan struct{})}
+				asked := 0
+				panicHook = func(s string) {
+					if s == "name" {
+						if asked++; asked == at {
+							ctx.over.Store(true)
+						}
+					}
+				}
+				given, err := 0, error(nil)
+				if parts {
+					for _, e := range f.Parts(ctx) {
+						if err = e; e == nil {
+							given++
+						}
+					}
+				} else if doc, e := f.Document(ctx); doc != nil {
+					t.Errorf("%d workers, ended on page %d: a document is given", workers, at)
+				} else {
+					err = e
+				}
+				ctx.over.Store(true)
+				close(ctx.done)
+				if !errors.Is(err, context.Canceled) || asked != at || parts && given != at-1 {
+					t.Errorf("%d workers, parts %v, ended on page %d: %d asked, %d parts are given, error %v", workers, parts, at, asked, given, err)
+				}
+			}
+		}
+	}
+}
