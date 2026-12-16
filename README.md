@@ -529,7 +529,10 @@ picture as the page shows it, however the file stores it.
   The data is given as it is seen, in one of eight positions: the right angles, and each mirrored. A picture
   drawn at another angle is given in the nearest of them.
 - **In its colours** - samples and JPEG are made gray or RGB by the image's `Decode` array and colour space. A JPEG
-  of four inks (CMYK), which other programs show as a negative or not at all, is one of those.
+  of four inks (CMYK), which other programs show as a negative or not at all, is one of those. Inks are made the
+  colours measured of them in print ([Fogra](https://www.fogra.org)'s data of offset printing, FOGRA47L): cyan is a
+  printed cyan, not the (0, 255, 255) of a screen. White paper stays white, solid black is black, and black alone
+  a gray without a tinge.
 - **With its mask** - a soft mask, a stencil mask or a range of colours left out is the alpha of a PNG. A mask
   can have more pixels than its image: in a scan stored in layers the image is a coarse layer of colour, and
   the mask is the letters. The data then has the pixels of the mask, each in the colour of the pixel of the image it
@@ -719,7 +722,7 @@ file can be read from many goroutines, and the result is the same for any number
   SASLprep normalisation the standard specifies; a password already in that form is unaffected
 - **Images** - JBIG2 images are listed without their data, as are images that cannot be made PNG:
   samples of other than 1, 2, 4, 8 or 16 bits, samples of 1, 2 or 4 bits under the TIFF predictor, a Pattern colour space, inks whose function cannot be
-  read or would take too long, damaged data; the warning `image.unsupported_encoding` says why. CMYK is made RGB without a colour profile,
+  read or would take too long, damaged data; the warning `image.unsupported_encoding` says why. CMYK is made RGB by one formula for all files, without the colour profile a file may have,
   and CalRGB is read as RGB, so their colours are near but not as a profile would make them. A sampled function (type 0) that asks for
   cubic interpolation (`/Order 3`), in the function of a Separation or DeviceN colour space, is interpolated linearly, so the colours
   it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG 2000 is handed on as the file holds it: not turned

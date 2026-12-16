@@ -104,8 +104,44 @@ func grayJPEG(at func(x, y int) uint8) pdftest.JPEG {
 	return pdftest.JPEG{Width: picW, Height: picH, Components: 1, At: func(x, y int) [4]uint8 { return [4]uint8{at(x, y)} }}
 }
 
-// inks returns the inks that raster makes a colour of, without black.
+// inks returns the inks of a pixel of the CMYK pictures, without black.
 func inks(c color.NRGBA) [4]uint8 { return [4]uint8{255 - c.R, 255 - c.G, 255 - c.B, 0} }
+
+// printed returns the colour that inks are shown in: between those of
+// the solid inks.
+func printed(v [4]uint8) color.NRGBA {
+	solids := [8][3]float64{{255, 255, 255}, {0, 160, 229}, {237, 32, 131}, {36, 52, 132}, {255, 236, 0}, {0, 145, 79}, {229, 37, 52}, {29, 27, 21}}
+	var a [4]float64
+	for i, tone := range [4]float64{0.12, 0.12, 0.08, 0.24} {
+		x := float64(v[i]) / 255
+		a[i] = x - tone*x*(1-x)
+	}
+	var sum [3]float64
+	for i, solid := range solids {
+		w := 1 - a[3]
+		for ink := range 3 {
+			if i>>ink&1 == 1 {
+				w *= a[ink]
+			} else {
+				w *= 1 - a[ink]
+			}
+		}
+		for j := range sum {
+			sum[j] += w * solid[j]
+		}
+	}
+	return color.NRGBA{uint8(sum[0] + 0.5), uint8(sum[1] + 0.5), uint8(sum[2] + 0.5), 255}
+}
+
+// printedAt is colourAt as the CMYK pictures show it, and printedMaskedAt
+// maskedAt.
+func printedAt(x, y int) color.NRGBA { return printed(inks(colourAt(x, y))) }
+
+func printedMaskedAt(x, y int) color.NRGBA {
+	c := printedAt(x, y)
+	c.A = maskedAt(x, y).A
+	return c
+}
 
 func cmykJPEG(inverted bool, adobe *byte) pdftest.JPEG {
 	return pdftest.JPEG{Width: picW, Height: picH, Components: 4, Adobe: adobe, At: func(x, y int) [4]uint8 {
@@ -188,14 +224,14 @@ func pictureCases() []pictureCase {
 			return color.NRGBA{255 - c.R, 255 - c.G, 255 - c.B, 255}
 		}))}, at: colourAt, mime: jpg},
 
-		{name: "CMYK JPEG, no marker", objects: []string{dct("/ColorSpace /DeviceCMYK", cmykJPEG(false, nil))}, at: colourAt, mime: jpg},
-		{name: "CMYK JPEG, no marker, inverted by Decode", objects: []string{dct("/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", cmykJPEG(true, nil))}, at: colourAt, mime: jpg},
-		{name: "CMYK JPEG, Adobe's marker", objects: []string{dct("/ColorSpace /DeviceCMYK", cmykJPEG(false, pdftest.Adobe(0)))}, at: colourAt, mime: jpg},
-		{name: "CMYK JPEG, Adobe's marker, inverted by Decode", objects: []string{dct("/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", cmykJPEG(true, pdftest.Adobe(0)))}, at: colourAt, mime: jpg},
-		{name: "YCCK JPEG", objects: []string{dct("/ColorSpace [/ICCBased << /N 4 >>]", cmykJPEG(false, pdftest.Adobe(2)))}, at: colourAt, mime: jpg},
-		{name: "YCCK JPEG inverted by Decode", objects: []string{dct("/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", cmykJPEG(true, pdftest.Adobe(2)))}, at: colourAt, mime: jpg},
+		{name: "CMYK JPEG, no marker", objects: []string{dct("/ColorSpace /DeviceCMYK", cmykJPEG(false, nil))}, at: printedAt, mime: jpg},
+		{name: "CMYK JPEG, no marker, inverted by Decode", objects: []string{dct("/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", cmykJPEG(true, nil))}, at: printedAt, mime: jpg},
+		{name: "CMYK JPEG, Adobe's marker", objects: []string{dct("/ColorSpace /DeviceCMYK", cmykJPEG(false, pdftest.Adobe(0)))}, at: printedAt, mime: jpg},
+		{name: "CMYK JPEG, Adobe's marker, inverted by Decode", objects: []string{dct("/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", cmykJPEG(true, pdftest.Adobe(0)))}, at: printedAt, mime: jpg},
+		{name: "YCCK JPEG", objects: []string{dct("/ColorSpace [/ICCBased << /N 4 >>]", cmykJPEG(false, pdftest.Adobe(2)))}, at: printedAt, mime: jpg},
+		{name: "YCCK JPEG inverted by Decode", objects: []string{dct("/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0]", cmykJPEG(true, pdftest.Adobe(2)))}, at: printedAt, mime: jpg},
 		{name: "YCCK JPEG, said by ColorTransform", objects: []string{dct("/ColorSpace /DeviceCMYK /DecodeParms << /ColorTransform 1 >>",
-			func() pdftest.JPEG { j := cmykJPEG(false, pdftest.Adobe(2)); j.Adobe = nil; return j }())}, at: colourAt, mime: jpg},
+			func() pdftest.JPEG { j := cmykJPEG(false, pdftest.Adobe(2)); j.Adobe = nil; return j }())}, at: printedAt, mime: jpg},
 
 		{name: "JPEG of RGB, said by Adobe's marker", objects: []string{dct("/ColorSpace /DeviceRGB", rawJPEG(pdftest.JPEG{Adobe: pdftest.Adobe(0)}))}, at: colourAt, mime: jpg,
 			file: rawJPEG(pdftest.JPEG{Adobe: pdftest.Adobe(0)}).Bytes()},
@@ -217,7 +253,7 @@ func pictureCases() []pictureCase {
 		}, mime: png},
 		{name: "JPEG of RGB, by the names, with JFIF's marker, which is YCbCr", objects: []string{dct("/ColorSpace /DeviceRGB", func() pdftest.JPEG { j := plain; j.IDs = "RGB"; return j }())}, at: colourAt, mime: jpg,
 			file: func() []byte { j := plain; j.IDs = "RGB"; return j.Bytes() }()},
-		{name: "CMYK JPEG with a soft mask", objects: []string{dct("/ColorSpace /DeviceCMYK /SMask 2 0 R", cmykJPEG(false, pdftest.Adobe(0))), softMask()}, at: maskedAt, mime: png},
+		{name: "CMYK JPEG with a soft mask", objects: []string{dct("/ColorSpace /DeviceCMYK /SMask 2 0 R", cmykJPEG(false, pdftest.Adobe(0))), softMask()}, at: printedMaskedAt, mime: png},
 	}
 }
 
@@ -682,7 +718,7 @@ func TestPictureRoom(t *testing.T) {
 				continue
 			}
 			if made {
-				samePicture(t, b.Image, shownAs(positions[0].cm, 0, picW, picH, colourAt))
+				samePicture(t, b.Image, shownAs(positions[0].cm, 0, picW, picH, printedAt))
 			} else if len(b.Image.Data) == 0 {
 				t.Errorf("page %d: no data", i+1)
 			}

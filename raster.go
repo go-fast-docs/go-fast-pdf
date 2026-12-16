@@ -25,10 +25,9 @@ import (
 //
 //   - DeviceGray, CalGray and ICC profiles of one component are gray;
 //   - DeviceRGB, CalRGB and ICC profiles of three are RGB;
-//   - DeviceCMYK and ICC profiles of four are CMYK, made RGB by taking
-//     each ink and the black from white (red is 1-C times 1-K): the
-//     colour of an ink on paper is not known without a profile, and an
-//     ICC profile is not read;
+//   - DeviceCMYK and ICC profiles of four are CMYK, made RGB from the
+//     measured colours of the inks of a common way of printing
+//     (inkTable): an ICC profile is not read;
 //   - Lab is made RGB through CIE XYZ, its white point made the white
 //     of sRGB;
 //   - Separation and DeviceN (and NChannel) are inks: the file gives a
@@ -291,8 +290,8 @@ func (cs *colourSpace) colour(c []float64) color.NRGBA {
 	case famRGB:
 		return color.NRGBA{b(c[0]), b(c[1]), b(c[2]), 255}
 	case famCMYK:
-		k := 1 - min(max(c[3], 0), 1)
-		return color.NRGBA{b((1 - c[0]) * k), b((1 - c[1]) * k), b((1 - c[2]) * k), 255}
+		r, g, bl := inkColours().rgb(b(c[0]), b(c[1]), b(c[2]), b(c[3]))
+		return color.NRGBA{r, g, bl, 255}
 	case famLab:
 		r, g, bl := labToRGB(c[0], c[1], c[2])
 		return color.NRGBA{b(r), b(g), b(bl), 255}
@@ -749,10 +748,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 			case cs.fam == famRGB:
 				p[0], p[1], p[2] = luts[0][s.at(x, y, 0)], luts[1][s.at(x, y, 1)], luts[2][s.at(x, y, 2)]
 			case cs.fam == famCMYK:
-				k := 255 - int(luts[3][s.at(x, y, 3)])
-				p[0] = uint8((255 - int(luts[0][s.at(x, y, 0)])) * k / 255)
-				p[1] = uint8((255 - int(luts[1][s.at(x, y, 1)])) * k / 255)
-				p[2] = uint8((255 - int(luts[2][s.at(x, y, 2)])) * k / 255)
+				p[0], p[1], p[2] = inkColours().rgb(luts[0][s.at(x, y, 0)], luts[1][s.at(x, y, 1)], luts[2][s.at(x, y, 2)], luts[3][s.at(x, y, 3)])
 			case cs.fam == famIndexed:
 				i := int(math.Round(tables[0][s.at(x, y, 0)]))
 				col := cs.palette[min(max(i, 0), cs.hival)]
@@ -808,13 +804,17 @@ func deviceRows(img *image.NRGBA, s *samples, fam family, luts [][]uint8, alpha 
 				at += step
 			}
 		case famCMYK:
+			// A run of one colour has it made once.
+			inks := inkColours()
+			last := [4]byte(src)
+			r, g, b := inks.rgb(luts[0][last[0]], luts[1][last[1]], luts[2][last[2]], luts[3][last[3]])
 			for ; len(src) >= 4; src = src[4:] {
+				if now := [4]byte(src); now != last {
+					last = now
+					r, g, b = inks.rgb(luts[0][now[0]], luts[1][now[1]], luts[2][now[2]], luts[3][now[3]])
+				}
 				p := img.Pix[at : at+4 : at+4]
-				k := 255 - int(luts[3][src[3]])
-				p[0] = uint8((255 - int(luts[0][src[0]])) * k / 255)
-				p[1] = uint8((255 - int(luts[1][src[1]])) * k / 255)
-				p[2] = uint8((255 - int(luts[2][src[2]])) * k / 255)
-				p[3] = 255
+				p[0], p[1], p[2], p[3] = r, g, b, 255
 				at += step
 			}
 		}

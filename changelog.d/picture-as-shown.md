@@ -36,6 +36,12 @@
     memory with data is higher**, for the pictures being made: the greatest scanned books tried take 700 to 930 MB
     with 4 workers, where they took 230 to 280, and the report 2.0 GB, where it took 1.7. No picture takes more than 1
     GiB, and those that wait 256 MiB together.
+  - **CMYK is made the colours of print** in every picture: samples, tables of colours, inks and JPEG. It was made RGB
+    by taking the inks from white, which made greens, blues and cyan far too bright, in maps and charts whose colours
+    are read against a legend. Now the colours are between those measured of the solid inks (Fogra's FOGRA47L, offset
+    printing). Beside what a viewer shows (poppler) the difference is 1.4 where it was 6.0 (CIEDE2000, the median of
+    16 files that were not looked at when the formula was chosen; of one picture at worst 8.0, was 15.1). White, black
+    and the grays of black alone stay neutral.
   - **Every filter of a stream counts against the limits**, with what it makes of its data, for pictures, the content
     of pages, fonts and attached files: only what the last one put out counted, so that a file of 12 KB whose streams
     decode to nothing at the end kept a reader busy for seconds. SECURITY.md lists what a file commands at each step

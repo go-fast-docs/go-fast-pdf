@@ -668,12 +668,13 @@
 //     which says why. The size, the type and the ID are those of the data given:
 //     for a JPEG that could not be decoded, or whose own header says
 //     another size than the PDF, they can differ from those of
-//     ImagesMeta, for which no data is looked at. The
-//     samples are made colours by their Decode array and colour space:
-//     gray, RGB, CMYK (made RGB by 1-C times 1-K, without a profile),
-//     Lab, an ICC profile by its number of components, a table of
-//     colours (Indexed), or inks (Separation, DeviceN), made colours of
-//     one of these by the file's function of their tints: sampled,
+//     ImagesMeta, for which no data is looked at. The samples are made
+//     colours by their Decode array and colour space: gray, RGB, CMYK
+//     (made RGB from the measured colours of the inks of a common way of
+//     printing, without the file's profile), Lab, an ICC profile by its
+//     number of components, a table of colours (Indexed), or inks
+//     (Separation, DeviceN), made colours of one of these by the file's
+//     function of their tints: sampled,
 //     exponential, stitching or PostScript calculator. A soft mask, a mask image or a range of colours
 //     masked makes the PNG's alpha. A stencil mask, which paints in the
 //     colour current where it is drawn, is black where it paints and
