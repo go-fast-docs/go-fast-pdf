@@ -3,6 +3,7 @@ package ccitt
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,5 +213,86 @@ func TestBitPositionPast32Bits(t *testing.T) {
 	r.align()
 	if r.pos != 16 || !r.done() || r.over() {
 		t.Errorf("at bit %d", r.pos)
+	}
+}
+
+// Block decodes one block of Group 4 after another from the same data,
+// with and without the code for the end, into wider rows, and is given up
+// when it is asked to.
+func TestBlock(t *testing.T) {
+	w, h, image := readPBM(t, "testdata/image.pbm")
+	data, err := os.ReadFile("testdata/g4.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stride = 32
+	// The image was coded with its black as white: see TestDecode.
+	want := make([]byte, stride*h)
+	for y := range h {
+		row := want[y*stride:][:stride]
+		for i, v := range image[y*((w+7)/8):][:(w+7)/8] {
+			row[i] = ^v
+		}
+		row[w/8] &= 0xFF << (8 - w%8)
+	}
+	var b Blocks // one for all: what one block leaves does not change the next
+	for _, c := range []struct {
+		data       []byte
+		rows, used int
+		damaged    bool
+	}{
+		{append(bytes.Clone(data), data...), h, len(data), false},
+		{data, h, len(data), false},
+		{data, h + 1, len(data), true},
+		{data[:len(data)-3], h, len(data) - 3, false}, // without the end
+		{data[:len(data)/2], h, -1, true},
+	} {
+		dst := make([]byte, stride*c.rows)
+		n, used, err := b.Block(dst, stride, w, c.rows, c.data, nil)
+		if errors.Is(err, ErrDamaged) != c.damaged || !c.damaged && n != c.rows {
+			t.Errorf("%d rows of %d, %v", n, c.rows, err)
+		}
+		if c.used >= 0 && used != c.used {
+			t.Errorf("%d bytes used, want %d", used, c.used)
+		}
+		if n > h || !bytes.Equal(dst[:n*stride], want[:n*stride]) {
+			t.Errorf("other pixels in %d rows", n)
+		}
+	}
+	stop := errors.New("stop")
+	if n, _, err := b.Block(make([]byte, stride*h), stride, w, h, data, func(int64) error { return stop }); n != 0 || err != stop {
+		t.Errorf("not stopped: %d rows, %v", n, err)
+	}
+	var told int64
+	if _, _, err := b.Block(make([]byte, stride*h), stride, w, h, data, func(n int64) error { told += n; return nil }); err != nil || told != int64(h*(w+rowCost)) {
+		t.Errorf("told of %d pixels, %v", told, err)
+	}
+}
+
+// TestMostChanges: the lists of Blocks are not longer than it says, for
+// data that codes as many changes as there can be.
+func TestMostChanges(t *testing.T) {
+	const w = 1000
+	for _, n := range []int{0, 1, 100, 400, 3000} {
+		// Horizontal modes of two runs of no pixels: 001, 00110101 and
+		// 0000110111.
+		var data []byte
+		bits := 0
+		for range n * 8 / 21 {
+			for _, c := range "001001101010000110111" {
+				if bits%8 == 0 {
+					data = append(data, 0)
+				}
+				data[bits/8] |= byte(c-'0') << (7 - bits%8)
+				bits++
+			}
+		}
+		var b Blocks
+		if _, _, err := b.Block(make([]byte, w), w/8, w, 8, data, nil); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%d bytes: %v", n, err)
+		}
+		if most := MostChanges(w, len(data)); len(b.ref) > most || len(b.cur) > most {
+			t.Errorf("%d bytes: lists of %d and %d, at most %d", n, len(b.ref), len(b.cur), most)
+		}
 	}
 }

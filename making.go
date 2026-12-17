@@ -519,7 +519,7 @@ func (s *storedImage) reads(g *givenImage) bool {
 // shows it. It reports whether all of it was made: it is not where the
 // reading was ended, and the part is then not handed on.
 func (st *state) deliver(part *gofastcore.Part, shown []shownImage) bool {
-	var unshown asStored
+	var unshown, damaged asStored
 	var cuts file.Cuts
 	for _, s := range shown {
 		g, of := s.given, s.given.of
@@ -569,6 +569,9 @@ func (st *state) deliver(part *gofastcore.Part, shown []shownImage) bool {
 		}
 		if s.first {
 			s.img.Data, pic.data = pic.data, nil // held by the block alone
+			if pic.damaged != nil {
+				damaged.add(pic.damaged.Error())
+			}
 		}
 		// The block says what the data is: where a JPEG could not be made
 		// as the page shows it, that is the file's own, of the size it is
@@ -582,6 +585,7 @@ func (st *state) deliver(part *gofastcore.Part, shown []shownImage) bool {
 		}
 	}
 	unshown.warn(part)
+	damaged.warnDamaged(part)
 	warnCuts(part, &cuts)
 	return st.making == nil || !stopped(st.stop)
 }

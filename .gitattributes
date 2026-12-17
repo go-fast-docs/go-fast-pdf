@@ -1,2 +1,3 @@
 *.pdf binary
 testdata/golden/** -text
+internal/jbig2/testdata/** -text

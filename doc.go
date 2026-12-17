@@ -663,7 +663,7 @@
 //     each in the colour of the pixel it lies in. JPEG 2000 is given
 //     as it is in the file, whatever the page does with it, and keeps the
 //     size and the ID of the image as it is stored; samples, of 1 to 16
-//     bits, and CCITT fax data are PNG. Where the data is not the picture
+//     bits, and CCITT fax and JBIG2 data are PNG. Where the data is not the picture
 //     as the page shows it, the page has the warning image.as_stored,
 //     which says why. The size, the type and the ID are those of the data given:
 //     for a JPEG that could not be decoded, or whose own header says
@@ -679,15 +679,18 @@
 //     masked makes the PNG's alpha. A stencil mask, which paints in the
 //     colour current where it is drawn, is black where it paints and
 //     white elsewhere. Damaged fax data gives the rows before the damage,
-//     the rest white. An image inside a content stream is read as an
+//     the rest white; damaged JBIG2 data the regions that can be read,
+//     with input.stream_damaged. An image inside a content stream is read as an
 //     image object is: its abbreviated keys, filters and colour spaces
 //     written out, a colour space it names looked up in the resources,
-//     and its data running to EI, or as far as its /L says. JBIG2
-//     images have no data, nor have images that cannot be made PNG:
+//     and its data running to EI, or as far as its /L says. Images that
+//     cannot be made PNG have no data:
 //     samples of other than 1, 2, 4, 8 or 16 bits, a colour space that
 //     is not read (Pattern, an ICC profile of other than 1, 3 or 4
 //     components and no alternate, inks whose function cannot be read
-//     or would take too long), damaged samples. Their page gets
+//     or would take too long), damaged samples, JBIG2 data with
+//     colours, in the template with 12 movable pixels or inside a
+//     content stream. Their page gets
 //     image.unsupported_encoding, which says why. With ImagesNone there
 //     are no image blocks. In a tagged PDF the first image drawn as part
 //     of a figure that the structure tree describes (/Alt) has that
@@ -1070,7 +1073,10 @@
 //	                          (the message says how its codes were
 //	                          read), or not to its end. One of the two
 //	                          cut at the limit for one stream is
-//	                          limit.exceeded. In an
+//	                          limit.exceeded. Also the JBIG2 data of an
+//	                          image or of its mask that is damaged, or
+//	                          has parts that are not read: the image is
+//	                          given as far as it could be read. In an
 //	                          XPS document, also a part that is damaged
 //	                          or missing (see above)
 //	input.ambiguous           the file had to be read by scanning and

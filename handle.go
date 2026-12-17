@@ -562,6 +562,8 @@ type state struct {
 	// They are made with the first image.
 	funcs, kindFuncs *function.Reader
 	funcWork         int
+	// jbig2 reads the JBIG2 data of the images and of their masks.
+	jbig2 jbig2Reader
 	// pictureStms are the object streams counted in pictures, by key.
 	pictureStms map[int64]bool
 }

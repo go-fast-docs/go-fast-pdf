@@ -10,6 +10,8 @@
 // the row is coded. Group 4 has no end-of-line codes and codes every row
 // against the one above.
 //
+// JBIG2 codes some of its pictures as Group 4 too: Block decodes those.
+//
 // What the data does not hold, or holds damaged, is white: the decoder
 // stops at the first code it cannot read and returns the rows before it.
 package ccitt
@@ -61,11 +63,63 @@ func Decode(data []byte, p Params, rows int) (out []byte, n int, err error) {
 		out[i] = white
 	}
 	d := decoder{r: reader{data: data}, cols: p.Columns}
+	if n, err = d.rows(out, stride, black, p, rows, nil); err == nil && n == 0 {
+		err = ErrDamaged
+	}
+	return out, n, err
+}
+
+// Blocks decodes blocks of Group 4 as JBIG2 has them (its MMR coding),
+// one after the other. It keeps the lists of the changes of colour in two
+// rows, the last and the one above, for the next block.
+type Blocks struct{ ref, cur []int }
+
+// MostChanges is the most changes of colour that a row of columns pixels
+// has in one of the lists of Blocks, for n bytes of data: each change
+// takes a bit of them at the least.
+func MostChanges(columns, n int) int { return int(min(2*int64(columns), 8*int64(n))) + 8 }
+
+// Block decodes a block of rows rows of columns pixels, all of which are
+// to be there. Black is 1, and dst, where row y starts at y*stride, is 0
+// at the start. n is the number of rows decoded, and err is ErrDamaged when
+// the data was damaged before them all. used is the bytes of data of the
+// block, with the code for its end if it has one. Before rows are decoded
+// work is told how many pixels are gone over, a number for the row itself
+// among them; an error it returns ends the decoding and is returned.
+func (b *Blocks) Block(dst []byte, stride, columns, rows int, data []byte, work func(pixels int64) error) (n, used int, err error) {
+	if columns <= 0 || columns > MaxColumns || rows <= 0 {
+		return 0, 0, ErrDamaged
+	}
+	d := decoder{r: reader{data: data}, cols: columns, ref: b.ref[:0], cur: b.cur[:0]}
+	n, err = d.rows(dst, stride, 0xFF, Params{K: -1, EndOfBlock: true}, rows, work)
+	b.ref, b.cur = d.ref, d.cur
+	if err == nil && n < rows {
+		err = ErrDamaged
+	}
+	if d.r.peek(24) == endOfBlock {
+		d.r.skip(24)
+	}
+	d.r.align()
+	return n, min(int(d.r.pos/8), len(data)), err
+}
+
+// endOfBlock is the code for the end of a block of Group 4.
+const endOfBlock = 0x001001
+
+// rows decodes up to rows rows into out, which is white, and returns how
+// many there were.
+func (d *decoder) rows(out []byte, stride int, black byte, p Params, rows int, work func(pixels int64) error) (n int, err error) {
 	// The reference row: where its colour changes, then the width three
 	// times, which ends any search along it.
-	ref := []int{p.Columns, p.Columns, p.Columns}
-	var cur []int
+	ref, cur := append(d.ref, d.cols, d.cols, d.cols), d.cur
+	// Enough rows at a time that telling of them costs nothing.
+	step := max(1<<16/(d.cols+rowCost), 1)
 	for n < rows {
+		if work != nil && n%step == 0 {
+			if err := work(int64(min(step, rows-n)) * int64(d.cols+rowCost)); err != nil {
+				return n, err
+			}
+		}
 		twoD := p.K < 0
 		if p.K >= 0 {
 			if p.EncodedByteAlign {
@@ -82,7 +136,7 @@ func Decode(data []byte, p Params, rows int) (out []byte, n int, err error) {
 			if p.EncodedByteAlign && n > 0 {
 				d.r.align()
 			}
-			if d.r.peek(24) == 0x001001 || d.r.done() {
+			if d.r.peek(24) == endOfBlock || d.r.done() {
 				break // the end of the block
 			}
 		}
@@ -92,26 +146,25 @@ func Decode(data []byte, p Params, rows int) (out []byte, n int, err error) {
 		} else {
 			cur, ok = d.row1D(cur[:0])
 		}
+		d.cur = cur
 		if !ok {
-			return out, n, ErrDamaged
+			return n, ErrDamaged
 		}
 		// The row's pixels: black between each change to black and the
 		// change after it.
 		row := out[n*stride : (n+1)*stride]
 		for i := 0; i < len(cur); i += 2 {
-			end := p.Columns
+			end := d.cols
 			if i+1 < len(cur) {
 				end = cur[i+1]
 			}
 			fill(row, cur[i], end, black)
 		}
 		n++
-		ref = append(append(ref[:0], cur...), p.Columns, p.Columns, p.Columns)
+		ref = append(append(ref[:0], cur...), d.cols, d.cols, d.cols)
+		d.ref = ref
 	}
-	if n < rows && n == 0 {
-		return out, n, ErrDamaged
-	}
-	return out, n, nil
+	return n, nil
 }
 
 // fill sets the pixels from x0 to x1 of a row to v.
@@ -131,7 +184,12 @@ func fill(row []byte, x0, x1 int, v byte) {
 type decoder struct {
 	r    reader
 	cols int
+	// ref and cur are the lists of rows, to be used again.
+	ref, cur []int
 }
+
+// rowCost is what a row costs to decode beside its pixels, in pixels.
+const rowCost = 64
 
 // endsOfLine reads the end-of-line codes before a row of Group 3, with
 // the zero bits that can pad them, and returns how many there were.

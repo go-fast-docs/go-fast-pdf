@@ -32,6 +32,9 @@ type imageSrc struct {
 	// took, for an image that is a file of its own, is what reading it took
 	// before, for another position (storedImage); nil where nobody asks.
 	took *int64
+	// jbig2 reads the JBIG2 data of the image and of its mask, and keeps
+	// what the next image may use too; nil where nothing is kept.
+	jbig2 *jbig2Reader
 }
 
 // maskedBy returns the mask m of the image, as an image.
@@ -157,8 +160,7 @@ func (k *imageKind) shown() bool { return k.samples || k.jpeg }
 // JPEG data is handed over as it is where it is the picture the page
 // shows, and is otherwise written again: as PNG for an image with a mask
 // that can be read, which the dictionaries say. JPEG 2000 data is handed over as it is.
-// Samples, and CCITT fax data, are written as PNG (raster.go). JBIG2 is
-// not delivered.
+// Samples, and CCITT fax and JBIG2 data, are written as PNG (raster.go).
 func kindOfImage(f *file.File, fr *function.Reader, src imageSrc, w, h int) imageKind {
 	k := formOfImage(f, fr, src)
 	if k.shown() {
@@ -173,7 +175,7 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 	if xobj.Kind != syntax.Stream && !(src.inline && xobj.Kind == syntax.Dict) {
 		return imageKind{why: "the image is not a stream"}
 	}
-	fax := false
+	codec := "" // of samples of one bit
 	switch lastFilter(f, xobj).NameString() {
 	case "DCTDecode", "DCT":
 		if _, _, ok := maskSize(f, xobj); ok {
@@ -183,9 +185,12 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 	case "JPXDecode":
 		return imageKind{mime: "image/jp2"}
 	case "CCITTFaxDecode", "CCF":
-		fax = true
+		codec = "CCITT fax"
 	case "JBIG2Decode":
-		return imageKind{why: "JBIG2 encoding"}
+		if src.inline {
+			return imageKind{why: "JBIG2 data inside a content stream, where the format does not allow it"}
+		}
+		codec = "JBIG2"
 	}
 	png := imageKind{mime: mimePNG, samples: true}
 	if mask := f.Resolve(xobj.Get("ImageMask")); mask.Kind == syntax.Bool && mask.N != 0 {
@@ -195,9 +200,9 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 	if cs.fam == famNone {
 		return imageKind{why: why}
 	}
-	if fax {
+	if codec != "" {
 		if cs.n != 1 {
-			return imageKind{why: "CCITT fax data in a colour space of more than one component"}
+			return imageKind{why: codec + " data in a colour space of more than one component"}
 		}
 		return png
 	}
@@ -262,11 +267,16 @@ func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t turn) str
 //
 //	decoded  what each filter of a stream put out, or took in where that is
 //	         more, whatever came of it (file.File.DecodeCounted); then the
-//	         samples of CCITT data, with each row rounded up to a byte, and
-//	         of a JPEG mask, w*h + w*h*(scans-1)/4. With it, what the
-//	         objects weigh that are read for a picture, where one has more
-//	         than some 1,000 values (file.File.Heavy), and what the object
-//	         streams decode to that only its data uses, each once
+//	         samples of CCITT data, with each row rounded up to a byte, of a
+//	         JPEG mask, w*h + w*h*(scans-1)/4, and of JBIG2 data the same as
+//	         of CCITT, or an eighth of the pixels gone over where that is
+//	         more, with 6 for each bit of its codes and 1 for each of an
+//	         integer (jbig2.Result.Used); and as much for its globals, once
+//	         for the images that follow each other with the same: 1.18 times
+//	         the samples for scanned pages. With it, what the objects
+//	         weigh that are read for a picture, where one has more than some
+//	         1,000 values (file.File.Heavy), and what the object streams
+//	         decode to that only its data uses, each once
 //	px     its pixels
 //	blocks the samples of the blocks of a JPEG: its width and its height
 //	       each rounded up to whole blocks (8 times the greatest sampling
@@ -421,6 +431,9 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 		}
 		pic.limit = m.limit
 	}
+	if pic.damaged = s.damaged; pic.damaged == nil {
+		pic.damaged = m.s.damaged
+	}
 	// What is made beside the samples, and the size: that of the mask,
 	// where it is finer and there is room.
 	px := int64(s.width) * int64(s.height)
@@ -545,6 +558,19 @@ func (s *asStored) warn(part *gofastcore.Part) {
 		what = fmt.Sprintf("the data of %d images on the page is not as the page shows them; of the first: ", s.n)
 	}
 	part.Warn(gofastcore.SeverityWarning, warnImageAsStored, what+printable(s.why))
+}
+
+// warnDamaged says on the part that the JBIG2 data of images, which s
+// counts, is damaged and was read as far as it could be.
+func (s *asStored) warnDamaged(part *gofastcore.Part) {
+	if s.n == 0 {
+		return
+	}
+	what := "an image on the page is given as far as its data could be read: "
+	if s.n > 1 {
+		what = fmt.Sprintf("%d images on the page are given as far as their data could be read; of the first: ", s.n)
+	}
+	part.Warn(gofastcore.SeverityWarning, gofastcore.WarnInputStreamDamaged, what+printable(s.why))
 }
 
 // image completes one image block: its ID, its media type and size and,
@@ -674,7 +700,7 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 		}
 		if kind.shown() || of.reads(given) {
 			if read = !st.making.next(given, *st.pictures); read {
-				src.hold, src.stop = st.making.hold, st.stop
+				src.hold, src.stop, src.jbig2 = st.making.hold, st.stop, &st.jbig2
 				st.making.work()
 				defer st.making.leave()
 				pic, todo, err = imageData(f, st.funcs, src, kind, ref.turn, st.f.imageStream, st.pictures, &left)
