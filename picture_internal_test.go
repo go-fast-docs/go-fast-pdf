@@ -15,53 +15,11 @@ import (
 	"time"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 )
-
-// TestTurn: where a pixel comes from (from) and where it goes (steps) are
-// the two sides of one thing, and the names of the positions say what
-// they do: a quarter turn four times is none, and a mirror twice.
-func TestTurn(t *testing.T) {
-	const w, h = 5, 3
-	stored := func(x, y int) int { return 10*y + x }
-	shown := func(tu turn) (out []int) {
-		sw, sh := tu.size(w, h)
-		for y := range sh {
-			for x := range sw {
-				sx, sy := tu.from(x, y, w, h)
-				out = append(out, stored(sx, sy))
-			}
-		}
-		return out
-	}
-	for tu := range turn(8) {
-		want := shown(tu)
-		got := make([]int, w*h)
-		first, right, down := tu.steps(w, h)
-		for y := range h {
-			for x := range w {
-				got[first+x*right+y*down] = stored(x, y)
-			}
-		}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("position %d: steps %v, from %v", tu, got, want)
-		}
-	}
-	names := map[string][]int{}
-	for tu, name := range turnNames {
-		names[name] = shown(turn(tu))
-	}
-	for name, first := range map[string]string{
-		"": "[0 1 2 3 4", "-r90": "[20 10 0 21 11", "-r180": "[24 23 22 21 20", "-r270": "[4 14 24 3 13",
-		"-m": "[4 3 2 1 0", "-m90": "[24 14 4 23 13", "-m180": "[20 21 22 23 24", "-m270": "[0 10 20 1 11",
-	} {
-		if got := fmt.Sprint(names[name]); len(names) != 8 || got[:len(first)] != first {
-			t.Errorf("%q shows %s, want %s ...", name, got, first)
-		}
-	}
-}
 
 // TestSampleRows: the rows of samples of each depth, in each position,
 // with and without bits left over at the end of a row, make the picture
@@ -79,7 +37,7 @@ func TestSampleRows(t *testing.T) {
 			for i := range pal {
 				pal[i] = color.NRGBA{uint8(i), uint8(3 * i), uint8(255 - i), 255}
 			}
-			for tu := range turn(8) {
+			for tu := range corepicture.Turn(8) {
 				m := &sampleImage{s: &s, pal: pal, t: tu}
 				var out bytes.Buffer
 				if err := writeSamplePNG(&out, m, nil); err != nil {
@@ -89,13 +47,13 @@ func TestSampleRows(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%d bits, %d wide, position %d: %v", bpc, w, tu, err)
 				}
-				sw, sh := tu.size(w, h)
+				sw, sh := tu.Size(w, h)
 				if got.Bounds() != image.Rect(0, 0, sw, sh) {
 					t.Fatalf("%d bits, %d wide, position %d: %v", bpc, w, tu, got.Bounds())
 				}
 				for y := range sh {
 					for x := range sw {
-						sx, sy := tu.from(x, y, w, h)
+						sx, sy := tu.From(x, y, w, h)
 						if c := color.NRGBAModel.Convert(got.At(x, y)); c != pal[s.at(sx, sy, 0)] {
 							t.Fatalf("%d bits, %d wide, position %d, at %d, %d: %v", bpc, w, tu, x, y, c)
 						}
@@ -115,7 +73,7 @@ func madeNow(pic picture, todo *making, err error) (picture, error) {
 }
 
 // readJPEG is jpegPicture of the JPEG that src is.
-func readJPEG(f *file.File, fr *function.Reader, src imageSrc, t turn, limit func() int64, room *int64, work *int) (picture, *making, error) {
+func readJPEG(f *file.File, fr *function.Reader, src imageSrc, t corepicture.Turn, limit func() int64, room *int64, work *int) (picture, *making, error) {
 	data, _, _, err := src.decode(f, limit())
 	if err != nil {
 		return picture{}, nil, err
@@ -155,7 +113,7 @@ func TestJPEGBounds(t *testing.T) {
 	copy(huge[at+5:], "\xFF\xFF\xFF\xFF") // 65535 by 65535, of a few bytes
 	wide := bytes.Clone(huge)
 	copy(wide[at+5:], "\x20\x00\x40\x00") // 8192 by 16384: 2^27 pixels
-	scans := flatJPEG(pdftest.JPEG{Width: 640, Height: 480, Components: 3, Progressive: true, Scans: maxJPEGScans})
+	scans := flatJPEG(pdftest.JPEG{Width: 640, Height: 480, Components: 3, Progressive: true, Scans: corepicture.MaxScans})
 	for _, c := range []struct {
 		name string
 		data []byte
@@ -200,8 +158,8 @@ func TestJPEGCost(t *testing.T) {
 	} {
 		c.j.Width, c.j.Height = w, h
 		data := flatJPEG(c.j)
-		head, ok := readJPEGHeader(data)
-		if !ok || head.width != w || head.height != h || head.n != c.j.Components || head.progressive != c.j.Progressive {
+		head, ok := corepicture.ReadJPEG(data)
+		if !ok || head.Width != w || head.Height != h || head.Components != c.j.Components || head.Progressive != c.j.Progressive {
 			t.Fatalf("%s: %+v, %v", c.name, head, ok)
 		}
 		made := int64(4 * w * h)
@@ -211,7 +169,7 @@ func TestJPEGCost(t *testing.T) {
 		if strings.Contains(c.dict, "/Mask") {
 			made = 5*w*h + 16*h
 		}
-		need, counts := head.cost(made)
+		need, counts := head.Cost(made)
 
 		f, src := jpegFile(t, c.dict+" /Width 1000 /Height 700", data)
 		fr, work, room := function.NewReader(f), maxFunctionWork, int64(1<<30)
@@ -229,8 +187,8 @@ func TestJPEGCost(t *testing.T) {
 			t.Errorf("%s: counts for %d, want %d", c.name, spent, counts)
 		}
 
-		head, _ = readJPEGHeader(data[:len(data)/2]) // it has fewer scans
-		_, counts = head.cost(made)
+		head, _ = corepicture.ReadJPEG(data[:len(data)/2]) // it has fewer scans
+		_, counts = head.Cost(made)
 		f, src = jpegFile(t, c.dict+" /Width 1000 /Height 700", data[:len(data)/2])
 		fr, room = function.NewReader(f), 1<<30
 		if pic, err := madeNow(readJPEG(f, fr, src, 0, upTo(1<<26), &room, &work)); err != nil || pic.stored == "" || pic.limit || 1<<30-room != counts {
@@ -261,7 +219,7 @@ func TestPictureStopped(t *testing.T) {
 	if err := writeSamplePNG(&bytes.Buffer{}, &sampleImage{s: &bits, pal: color.Palette{color.NRGBA{A: 255}}}, &stop); !errors.Is(err, errStopped) {
 		t.Errorf("writing samples: %v", err)
 	}
-	if todo, err = turnFile(picture{data: data, mime: mimeJPEG}, turnUp, &room); err != nil {
+	if todo, err = turnFile(picture{data: data, mime: mimeJPEG}, corepicture.Up, &room); err != nil {
 		t.Fatal(err)
 	}
 	if pic, err := todo.run(&stop); !errors.Is(err, errStopped) {
@@ -348,7 +306,7 @@ func FuzzJPEGPicture(f *testing.F) {
 			return
 		}
 		const most = 1 << 22
-		tu, room, work := turn(position%8), pictureRoom{work: most, files: most}, maxFunctionWork
+		tu, room, work := corepicture.Turn(position%8), pictureRoom{work: most, files: most}, maxFunctionWork
 		pic, err := madeNow(imageData(fl, fr, src, kind, tu, most, &room, &work))
 		// A stream of 8 filters takes as much 8 times, once.
 		if room.work < -8*most || room.work > most || room.files < -8*most {

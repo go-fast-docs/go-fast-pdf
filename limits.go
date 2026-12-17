@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/xmlscan"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/font"
@@ -85,6 +86,9 @@ var (
 	boundTableCells = &file.Bound{Key: "table cells", Message: func(_, _ int64) string {
 		return fmt.Sprintf("a grid of more than %d cells (rows times columns) is not given as a table; its text is laid out as the rest of the page is", maxTableCells)
 	}}
+	boundUnder = &file.Bound{Key: "text under images", Message: func(n, _ int64) string {
+		return fmt.Sprintf("the page has too many images to compare each with its text: its smallest images do not say how much text is under them (%d images)", n)
+	}}
 	// Of a page of an XPS document.
 	boundXPSLinks = &file.Bound{Key: "links", Message: func(n, _ int64) string {
 		return fmt.Sprintf("links of a page past %d were not kept (%d links)", xps.MaxLinks, n)
@@ -127,7 +131,7 @@ var (
 		return fmt.Sprintf("images of more than %d pixels, or %d on a side, were not given their data (%d images)", maxImagePixels, 1<<20, n)
 	}}
 	boundPictures = &file.Bound{Key: "pictures", Message: func(n, _ int64) string {
-		return fmt.Sprintf("images were given as the file holds them, or with fewer pixels than their mask has, not as the page shows them: one is made only up to %d pixels, %d scans of a JPEG and %d bytes of memory, and all of them up to %d times the limit on decoded bytes (%d images)", maxImagePixels, maxJPEGScans, maxPictureBytes, pictureWork, n)
+		return fmt.Sprintf("images were given as the file holds them, or with fewer pixels than their mask has, not as the page shows them: one is made only up to %d pixels, %d scans of a JPEG and %d bytes of memory, and all of them up to %d times the limit on decoded bytes (%d images)", maxImagePixels, corepicture.MaxScans, corepicture.MaxBytes, pictureWork, n)
 	}}
 	boundPictureRoom = &file.Bound{Key: "pictures, all", Message: func(n, _ int64) string {
 		return gofastcore.DecodeLimitMessage(fmt.Sprintf("the data of images is not included, for which %d times as much is decoded as for the pages (%d images)", pictureWork, n))

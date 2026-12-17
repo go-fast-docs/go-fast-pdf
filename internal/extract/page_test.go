@@ -245,6 +245,30 @@ func TestImages(t *testing.T) {
 			}
 		}
 	})
+	t.Run("what the entries on its masks refer to is not read", func(t *testing.T) {
+		// Every image drawn is asked whether it can be seen through,
+		// whatever the options. What its entries refer to can be of any
+		// size and is parsed again for each image.
+		for _, c := range []struct {
+			entry string
+			want  bool
+		}{
+			{"/SMask %d 0 R", true}, {"/Mask %d 0 R", true}, {"/SMaskInData %d 0 R", false}, {"/ImageMask %d 0 R", false},
+			{"/SMask null /Mask null /SMaskInData 0 /ImageMask false", false}, {"/Mask [0 0]", true}, {"/SMaskInData 1", true}, {"/ImageMask true", true},
+		} {
+			f := imageDoc(t, "/Im Do", func(b *pdftest.Builder) string {
+				entry := c.entry
+				if big := b.Add("[" + strings.Repeat("0 1 ", 10000) + "]"); strings.Contains(entry, "%d") {
+					entry = fmt.Sprintf(entry, big)
+				}
+				return fmt.Sprintf("/XObject << /Im %d 0 R >>", b.AddStream("/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8 "+entry, []byte("x")))
+			}).View()
+			res := Page(f, &f.Pages()[0], Options{Images: true})
+			if len(res.Images) != 1 || res.Images[0].SeeThrough != c.want || f.Heavy() != 0 {
+				t.Errorf("%s: images %+v, %d bytes of heavy objects read; want SeeThrough %v", c.entry, res.Images, f.Heavy(), c.want)
+			}
+		}
+	})
 	t.Run("images inside forms", func(t *testing.T) {
 		f := imageDoc(t, "/Outer Do", func(b *pdftest.Builder) string {
 			img := b.AddStream("/Type /XObject /Subtype /Image /Width 3 /Height 4", nil)

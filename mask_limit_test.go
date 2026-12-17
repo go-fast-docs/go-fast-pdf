@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
 )
 
@@ -52,7 +53,7 @@ func TestMaskOverTheLimit(t *testing.T) {
 			// a pixel, four bytes a pixel for the image with its mask, 16 a
 			// row, four a colour of the table, and what any picture counts
 			// for.
-			whole := int64(pictureFloor + c.bytes + c.maskBytes + w*h + 4*w*h + 16*h)
+			whole := int64(corepicture.Floor + c.bytes + c.maskBytes + w*h + 4*w*h + 16*h)
 			if strings.Contains(c.image, "/Indexed") {
 				whole += 2 * 4
 			}

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/pdftest"
@@ -61,32 +62,6 @@ func TestFinest(t *testing.T) {
 	}
 }
 
-// TestJPEGCounts holds the sum of what a JPEG counts for.
-func TestJPEGCounts(t *testing.T) {
-	for _, c := range []struct {
-		j            pdftest.JPEG
-		made, counts int64
-	}{
-		{pdftest.JPEG{Width: 1, Height: 1, Components: 1}, 1, 1024 + 64},
-		{pdftest.JPEG{Width: 100, Height: 50, Components: 3}, 4 * 5000, 1024 + 104*56*3 + (4*5000 - 104*56*3)},
-		{pdftest.JPEG{Width: 100, Height: 50, Components: 4}, 4 * 5000, 1024 + 104*56*4},
-		{pdftest.JPEG{Width: 100, Height: 50, Components: 1, Progressive: true, Scans: 9}, 5000, 0},
-	} {
-		h, ok := readJPEGHeader(flatJPEG(c.j))
-		if !ok {
-			t.Fatal("no header")
-		}
-		if c.counts == 0 { // each scan but the first is a quarter more
-			if c.counts = 1024 + 104*56 + 104*56*int64(h.scans-1)/4; h.scans < 9 {
-				t.Errorf("%d scans", h.scans)
-			}
-		}
-		if _, counts := h.cost(c.made); counts != c.counts {
-			t.Errorf("%d by %d, %d: counts for %d, want %d", c.j.Width, c.j.Height, c.j.Components, counts, c.counts)
-		}
-	}
-}
-
 // TestMakingStopped: the rows of a picture are not gone through to the end
 // once the reading has ended: of the samples, the mask, and the layers.
 func TestMakingStopped(t *testing.T) {
@@ -116,11 +91,7 @@ func TestMakingStopped(t *testing.T) {
 	if fillRGB(make([]byte, 3*w*h), image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420), w, h, true, &stop) {
 		t.Error("the colours of a JPEG")
 	}
-	for _, img := range []image.Image{image.NewGray(image.Rect(0, 0, w, h)), image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio422)} {
-		if _, err := turnUp.file(img, &stop); !errors.Is(err, errStopped) {
-			t.Errorf("a file: %v", err)
-		}
-	}
+
 }
 
 // exif is a segment of EXIF data with an orientation, between two other
@@ -159,9 +130,9 @@ func TestKeptJPEGIsUpright(t *testing.T) {
 		want := withSegments(plain, exif(order, 1), []byte(profileSegment))
 		for _, c := range []struct {
 			dict string
-			t    turn
+			t    corepicture.Turn
 			kept bool
-		}{{"", 0, true}, {"", turnUp, false}, {"/Decode [1 0 1 0 1 0]", 0, false}} {
+		}{{"", 0, true}, {"", corepicture.Up, false}, {"/Decode [1 0 1 0 1 0]", 0, false}} {
 			f, src := jpegFile(t, "/ColorSpace /DeviceRGB /Width 40 /Height 24 "+c.dict, data)
 			work, room := maxFunctionWork, int64(1<<30)
 			pic, err := madeNow(readJPEG(f, function.NewReader(f), src, c.t, upTo(1<<26), &room, &work))
@@ -204,7 +175,7 @@ func TestKeptJPEGIsUpright(t *testing.T) {
 // TestTurnedFile: a JPEG file that is turned keeps its profile, and one of
 // four inks has the colours that such a JPEG has in a PDF.
 func TestTurnedFile(t *testing.T) {
-	turned := func(data []byte, by turn) picture {
+	turned := func(data []byte, by corepicture.Turn) picture {
 		room := int64(1 << 30)
 		todo, err := turnFile(picture{data: data, mime: mimeJPEG}, by, &room)
 		if err != nil {
@@ -223,7 +194,7 @@ func TestTurnedFile(t *testing.T) {
 				j.Scans = 2
 			}
 			data := withSegments(flatJPEG(j), exif(binary.BigEndian, 6), []byte(profileSegment))
-			pic := turned(data, turnSwap)
+			pic := turned(data, corepicture.Swap)
 			if !bytes.Contains(pic.data, []byte(profileSegment)) || bytes.Contains(pic.data, []byte("Exif")) || pic.width != 24 || pic.height != 40 {
 				t.Errorf("%d components: %d by %d, %d bytes", n, pic.width, pic.height, len(pic.data))
 			}
@@ -233,11 +204,11 @@ func TestTurnedFile(t *testing.T) {
 	cmyk := pdftest.JPEG{Width: 40, Height: 24, Components: 4, Adobe: pdftest.Adobe(0), At: func(x, y int) [4]uint8 { return [4]uint8{0, 180, 180, 255} }}.Bytes()
 	f, src := jpegFile(t, "/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0] /Width 40 /Height 24", withSegments(cmyk, []byte(profileSegment)))
 	work, room := maxFunctionWork, int64(1<<30)
-	pdf, err := madeNow(readJPEG(f, function.NewReader(f), src, turnUp, upTo(1<<26), &room, &work))
+	pdf, err := madeNow(readJPEG(f, function.NewReader(f), src, corepicture.Up, upTo(1<<26), &room, &work))
 	if err != nil {
 		t.Fatal(err)
 	}
-	xps := turned(withSegments(cmyk, []byte(profileSegment)), turnUp)
+	xps := turned(withSegments(cmyk, []byte(profileSegment)), corepicture.Up)
 	a, err := jpeg.Decode(bytes.NewReader(pdf.data))
 	if err != nil {
 		t.Fatal(err)

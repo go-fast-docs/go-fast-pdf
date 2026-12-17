@@ -206,7 +206,7 @@ func TestImageDisplay(t *testing.T) {
 					shown++
 				}
 			}
-			if n := strings.Count(sb.String(), "!["); n != shown {
+			if n := strings.Count(sb.String(), "<!-- image -->"); n != shown { // their data is not asked for
 				t.Errorf("%d images in the Markdown with every reason excluded, want %d:\n%s", n, shown, sb.String())
 			}
 		})

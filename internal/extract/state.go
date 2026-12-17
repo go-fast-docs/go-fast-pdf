@@ -95,10 +95,18 @@ type gstate struct {
 	// whole is painted with the opacity in force outside it.
 	fillAlpha, strokeAlpha float32
 	alphaScale             float32
+	// blended is set by a blend mode (/BM) other than Normal, masked by a
+	// soft mask (/SMask), and groupSeen when what the transparency group
+	// being drawn is painted over can show through it: by any of these
+	// what an image is painted over may still be seen.
+	blended, masked, groupSeen bool
 
 	// clip is the number of the text object whose text, shown in a
 	// clipping render mode, is part of the clipping path; 0 if none.
 	clip int32
+
+	// clipTo is the clip in force (clip.go).
+	clipTo clipBox
 
 	// lineWidth is the width of stroked lines, for rules (rules.go).
 	lineWidth float64
@@ -106,6 +114,12 @@ type gstate struct {
 	// fillPattern is the name of the pattern that fills, "" when the
 	// colour of a fill is not a pattern (pattern.go).
 	fillPattern string
+}
+
+// seenThrough reports whether what is painted can let show what is under
+// it, by the graphics state.
+func (g *gstate) seenThrough() bool {
+	return g.fillAlpha < 1 || g.blended || g.masked || g.groupSeen
 }
 
 func initialState() gstate {
@@ -137,6 +151,14 @@ func (in *interp) extGState(raw []byte) {
 			if v, ok := in.f.Resolve(dict.List[i+1]).Float(); ok {
 				g.strokeAlpha = float32(math.Min(math.Max(v, 0), 1)) * g.alphaScale
 			}
+		case "BM":
+			mode := in.f.Resolve(dict.List[i+1])
+			if list := mode.Elems(); len(list) > 0 {
+				mode = in.f.Resolve(list[0])
+			}
+			g.blended = !mode.IsName("Normal") && !mode.IsName("Compatible")
+		case "SMask":
+			g.masked = in.f.Resolve(dict.List[i+1]).IsDict()
 		case "LW":
 			if v, ok := in.f.Resolve(dict.List[i+1]).Float(); ok {
 				g.lineWidth = max(finite(v), 0)

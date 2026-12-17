@@ -218,7 +218,9 @@ func (x *Fixed) Image(m [6]float64, r [4]float64, axes [6]float64, name, alt, al
 		y0, y1 = min(y0, q[i+1]), max(y1, q[i+1])
 	}
 	in.images = append(in.images, Image{Name: name, Alt: alt, AltName: altName, NoPaint: Unpainted(alpha), Rect: [4]float64{x0, y0, x1 - x0, y1 - y0}, Quad: q, MCID: -1,
-		Axes: [4]float64{axes[0], axes[1], axes[2], axes[3]}})
+		Axes: [4]float64{axes[0], axes[1], axes[2], axes[3]},
+		// Whether the image has an alpha is in its data, which is not read.
+		After: int32(len(in.text)), SeeThrough: true})
 }
 
 // Warn adds a warning to the page, once for each code.

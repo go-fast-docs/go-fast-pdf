@@ -52,6 +52,14 @@ func (s *Scanner) Raw(o Operand) []byte {
 	return s.data[o.off:o.end]
 }
 
+// Offset returns where the text of an operand begins in the stream being
+// read, for Since; ok is false for one that a stream before it gave.
+func (s *Scanner) Offset(o Operand) (at int, ok bool) { return int(o.off), !o.carried }
+
+// Since returns what was read of the stream from at on, up to the end of
+// the operator returned last.
+func (s *Scanner) Since(at int) []byte { return s.data[at:s.pos] }
+
 // Float returns the value of a Number, or 0.
 func (s *Scanner) Float(o Operand) float64 {
 	if o.Kind != Number {

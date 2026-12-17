@@ -8,8 +8,10 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"slices"
 	"sync/atomic"
 
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
@@ -22,7 +24,7 @@ import (
 // says more of the picture than its bytes do, they are decoded and the
 // picture is written again (jpegPicture):
 //
-//   - the page shows it turned or mirrored (turn.go);
+//   - the page shows it turned or mirrored (go-fast-core's picture.Turn);
 //   - its colours are not gray, RGB or the YCbCr that stands for RGB:
 //     four components are inks, which programs that know nothing of the
 //     PDF take for their opposite, or for nothing; a Separation is the
@@ -32,22 +34,11 @@ import (
 // With a mask it is written as PNG, for JPEG has no transparency, else
 // as JPEG. Its samples become colours as those of any image do
 // (raster.go). What cannot be decoded is handed on as it is in the file,
-// and the page says so (warnImageAsStored).
-
-const (
-	// jpegQuality is the quality JPEG is written at.
-	jpegQuality = 92
-	// maxJPEGScans bounds the scans of a JPEG that is decoded. Each goes
-	// over the whole picture however few bytes it has; a progressive JPEG
-	// has about 10.
-	maxJPEGScans = 100
-	// maxPictureBytes bounds the memory one JPEG is decoded in.
-	maxPictureBytes = 1 << 30
-)
+// and the page says so (gofastcore.WarnImageAsStored).
 
 // errPictureLimit is a picture not made as the page shows it because of
 // the bounds on that (boundPictures).
-var errPictureLimit = errors.New("decoding it would take more than the limits allow")
+var errPictureLimit = corepicture.ErrLimit
 
 // picture is the data of an image, ready to be handed on.
 type picture struct {
@@ -68,79 +59,8 @@ type picture struct {
 	damaged error
 }
 
-// jpegHeader is what a JPEG says of itself before its first scan.
-type jpegHeader struct {
-	width, height int
-	n             int // components
-	ids           [4]byte
-	maxH, maxV    int // the greatest sampling factors
-	progressive   bool
-	jfif          bool
-	adobe         int // the transformation of Adobe's marker, -1 for none
-	scan          int // where the first scan is
-	scans         int
-}
-
-// readJPEGHeader reads the header of a JPEG; ok is false where it has
-// none that can be read.
-func readJPEGHeader(data []byte) (h jpegHeader, ok bool) {
-	h.adobe = -1
-	h.scan = jpegSegments(data, func(marker byte, p []byte) {
-		switch {
-		case marker == 0xE0 && bytes.HasPrefix(p, []byte("JFIF\x00")):
-			h.jfif = true
-		case marker == 0xEE && len(p) >= 12 && bytes.HasPrefix(p, []byte("Adobe")):
-			h.adobe = int(p[11])
-		case isSOF(marker) && h.n == 0 && len(p) >= 6 && int(p[5]) <= 4 && len(p) >= 6+3*int(p[5]):
-			h.height, h.width, h.n = int(p[1])<<8|int(p[2]), int(p[3])<<8|int(p[4]), int(p[5])
-			h.progressive = marker == 0xC2
-			for c := range h.n {
-				h.ids[c] = p[6+3*c]
-				h.maxH, h.maxV = max(h.maxH, int(p[7+3*c]>>4)), max(h.maxV, int(p[7+3*c]&15))
-			}
-		}
-	})
-	if h.scan == 0 || h.n == 0 || h.width == 0 || h.height == 0 || h.maxH == 0 || h.maxV == 0 {
-		return h, false
-	}
-	// The coded pixels cannot hold the marker of a scan.
-	h.scans = bytes.Count(data[h.scan:], []byte{0xFF, 0xDA})
-	return h, true
-}
-
-// isSOF reports whether a marker begins a frame: SOF0 to SOF15, but for
-// DHT, JPG and DAC.
-func isSOF(m byte) bool { return m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC }
-
-// jpegSegments calls each with the segments of a JPEG before its first
-// scan, and returns where that is, 0 for none.
-func jpegSegments(data []byte, each func(marker byte, p []byte)) (scan int) {
-	if len(data) < 2 || data[0] != 0xFF || data[1] != 0xD8 {
-		return 0
-	}
-	for i := 2; i+4 <= len(data); {
-		m := data[i+1]
-		switch {
-		case data[i] != 0xFF, m == 0xFF:
-			i++ // not a marker, which decoders pass over, or a fill byte
-			continue
-		case m == 0, m == 1, m >= 0xD0 && m <= 0xD8:
-			i += 2 // no segment
-			continue
-		case m == 0xD9:
-			return 0
-		case m == 0xDA:
-			return i
-		}
-		n := int(data[i+2])<<8 | int(data[i+3])
-		if n < 2 || i+2+n > len(data) {
-			return 0
-		}
-		each(m, data[i+4:i+2+n])
-		i += 2 + n
-	}
-	return 0
-}
+// jpegHeader is the header of a JPEG, read as a PDF has it read.
+type jpegHeader struct{ corepicture.JPEG }
 
 // transformed reports whether the first three components are luminance
 // and chrominance. In a PDF (ISO 32000-1, table 13) Adobe's marker says
@@ -150,21 +70,21 @@ func jpegSegments(data []byte, each func(marker byte, p []byte)) (scan int) {
 // four are not.
 func (h *jpegHeader) transformed(param int) bool {
 	switch {
-	case h.adobe >= 0:
-		return h.adobe != 0
-	case param == 0 || h.n == 3 && h.namedRGB() && !h.jfif:
+	case h.Adobe >= 0:
+		return h.Adobe != 0
+	case param == 0 || h.Components == 3 && h.namedRGB() && !h.JFIF:
 		return false
 	}
-	return h.n == 3 || param > 0
+	return h.Components == 3 || param > 0
 }
 
-func (h *jpegHeader) namedRGB() bool { return string(h.ids[:3]) == "RGB" }
+func (h *jpegHeader) namedRGB() bool { return string(h.IDs[:3]) == "RGB" }
 
 // asRead reports whether a reader that has only the JPEG takes its three
 // components for what transformed says: such readers go by JFIF's marker
 // first, and know nothing of the filter's parameters.
 func (h *jpegHeader) asRead(transformed bool) bool {
-	return transformed == (h.jfif || h.adobe > 0 || h.adobe < 0 && !h.namedRGB())
+	return transformed == (h.JFIF || h.Adobe > 0 || h.Adobe < 0 && !h.namedRGB())
 }
 
 // reader returns the JPEG without what its header says of its colours,
@@ -174,22 +94,22 @@ func (h *jpegHeader) asRead(transformed bool) bool {
 func (h *jpegHeader) reader(data []byte, transformed bool, stop *atomic.Bool) io.Reader {
 	head := []byte{0xFF, 0xD8}
 	switch {
-	case h.n == 3:
+	case h.Components == 3:
 		// With JFIF's marker the components are always taken for YCbCr,
 		// and left as they are (image.YCbCr).
 		head = append(head, "\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"...)
-	case h.n == 4:
+	case h.Components == 4:
 		head = append(head, "\xFF\xEE\x00\x0EAdobe\x00\x64\x00\x00\x00\x00"...)
 		head = append(head, 2*btou8(transformed))
 	}
-	jpegSegments(data, func(m byte, p []byte) {
+	corepicture.JPEGSegments(data, func(m byte, p []byte) {
 		if m >= 0xE0 && m <= 0xEF || m == 0xFE {
 			return // an application's, or a comment
 		}
 		n := len(p) + 2
 		head = append(append(head, 0xFF, m, byte(n>>8), byte(n)), p...)
 	})
-	return io.MultiReader(bytes.NewReader(head), &stopReader{bytes.NewReader(data[h.scan:]), stop}, bytes.NewReader([]byte{0xFF, 0xD9}))
+	return io.MultiReader(bytes.NewReader(head), &stopReader{bytes.NewReader(data[h.Scan:]), stop}, bytes.NewReader([]byte{0xFF, 0xD9}))
 }
 
 // errStopped ends the decoding and the writing of a picture when the
@@ -220,32 +140,11 @@ func (w *stopWriter) Write(p []byte) (int, error) {
 	return w.w.Write(p)
 }
 
-// cost returns what decoding the JPEG takes, and making of it a picture of
-// made bytes of pixels, with what its mask takes: need is the most memory
-// at once, and counts what it counts for (pictureFloor): what one scan and
-// the encoder take, and a quarter of it for every scan after the first. All
-// follows from the header, so what is left for the pictures after it is
-// known before it is decoded, and is the same whether it can be or not.
-func (h *jpegHeader) cost(made int64) (need, counts int64) {
-	mw, mh := 8*h.maxH, 8*h.maxV
-	// The decoder makes whole blocks, of each component as if none had
-	// fewer samples than another.
-	blocks := int64((h.width+mw-1)/mw*mw) * int64((h.height+mh-1)/mh*mh) * int64(h.n)
-	planes := blocks
-	if h.progressive {
-		planes *= 5 // four bytes more for each coefficient, until the end
-	}
-	px := int64(h.width) * int64(h.height)
-	counts = pictureFloor + max(blocks, made) + blocks*int64(max(h.scans-1, 0))/4
-	// The samples side by side, and the picture.
-	return max(planes+px*int64(h.n)+made, counts), counts
-}
-
 // fits reports whether the JPEG may be decoded, for a picture of made
 // bytes: room is what is left for the pictures.
 func (h *jpegHeader) fits(made, room int64) bool {
-	need, _ := h.cost(made)
-	return int64(h.width)*int64(h.height) <= maxImagePixels && h.scans <= maxJPEGScans && need <= min(room, maxPictureBytes)
+	held, _ := h.Cost(made)
+	return h.Fits(made) && held <= room
 }
 
 // samples decodes the JPEG, one that fits, into samples of 8 bits.
@@ -254,8 +153,8 @@ func (h *jpegHeader) samples(data []byte, transformed bool, stop *atomic.Bool) (
 	if err != nil {
 		return s, err
 	}
-	w, ht := h.width, h.height
-	s = samples{width: w, height: ht, bpc: 8, n: h.n}
+	w, ht := h.Width, h.Height
+	s = samples{width: w, height: ht, bpc: 8, n: h.Components}
 	if b := img.Bounds(); b.Dx() != w || b.Dy() != ht {
 		return s, errors.New("a JPEG of another size than it says")
 	}
@@ -369,11 +268,12 @@ func decodes(f *file.File, xobj syntax.Value, n int) bool {
 // room: where there is too little left of it, the file's bytes are given.
 // Where the picture is still to be made, todo is what makes it
 // (imageData).
-func jpegPicture(f *file.File, fr *function.Reader, src imageSrc, data []byte, t turn, limit func() int64, room *int64, work *int) (pic picture, todo *making) {
+func jpegPicture(f *file.File, fr *function.Reader, src imageSrc, data []byte, t corepicture.Turn, limit func() int64, room *int64, work *int) (pic picture, todo *making) {
 	uprightEXIF(data)
 	pic = picture{data: data, mime: mimeJPEG, file: true}
 	_, _, masked := maskOf(f, src.v)
-	h, ok := readJPEGHeader(data)
+	j, ok := corepicture.ReadJPEG(data)
+	h := jpegHeader{j}
 	if !ok {
 		v := f.Resolve(src.v.Get("ColorSpace"))
 		cs, _ := readColourSpace(f, fr, v, 0, 0, nil)
@@ -382,13 +282,13 @@ func jpegPicture(f *file.File, fr *function.Reader, src imageSrc, data []byte, t
 		}
 		return pic, nil
 	}
-	pic.width, pic.height = h.width, h.height
-	changed := decodes(f, src.v, h.n)
+	pic.width, pic.height = h.Width, h.Height
+	changed := decodes(f, src.v, h.Components)
 	param := -1
 	if v, ok := f.Resolve(lastParms(f, src.v).Get("ColorTransform")).Integer(); ok {
 		param = int(btou8(v != 0))
 	}
-	cs, why := jpegColours(f, fr, src.v, h.n, 0, nil)
+	cs, why := jpegColours(f, fr, src.v, h.Components, 0, nil)
 	transformed := h.transformed(param)
 	if why != "" {
 		pic.stored = "its colours are not known, " + why
@@ -406,7 +306,7 @@ func jpegPicture(f *file.File, fr *function.Reader, src imageSrc, data []byte, t
 		}
 		var decoded int64
 		var cut bool
-		m, decoded, why, cut = readMask(f, src, h.n, 8, limit())
+		m, decoded, why, cut = readMask(f, src, h.Components, 8, limit())
 		if *room -= decoded; cut {
 			return limited()
 		}
@@ -414,8 +314,8 @@ func jpegPicture(f *file.File, fr *function.Reader, src imageSrc, data []byte, t
 			pic.stored, pic.limit = why, m.limit
 		}
 	}
-	gray := cs.fam == famGray && h.n == 1
-	same := !changed && (gray || cs.fam == famRGB && h.n == 3)
+	gray := cs.fam == famGray && h.Components == 1
+	same := !changed && (gray || cs.fam == famRGB && h.Components == 3)
 	if t == 0 && m.none() && same && (gray || h.asRead(transformed)) {
 		return pic, nil
 	}
@@ -432,23 +332,23 @@ const notDecoded = "a JPEG that is not decoded: "
 // takes is taken from room here, and nil is returned where there is too
 // little. gray says that it is made of gray pixels, and same that it has
 // the colours of the JPEG, whose profile then goes with it.
-func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader, raw picture, m *mask, t turn, gray, same, transformed bool, limit func() int64, room *int64, work *int) *making {
+func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader, raw picture, m *mask, t corepicture.Turn, gray, same, transformed bool, limit func() int64, room *int64, work *int) *making {
 	pic := picture{stored: raw.stored, limit: raw.limit, damaged: m.s.damaged}
-	px := int64(h.width) * int64(h.height)
+	px := int64(h.Width) * int64(h.Height)
 	made := 4 * px
 	if gray {
 		made = px
 	}
-	ow, oh := h.width, h.height
+	ow, oh := h.Width, h.Height
 	coarse := false
 	if !m.none() {
 		made = 5*px + rowBytes(t, ow, oh) // the alpha
 		if m.finer(ow, oh) {
 			ow, oh = finest(ow, oh, m.s.width, m.s.height)
-			if fine := layerBytes(h.width, h.height, ow, oh) + rowBytes(t, ow, oh); (ow != h.width || oh != h.height) && h.fits(fine, *room) {
+			if fine := layerBytes(h.Width, h.Height, ow, oh) + rowBytes(t, ow, oh); (ow != h.Width || oh != h.Height) && h.fits(fine, *room) {
 				made = fine
 			} else {
-				ow, oh, coarse = h.width, h.height, true
+				ow, oh, coarse = h.Width, h.Height, true
 				pic.stored = coarser + errPictureLimit.Error()
 			}
 		}
@@ -456,17 +356,17 @@ func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader,
 	if !h.fits(made, *room) {
 		return nil
 	}
-	need, counts := h.cost(made)
+	need, counts := h.Cost(made)
 	*room -= counts
 	if limit() <= 0 {
 		return nil // a limit of 0 is none
 	}
-	cs, _ := jpegColours(f, fr, src.v, h.n, limit(), work)
+	cs, _ := jpegColours(f, fr, src.v, h.Components, limit(), work)
 	if *room -= cs.decoded + cs.labBytes(px); cs.cut != nil || *room < 0 {
 		return nil
 	}
-	dec := decodeOf(f, src.v, h.n, 8, &cs, false)
-	pic.width, pic.height = t.size(ow, oh)
+	dec := decodeOf(f, src.v, h.Components, 8, &cs, false)
+	pic.width, pic.height = t.Size(ow, oh)
 	return &making{
 		held:   need + int64(len(raw.data)) + int64(len(m.s.data)) + pngRowsHeld(pic.width),
 		inTurn: cs.fam == famFunc,
@@ -499,7 +399,7 @@ func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader,
 				return pic, err
 			}
 			pic.mime = mimeJPEG
-			err = jpeg.Encode(&stopWriter{&out, stop}, opaqueImage(img), &jpeg.Options{Quality: jpegQuality})
+			err = jpeg.Encode(&stopWriter{&out, stop}, opaqueImage(img), &jpeg.Options{Quality: corepicture.Quality})
 			pic.data = out.Bytes()
 			if err == nil && same {
 				pic.data = withProfile(pic.data, raw.data)
@@ -512,17 +412,7 @@ func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader,
 // withProfile returns the JPEG out with the colour profile of the JPEG
 // from, where that has one.
 func withProfile(out, from []byte) []byte {
-	var profile []byte
-	jpegSegments(from, func(m byte, p []byte) {
-		if m == 0xE2 && bytes.HasPrefix(p, []byte("ICC_PROFILE\x00")) {
-			n := len(p) + 2
-			profile = append(append(profile, 0xFF, m, byte(n>>8), byte(n)), p...)
-		}
-	})
-	if profile == nil {
-		return out
-	}
-	return bytes.Join([][]byte{out[:2], profile, out[2:]}, nil)
+	return slices.Insert(out, 2, corepicture.JPEGProfile(from)...)
 }
 
 // uprightEXIF makes the orientation that the EXIF data of a JPEG states 1,
@@ -530,7 +420,7 @@ func withProfile(out, from []byte) []byte {
 // look at it, and a program that is given the JPEG alone may turn the
 // picture by it.
 func uprightEXIF(data []byte) {
-	jpegSegments(data, func(m byte, p []byte) {
+	corepicture.JPEGSegments(data, func(m byte, p []byte) {
 		if m != 0xE1 || len(p) < 14 || string(p[:6]) != "Exif\x00\x00" {
 			return
 		}

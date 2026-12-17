@@ -10,6 +10,7 @@ import (
 	"math"
 	"sync/atomic"
 
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/ccitt"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
@@ -58,7 +59,7 @@ import (
 const (
 	// maxImagePixels bounds the images written as PNG; the bytes decoded
 	// for them count against Limits.MaxDecodedBytes too.
-	maxImagePixels = 1 << 28
+	maxImagePixels = corepicture.MaxPixels
 	// maxColourSpaceDepth bounds the colour spaces followed from one: an
 	// ICC profile's alternate, the base of an indexed one.
 	maxColourSpaceDepth = 8
@@ -292,7 +293,7 @@ func (cs *colourSpace) colour(c []float64) color.NRGBA {
 	case famRGB:
 		return color.NRGBA{b(c[0]), b(c[1]), b(c[2]), 255}
 	case famCMYK:
-		r, g, bl := inkColours().rgb(b(c[0]), b(c[1]), b(c[2]), b(c[3]))
+		r, g, bl := corepicture.InkColours().RGB(b(c[0]), b(c[1]), b(c[2]), b(c[3]))
 		return color.NRGBA{r, g, bl, 255}
 	case famLab:
 		r, g, bl := labToRGB(c[0], c[1], c[2])
@@ -481,7 +482,7 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 			return s, decoded, errNotSamples
 		}
 		// The JPEG's own size, before anything is made of that size, and its
-		// scans, each of which goes over all of it (maxJPEGScans).
+		// scans, each of which goes over all of it (corepicture.MaxScans).
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
 		if err != nil {
 			return s, decoded, err
@@ -497,7 +498,7 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 		// pixels cannot hold it, and where a comment does too much is asked
 		// for.
 		take, scans := w*h, int64(bytes.Count(raw, []byte{0xFF, 0xDA}))
-		if scans > maxJPEGScans {
+		if scans > corepicture.MaxScans {
 			return s, decoded, errPictureLimit
 		}
 		if bytes.Contains(raw, []byte{0xFF, 0xC2}) {
@@ -706,12 +707,12 @@ func decodeOf(f *file.File, xobj syntax.Value, n, bpc int, cs *colourSpace, sten
 // for its pixels, beside the samples (pixelBytes). The work of a colour
 // space's function is taken from work. It looks at nothing of the file,
 // and ends with errStopped at the next row once stop holds true.
-func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha []byte, t turn, work *int, stop *atomic.Bool) (image.Image, int64, error) {
+func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha []byte, t corepicture.Turn, work *int, stop *atomic.Bool) (image.Image, int64, error) {
 	w, h := s.width, s.height
-	sw, sh := t.size(w, h)
+	sw, sh := t.Size(w, h)
 	rect := image.Rect(0, 0, sw, sh)
 	// Where pixel x of row y goes: its rows have no bytes between them.
-	first, right, down := t.steps(w, h)
+	first, right, down := t.Steps(w, h)
 	maxv := s.maxValue()
 	// The value of each sample of each component, by a table.
 	tables := make([][]float64, s.n)
@@ -835,7 +836,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 			case cs.fam == famRGB:
 				p[0], p[1], p[2] = luts[0][s.at(x, y, 0)], luts[1][s.at(x, y, 1)], luts[2][s.at(x, y, 2)]
 			case cs.fam == famCMYK:
-				p[0], p[1], p[2] = inkColours().rgb(luts[0][s.at(x, y, 0)], luts[1][s.at(x, y, 1)], luts[2][s.at(x, y, 2)], luts[3][s.at(x, y, 3)])
+				p[0], p[1], p[2] = corepicture.InkColours().RGB(luts[0][s.at(x, y, 0)], luts[1][s.at(x, y, 1)], luts[2][s.at(x, y, 2)], luts[3][s.at(x, y, 3)])
 			case cs.fam == famIndexed:
 				i := int(math.Round(tables[0][s.at(x, y, 0)]))
 				col := cs.palette[min(max(i, 0), cs.hival)]
@@ -866,9 +867,9 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 // bits of a device colour space, a row at a time: the colours of the loop
 // of raster for those spaces, which takes them a sample at a time. It
 // returns false where stop ended it.
-func deviceRows(img *image.NRGBA, s *samples, fam family, luts [][]uint8, alpha []byte, t turn, stop *atomic.Bool) bool {
+func deviceRows(img *image.NRGBA, s *samples, fam family, luts [][]uint8, alpha []byte, t corepicture.Turn, stop *atomic.Bool) bool {
 	w, n, stride := s.width, s.n, s.stride()
-	first, right, down := t.steps(w, s.height)
+	first, right, down := t.Steps(w, s.height)
 	step := 4 * right
 	for y := 0; y < s.height; y++ {
 		if stopped(stop) {
@@ -892,13 +893,13 @@ func deviceRows(img *image.NRGBA, s *samples, fam family, luts [][]uint8, alpha 
 			}
 		case famCMYK:
 			// A run of one colour has it made once.
-			inks := inkColours()
+			inks := corepicture.InkColours()
 			last := [4]byte(src)
-			r, g, b := inks.rgb(luts[0][last[0]], luts[1][last[1]], luts[2][last[2]], luts[3][last[3]])
+			r, g, b := inks.RGB(luts[0][last[0]], luts[1][last[1]], luts[2][last[2]], luts[3][last[3]])
 			for ; len(src) >= 4; src = src[4:] {
 				if now := [4]byte(src); now != last {
 					last = now
-					r, g, b = inks.rgb(luts[0][now[0]], luts[1][now[1]], luts[2][now[2]], luts[3][now[3]])
+					r, g, b = inks.RGB(luts[0][now[0]], luts[1][now[1]], luts[2][now[2]], luts[3][now[3]])
 				}
 				p := img.Pix[at : at+4 : at+4]
 				p[0], p[1], p[2], p[3] = r, g, b, 255

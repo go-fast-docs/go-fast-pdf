@@ -213,10 +213,11 @@ func TestPicturesOfAttachmentsCostNoPage(t *testing.T) {
 			t.Errorf("%d pictures have their data, want 4: the room is one for all", given)
 		}
 	}
-	// In a document of another kind, whose context carries no such room,
-	// the pages of one document are safe from its own pictures.
+	// In a document of another kind the pages of one document are safe from
+	// its own pictures too, and what those take is gone of the room that the
+	// two share.
 	ctx, outerBudget := gofastcore.WithDecodeBudget(context.Background(), gofastcore.Limits{MaxDecodedBytes: limit / 2}, 0)
-	before := outerBudget.Left()
+	before := outerBudget.PictureLeft()
 	doc, err := gofastpdf.Extract(ctx, bytes.NewReader(book), int64(len(book)), &gofastcore.Options{Images: gofastcore.ImagesData})
 	if err != nil {
 		t.Fatal(err)
@@ -224,8 +225,15 @@ func TestPicturesOfAttachmentsCostNoPage(t *testing.T) {
 	if lost := textLost(doc.Parts, pages); lost != "" {
 		t.Error(lost)
 	}
-	if took := before - outerBudget.Left(); took < 2*7*400*300/8 {
-		t.Errorf("%d bytes are gone for the documents after it, want an eighth of what two pictures count for", took)
+	if took := before - outerBudget.PictureLeft(); took < 2*(7*400*300+16*300+1024) {
+		t.Errorf("%d are gone of the room for pictures, want what two of them count for", took)
+	}
+	given := 0
+	for _, p := range doc.Parts {
+		given += len(p.Blocks[len(p.Blocks)-1].Image.Data)
+	}
+	if gone := limit/2 - outerBudget.PictureDataLeft(); given == 0 || gone != int64(given) {
+		t.Errorf("%d bytes are gone of the room for data, want the %d given", gone, given)
 	}
 }
 

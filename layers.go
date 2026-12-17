@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"sync/atomic"
 
+	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
@@ -28,7 +29,7 @@ import (
 // the dictionaries.
 func finest(w, h, mw, mh int) (int, int) {
 	ow, oh := max(w, mw), max(h, mh)
-	if px := int64(ow) * int64(oh); px > maxImagePixels || layerBytes(w, h, ow, oh) > maxPictureBytes {
+	if px := int64(ow) * int64(oh); px > maxImagePixels || layerBytes(w, h, ow, oh) > corepicture.MaxBytes {
 		return w, h
 	}
 	return ow, oh
@@ -85,7 +86,7 @@ func (s *samples) oneColour(stop *atomic.Bool) bool {
 // inked is the picture of one colour with the mask m, in the position t:
 // the samples of the mask, whose values are the colour, more and less
 // opaque (a palette). No pixels are made.
-func inked(c color.NRGBA, m *mask, t turn) *sampleImage {
+func inked(c color.NRGBA, m *mask, t corepicture.Turn) *sampleImage {
 	pal := make(color.Palette, len(m.lut))
 	for v, a := range m.lut {
 		pal[v] = color.NRGBA{c.R, c.G, c.B, a}
@@ -99,11 +100,11 @@ func inked(c color.NRGBA, m *mask, t turn) *sampleImage {
 // the letters of scans look the same, and the PNG is two and a half times
 // as large. It looks at nothing of the file, and ends with errStopped at
 // the next row once stop holds true.
-func layered(col *image.NRGBA, m *mask, ow, oh int, t turn, stop *atomic.Bool) (*image.NRGBA, error) {
+func layered(col *image.NRGBA, m *mask, ow, oh int, t corepicture.Turn, stop *atomic.Bool) (*image.NRGBA, error) {
 	w, h := col.Rect.Dx(), col.Rect.Dy()
-	sw, sh := t.size(ow, oh)
+	sw, sh := t.Size(ow, oh)
 	img := image.NewNRGBA(image.Rect(0, 0, sw, sh))
-	first, right, down := t.steps(ow, oh)
+	first, right, down := t.Steps(ow, oh)
 	step := 4 * right
 	// Of each column of the picture, where its colour is in a row of col,
 	// and its column of the mask.

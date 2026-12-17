@@ -95,6 +95,8 @@ type Extractor struct {
 	NoRuledTables bool
 
 	NoOffPageText bool
+
+	SkipScanImages int
 }
 
 type File struct {
