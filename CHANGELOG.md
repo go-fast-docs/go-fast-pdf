@@ -1,5 +1,90 @@
 # Changelog
 
+## v0.15.0 (2026-12-20)
+
+- **Pins go-fast-core v0.12.1 (from v0.10.0)**: `gofastpdf` takes its shared flags for formatting and pictures (README; go-fast-core's README, Inline Markdown, Images and Commands).
+  - **The JSON has schema version 0.5**: `id`, `width`, `height` and `data` of an image are those of the picture as the page shows it, as the entry on that says.
+  - **Markdown has the formatting and the links of the document: `-spans` is on for it, and `-emphasis` with it.** `-emphasis=false` leaves out bold, italic and the like and keeps the links; `-spans=false` leaves out the links of text too, and gives the text as it was but for pictures and the end of a heading like `Code #`, now `Code \#`. No option brings back two things: the line of a picture with no address was `![](its ID)`, a link that led nowhere, and is `<!-- image -->` with the alternative text on the next line; and a link to a script (`javascript:`, `vbscript:`, `data:`), which `-spans` wrote, is its text alone. The Markdown a Go program gets has the formatting when it sets `Options.Spans`, and the escapes in any case; `RenderOptions.NoEmphasis` leaves both out.
+  - The Markdown of the 1,089 development files is 9.6% smaller, for the lines of pictures; formatting, links and escapes make 0.6% of it. Writing it takes 1.7 seconds of processor time, where it took 2.0.
+  - **`-images files` and `-images-dir` save pictures to files, which Markdown and JSON link to.** A picture has one file, named after its bytes; nothing in the folder is ever replaced or removed; a document whose picture cannot be saved fails and is not written.
+  - New `TestPicturesAndFormatting` in the command.
+- **go-fast-core v0.11.0: pictures go by the rules all the libraries share.** The eight positions, the colours of the inks of print, the header and the cost of a JPEG, the turning of the PNG and JPEG images of XPS pages, the room for pictures and the code `image.as_stored` are now go-fast-core's (package `picture`). They were copies here. Over 1,089 development files and 175 scanned documents no text, no picture and no ID differs.
+  - The message of `image.as_stored` is the one the other libraries have: "the data of 2 images is not as the document shows them; of the first: …".
+  - **One room for pictures over documents of every kind**: a PDF attached to a message or a Word file now shares the 8 times `MaxDecodedBytes` of that message or file for what is decoded for pictures, and its `MaxDecodedBytes` for the data handed on. It had 8 times what that document had left, and an eighth of what it used was taken from the text of the files after it.
+  - A JPEG that is decoded counts for the bytes of its file too. A PNG image of an XPS page that the page turns counts for 1,024 bytes and its own bytes when it is opened, then for 8 times its bytes, its pixels, and 16 for each row and for each of the pixels along its longer side; it counted for 1,024, its pixels and 16 for each row before and after it is turned. In none of the files tried does a picture reach a limit by this.
+  - A PNG image of an XPS page that the page turns keeps what the file says of its colours (`gAMA`, `iCCP` and so on), which was lost. One picture of the 11 XPS files tried has this.
+  - The notice of Fogra's measurements is in the `NOTICE` of go-fast-core, where the table is now.
+- **A picture that a page crops says so in `Image.Crop`** (`Options.Images` at `ImagesMeta` or `ImagesData`). A page often draws a picture whole and lets only a part show, through a clipping path (`W`, `W*`) or a form's `/BBox`, and nothing said what the page left out. The picture is still given whole, as it is stored, so no pixel is ever cut, and `Image.Crop` states what the page cuts off: `Left`, `Top`, `Right` and `Bottom`, each the part of the stored width or height, from 0 to 1, and `Width` and `Height` of the stored picture in pixels, so that a program can cut the part shown itself. The crop is the smallest rectangle along the rows and columns of the picture around what the box of the clip lets show; of a clip that is no rectangle the box around it counts. What else hides a part — the edge of the page, what is painted over it, its mask — is not stated, and a picture that tiles an area is not said to be cropped. `Image.Crop` is nil where the clip cuts nothing, and the ID, the size and the data are unchanged.
+  - Of the 51,844 pictures that 1,066 development files give, 1,015 state a crop, in 52 files; 52 of them show less than half of the picture. The sides are those of the picture as it is stored, also where the page turns it: its `Image.Width` and `Image.Height` are then those of the picture turned, and `Crop.Width` and `Crop.Height` those of the picture stored.
+  - New `TestCutOf`, `TestImageCrop`, `TestImageCropOnPage` and `TestImageCropJSON`.
+- `ImageCrop` and `picture.Cut.Of` of go-fast-core v0.12.0 state a crop of this kind.
+- **An object of more than 65,536 elements that an image names as its colour space, colour key, decode array or filters is not read.** It was parsed whole again for each image that named it: a file of 6 MB with 200 small images took 3.5 to 8.3 seconds to read, and takes 0.03 to 0.07 now. The first 65,536 elements are read once, and the image is read as if the entry were not there; the file says so with one `limit.exceeded` (`some objects of more than 65536 elements were named as the colour space, colour key, decode array or filters of an image, where only a small one has a meaning; they were not read (4 objects)`). New `TestResolveSmall` and `TestBigObjectNamedByImages`; they failed before the change.
+- **JBIG2 images are given with their data, as PNG.** They were listed with their size and `image.unsupported_encoding`, so the pages of many scanned documents could not be handed to OCR. With `ImagesData` they are now decoded, as images, stencils and masks (also of JPEG images), and shown as the page shows them, like any other picture. With `ImagesMeta` their media type is now `image/png`, where it was empty. The decoder (`internal/jbig2`) is written from the standard, ITU-T T.88, and reads all of it but colours and the template with 12 movable pixels, with no new dependency.
+  - **A scan in layers whose letters are a JBIG2 mask** has its data with that mask, and its pixels where they are finer. It was the coarse picture without its mask, with `image.as_stored`. This is so where the picture itself is samples or JPEG: those in JPEG 2000 (96 of 105 in a sample of the layers of scans) are given as before, without the mask and with `image.as_stored`.
+  - Data that is damaged in part gives what could be read of it, and the page says so with `input.stream_damaged`. Data with no page or no region that can be read, data with colours or that template alone, and JBIG2 in an inline image, which PDF does not allow, have no data and `image.unsupported_encoding`, as before. A page of another size than the picture, data that goes on after what it codes, and data that ends more than 1,024 bits before it are said too. One file is known whose data is whole and has this warning, `bitmap-trailing-7fff-stripped-harder-refine.pdf`: the standard lets an encoder leave out bytes at the end without a bound, and that file, made to test this, leaves out 12 KB, which looks like damage.
+  - The pictures count against the room that all pictures have (8 times `MaxDecodedBytes`), so they cost no page, and the memory that decoding one takes is held to `MaxStreamBytes`. A deadline ends it. See `SECURITY.md`.
+  - Over 1,089 development files and 175 scanned documents, with the data of the images, before this change and after it: 106 files have pictures they had not (108 in 66 files, 5,257 in 40), 344 JPEG pictures of one scanned book in layers have their mask, and nothing else differs but the media types and the warnings: the text is the same, and no page and no picture is lost. The 11,944 JBIG2 images and masks of these files were compared with what Poppler and PDFium make of them: all are the pixels of one of them at least but two, which are damaged on purpose. Of the scans none has a warning of damage, of the 110 pictures in the development files three.
+  - Time: 13 milliseconds a picture with the PNG made of it, over the scans. JBIG2 is decoded in the order of the pages, one picture at a time, beside the pages being read; only the PNG is made by several workers: 40 scans with 5,257 such pictures take 70 seconds with 1 worker and 42 with 4, and 131 and 147 MB of memory at most.
+  - New `TestJBIG2Images`, `TestJBIG2Bitmaps` (57 files that are one picture, coded in as many ways), `TestJBIG2Damaged`, `TestJBIG2GlobalsShared`, `TestJBIG2SameForAnyWorkers`, `TestJBIG2Masks`, `TestJBIG2Regions`, and the tests and the fuzz target of `internal/jbig2`. `TestImagesNotDelivered` no longer has JBIG2 among what is not delivered.
+- **The data of an image is the picture as the page shows it** (`Options.Images` at `ImagesData`, `--images data`). It
+  was the picture as the file stores it: a scan that the file holds upside down and turns over on the page came out
+  upside down, a JPEG in CMYK came out as a dark negative in other programs, and a JPEG lost its mask, so that what
+  the page leaves out was black or showed what lies under it. Now the matrices that place the image and the page's
+  `/Rotate` turn and mirror it, to the nearest of the eight positions that right angles and mirrors give; a JPEG's
+  `Decode` array, colour space, `ColorTransform` and mask are followed. A JPEG that needs none of this is still the
+  file's own bytes; any other is decoded and written again, as PNG with a mask and else as JPEG of quality 92, with
+  the colour profile of the first where its colours are unchanged. The same is done for the PNG and JPEG images of XPS
+  pages that are turned or mirrored.
+  - **A mask finer than its image gives its pixels**: a scan in layers holds its letters in the mask of a coarse
+    image, and came out as the coarse image alone, 2 by 2 pixels at worst. The data, with its width and height
+    (`ImagesMeta` too), has the pixels of the mask, each in the colour of the image's pixel it lies in.
+  - `Image.Width` and `Image.Height` are those of the picture as it is shown, with `ImagesMeta` too, and the media
+    type of a JPEG with a mask is `image/png`. The box is unchanged.
+  - **The ID of an image says its position** where that is not the one it is stored in: `obj-12-r90`, `-r180`, `-r270`
+    (turned clockwise), `-m` (mirrored), `-m90`, `-m180`, `-m270`. An image drawn in two positions is two pictures,
+    with two IDs, and each has its data once. `obj-12` is as before. The same holds in XPS: an image's ID is no longer
+    always the name of a part, but that name and `-r90` and so on for one that is turned or mirrored.
+  - New warning `image.as_stored`, a code shared with the other libraries: the data of an image is not as the page
+    shows it, and why: a JPEG that cannot be decoded, a JPEG 2000 image that the page turns, masks or gives other
+    colours, a mask that cannot be read (also of samples, which was silent before), a matte.
+  - **Asking for the data of images costs no page**: what is decoded for them is counted apart from what the pages
+    take, up to 8 times `MaxDecodedBytes`, also where a caller sets that. A scanned book ended, with its text, where
+    its pictures had used up the limit. Past the new one a JPEG is given as the file holds it, and other images have
+    no data. Each counts for 1,024 bytes at least. The data handed on is at most `MaxDecodedBytes` for all images
+    together; past it, in page order, they have none. The pages say both (`limit.exceeded`).
+  - New bounds on the JPEG that is decoded: 100 scans and 1 GiB of memory for one. Past them, or past what there is
+    for all pictures, the file's JPEG is given, with `limit.exceeded`, and with the ID and the size of the image as it
+    is stored.
+  - The orientation that a JPEG's EXIF data states is set to upright in the data handed on: a PDF viewer does not
+    follow it, and other programs would turn the picture.
+  - **The pictures of a document are made several at a time** (`Options.Workers`, shared with the pages being read),
+    and the document is the same for any number of workers. A report with 38,000 CMYK pictures, which v0.14.0 did not
+    decode, takes 20 seconds with its data and 1 worker, where v0.14.0 takes 13, and 11 with 2 (9.5), 6.9 with 4 (8.6)
+    and 4.5 with 12 (7.9): with one or two it is slower, for no more cores are used than there are workers. **The peak
+    memory with data is higher**, for the pictures being made: the greatest scanned books tried take 700 to 930 MB
+    with 4 workers, where they took 230 to 280, and the report 2.0 GB, where it took 1.7. No picture takes more than 1
+    GiB, and those that wait 256 MiB together.
+  - **CMYK is made the colours of print** in every picture: samples, tables of colours, inks and JPEG. It was made RGB
+    by taking the inks from white, which made greens, blues and cyan far too bright, in maps and charts whose colours
+    are read against a legend. Now the colours are between those measured of the solid inks (Fogra's FOGRA47L, offset
+    printing). Beside what a viewer shows (poppler) the difference is 1.4 where it was 6.0 (CIEDE2000, the median of
+    16 files that were not looked at when the formula was chosen; of one picture at worst 8.0, was 15.1). White, black
+    and the grays of black alone stay neutral.
+  - **Every filter of a stream counts against the limits**, with what it makes of its data, for pictures, the content
+    of pages, fonts and attached files: only what the last one put out counted, so that a file of 12 KB whose streams
+    decode to nothing at the end kept a reader busy for seconds. SECURITY.md lists what a file commands at each step
+    from an image on a page to its data, and what bounds it.
+- **A scanned page that already holds its text says so** (README, Scanned pages that hold their text). The text under a scan comes from
+  the text recognition of another program and can be wrong, so by default the output has both, the text and the picture, as before.
+  - New warning `part.image_text` (info), a code shared with the other libraries: pictures cover at least half of the page, and at least half of its characters have no
+    ink, or 85% of them have no ink or were covered by a picture painted after them. Of a picture cropped to a rectangle, what shows counts; one cropped to another shape hides nothing. It gives the share of the page and the number of characters, with every `Options.Images`.
+  - New `text_under` in the `attrs` of an image: how many such characters are in its box. A scan with none, or very few, still needs OCR.
+  - New setting `Extractor.SkipScanImages`, `--skip-scan-images N` of the command, off by default: with `ImagesData`, the pictures on pages with this
+    warning and at least N such characters have no data and are not decoded. They are still listed, with `no_data` in `attrs`. What is in the
+    picture alone, such as a figure or a signature, is then not in the output. The command says on standard error how many pictures it held back.
+  - The same for XPS pages, for text with no ink.
+  - New bound: 16,777,216 comparisons of images with text on one page; past it the smallest images do not say what is under them (`limit.exceeded`).
+
 ## v0.14.0 (2026-12-16)
 
 - **A small file can no longer take a large object's memory once for each worker.** An object that does not fit what is kept of the objects of a file was parsed by every page that names it, by all the pages read side by side at the same time: a file of 5 KB, 200 pages that name one table of 524,288 values, took 810 MiB with 4 workers and more than 2 GB with 8, at the default limits, also under a deadline. An object of more than 65,536 values is now parsed while no other such object is, and the last one is kept for the pages that need it next. That file takes 114 MiB with 1 worker, 115 with 4, 156 with 8 and 403 with 24, and with 4 workers 0.06 seconds in place of 2. The text is unchanged.
