@@ -569,6 +569,12 @@ clockwise, `obj-12-m` is mirrored left to right, and `obj-12-m90`, `-m180` and `
 clockwise. An image drawn in two positions is two pictures, and each has its data once in the document; equal
 IDs are equal data. The bounding box is where the picture is on the page, and does not depend on any of this.
 
+A picture is always given whole, so that a program sees all that is in its documents. What a page does not
+show — the part outside a clipping path (`W`, `W*`) or a form's `/BBox` — is stated, not done: `crop` says,
+as parts of the stored width and height (`left`, `top`, `right`, `bottom`) and the stored `width` and `height`
+in pixels, what the page cuts off, so that a program can cut the part shown itself. It is nil where the page
+shows all of the picture.
+
 What cannot be done is said. A JPEG that is damaged, or that a limit leaves no room for, is given as the file
 holds it (its block then gives the type, the size and the ID it is stored with, which `--images meta` cannot know), and so is a JPEG 2000 image that the page
 turns, masks or gives other colours than its data says; a picture whose mask cannot be read is given without it, one whose mask

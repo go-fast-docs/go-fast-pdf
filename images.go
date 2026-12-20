@@ -635,6 +635,15 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 	kind := of.kind
 	img.MIME = kind.mime
 	storedW, storedH := img.Width, img.Height
+	// What the page's clip cuts off the picture, in the pixels it is
+	// stored with: the size the picture is made in (kind.width, height)
+	// where it is shown, and of the image itself otherwise. The picture is
+	// given whole, as it is stored; the block states the cut.
+	width, height := storedW, storedH
+	if kind.shown() {
+		width, height = kind.width, kind.height
+	}
+	_, img.Crop, _ = ref.cut.Of(width, height)
 	// One drawing: the image in its position. The data of an image made
 	// as the page shows it differs from one position to another, and its
 	// ID with it: equal IDs are equal data. An image in the content
