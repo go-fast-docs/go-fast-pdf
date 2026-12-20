@@ -1395,6 +1395,10 @@ type objCell struct {
 	// big is set once an object is found to be big (of more than bigElems
 	// elements), so that a later ResolveSmall of it costs no parse.
 	big atomic.Bool
+	// notBig is set once an object is found not to be big, so that it is
+	// asked once too: an object named by every image is not parsed again
+	// for each to learn it.
+	notBig atomic.Bool
 	// smallParses counts the bounded parses done to learn whether the
 	// object is big (bigObject); a big object is probed once however often
 	// it is named.
@@ -1799,19 +1803,24 @@ func (f *File) bigObject(num int64, depth int) bool {
 		return false // no such object, as in slot
 	}
 	cell := f.cellFor(num)
-	if cell != nil && cell.big.Load() {
-		return true
-	}
 	if cell != nil {
+		if cell.big.Load() {
+			return true
+		}
+		if cell.notBig.Load() {
+			return false
+		}
 		cell.smallParses.Add(1)
 	}
-	if !f.parseObjectSmall(num, depth) {
-		return false
+	big, known := f.parseObjectSmall(num, depth)
+	if cell != nil && known {
+		if big {
+			cell.big.Store(true)
+		} else {
+			cell.notBig.Store(true)
+		}
 	}
-	if cell != nil {
-		cell.big.Store(true)
-	}
-	return true
+	return big
 }
 
 // parseObjectSmall reads object num only as far as bigElems, to know
@@ -1819,21 +1828,22 @@ func (f *File) bigObject(num int64, depth int) bool {
 // read the whole of a big object, and does not keep it: nothing of it is
 // noted or counted here. An object in an object stream is found the same
 // way.
-func (f *File) parseObjectSmall(num int64, depth int) bool {
+func (f *File) parseObjectSmall(num int64, depth int) (big, known bool) {
 	e, _ := f.entryOf(num)
 	switch e.kind {
 	case entryOffset:
 		if _, _, what, err := f.parseAtCut(e.off, num, true); err == nil {
-			return what.cut
+			return what.cut, true
 		}
 	case entryCompressed:
 		if _, what, err := f.fromObjStm(e.off, num, int(e.idx), depth, true); err == nil {
-			return what.cut
+			return what.cut, true
 		}
 	}
 	// An object the table does not name, or that is not where it says, is
-	// found by Resolve itself (recovered): it is not known to be big here.
-	return false
+	// found by Resolve itself (recovered): it is not known to be big here,
+	// nor is one whose reading was given up, and it is asked again.
+	return false, false
 }
 
 // RefNumber returns the object number v refers to, or 0 if v is not a

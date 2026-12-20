@@ -30,6 +30,14 @@ func TestResolveSmall(t *testing.T) {
 		if v, big := f.ResolveSmall(refSmall); big || !reflect.DeepEqual(v, f.Resolve(refSmall)) {
 			t.Errorf("packed %v: ResolveSmall(11) = %s, %v; want %s, false", packed, brief(v), big, brief(f.Resolve(refSmall)))
 		}
+		// A small object is asked once whether it is big, however often it
+		// is named.
+		for range 100 {
+			f.ResolveSmall(refSmall)
+		}
+		if got := f.objs[11].smallParses.Load(); got != 1 {
+			t.Errorf("packed %v: the small object was probed %d times; want once", packed, got)
+		}
 		name := syntax.Value{Kind: syntax.Name, Data: []byte("DeviceGray")}
 		if v, big := f.ResolveSmall(name); big || !reflect.DeepEqual(v, name) {
 			t.Errorf("packed %v: ResolveSmall(name) = %s, %v; want the name, false", packed, brief(v), big)

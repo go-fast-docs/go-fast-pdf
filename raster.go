@@ -1105,8 +1105,8 @@ func maskSize(f *file.File, xobj syntax.Value) (w, h int, ok bool) {
 func readMask(f *file.File, src imageSrc, n, bpc int, limit int64) (out mask, decoded int64, why string, cut bool) {
 	m, soft, ok, big := maskOf(f, src.v)
 	if big {
-		// A colour key that is a big object is not read: the image is not
-		// delivered without its mask, as for one that cannot be read.
+		// A colour key that is a big object is not read, and why says so,
+		// as for one that cannot be read.
 		return out, 0, maskReason(errMaskBig), false
 	}
 	if !ok {
