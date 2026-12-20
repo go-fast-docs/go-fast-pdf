@@ -403,6 +403,14 @@ var boundObjElems = &Bound{Key: "objelems", Message: func(n, _ int64) string {
 	return gofastcore.DecodeLimitMessage(fmt.Sprintf("objects with more elements than it holds were cut there (%d objects)", n))
 }}
 
+// boundBigUsed counts the objects of more than bigElems elements that were
+// named where only a small one has a meaning: as the colour space, colour
+// key, decode array or filters of an image. Such an object is not read,
+// and the image is read as if the entry were unreadable.
+var boundBigUsed = &Bound{Key: "bigused", Message: func(n, _ int64) string {
+	return fmt.Sprintf("some objects of more than %d elements were named as the colour space, colour key, decode array or filters of an image, where only a small one has a meaning; they were not read (%d objects)", bigElems, n)
+}}
+
 // headerOffset returns the position of the %PDF- header if it is within
 // the first kilobyte, and 0 otherwise.
 func headerOffset(data []byte) int {
@@ -966,7 +974,7 @@ func (f *File) isXRefStm(offset int64) bool { return slices.Contains(f.xrefStms,
 // parseAt reads the indirect object at a byte offset. want is the object
 // number expected there, or -1 for any.
 func (f *File) parseAt(offset int64, want int64) (syntax.Value, error) {
-	return f.tally(f.parseAtCut(offset, want))
+	return f.tally(f.parseAtCut(offset, want, false))
 }
 
 // parseScanned is parseAt for an object whose header a scan of the file
@@ -976,7 +984,7 @@ func (f *File) parseScanned(offset int64, want int64) (syntax.Value, error) {
 	if err != nil {
 		return syntax.Value{}, f.gaveUp(err)
 	}
-	return f.tally(f.parseBounded(offset, want, end))
+	return f.tally(f.parseBounded(offset, want, end, false))
 }
 
 // tally counts in the file what reading an object found, and returns
@@ -1136,9 +1144,9 @@ var boundObjSkipped = &Bound{Key: "objskipped", Repair: true, Message: func(n, p
 // text in them, does not need them, and its objects are read as they
 // stand. What an object is does not depend on which was read first: an
 // object read as it stands is closed before the next place.
-func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
+func (f *File) parseAtCut(offset int64, want int64, small bool) (_ syntax.Value, num int64, found faults, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
-		return f.parseBounded(offset, want, len(f.data)) // the error of that
+		return f.parseBounded(offset, want, len(f.data), small) // the error of that
 	}
 	if f.rebuilt {
 		// The offset is that of a header the scan found.
@@ -1146,14 +1154,14 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 		if err != nil {
 			return syntax.Value{}, 0, faults{}, f.gaveUp(err)
 		}
-		return f.parseBounded(offset, want, end)
+		return f.parseBounded(offset, want, end, small)
 	}
 	if f.objs == nil {
-		return f.parseWhileXRef(offset, want)
+		return f.parseWhileXRef(offset, want, small)
 	}
 	if !f.bounds.built.Load() {
 		end := int(min(int64(len(f.data)), offset+longObject))
-		v, num, found, pos, kw, err := f.parseFrom(offset, want, end)
+		v, num, found, pos, kw, err := f.parseFrom(offset, want, end, small)
 		if err != nil {
 			return v, num, found, err
 		}
@@ -1163,7 +1171,7 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 		}
 		f.bounds.build(f)
 	}
-	return f.parseByTable(offset, want)
+	return f.parseByTable(offset, want, small)
 }
 
 // parseByTable reads the object at an offset that the cross-reference
@@ -1175,17 +1183,17 @@ func (f *File) parseAtCut(offset int64, want int64) (_ syntax.Value, num int64, 
 // ends at the next place that the data gives at all. Not closed there,
 // it is read as far as there, and that is said (input.repaired). The end
 // of the file is no such place.
-func (f *File) parseByTable(offset int64, want int64) (syntax.Value, int64, faults, error) {
+func (f *File) parseByTable(offset int64, want int64, small bool) (syntax.Value, int64, faults, error) {
 	kw, ok := f.keywordAt(offset)
 	if !ok {
-		return f.parseBounded(offset, want, len(f.data)) // the error of that
+		return f.parseBounded(offset, want, len(f.data), small) // the error of that
 	}
 	b := &f.bounds
 	end := b.after(b.offs, int(kw), len(f.data))
 	if f.alone(offset, int(kw)) {
 		end = b.after(b.heads, int(kw), len(f.data))
 	}
-	v, num, found, pos, err := f.parseTo(offset, want, end)
+	v, num, found, pos, err := f.parseTo(offset, want, end, small)
 	b.parsed.Add(int64(pos) - offset)
 	if end >= len(f.data) {
 		found.short = false // the end of the file is no bound
@@ -1210,11 +1218,11 @@ func (f *File) alone(offset int64, kw int) bool {
 // longObject bytes, or holds what reads as a header, ends where the next
 // header that a scan of the file finds begins, and is read past it as in
 // a file read by scanning (parseBoundedAt).
-func (f *File) parseWhileXRef(offset int64, want int64) (_ syntax.Value, num int64, found faults, _ error) {
+func (f *File) parseWhileXRef(offset int64, want int64, small bool) (_ syntax.Value, num int64, found faults, _ error) {
 	var keyword int64
 	if !f.rec.scanned.Load() {
 		end := int(min(int64(len(f.data)), offset+longObject))
-		v, num, found, pos, kw, err := f.parseFrom(offset, want, end)
+		v, num, found, pos, kw, err := f.parseFrom(offset, want, end, small)
 		if err != nil {
 			return v, num, found, err
 		}
@@ -1228,7 +1236,7 @@ func (f *File) parseWhileXRef(offset int64, want int64) (_ syntax.Value, num int
 	} else {
 		var ok bool
 		if keyword, ok = f.keywordAt(offset); !ok {
-			return f.parseBounded(offset, want, len(f.data)) // the error of that
+			return f.parseBounded(offset, want, len(f.data), small) // the error of that
 		}
 	}
 	end, err := f.rec.scan.end(keyword, f.stopper())
@@ -1240,7 +1248,7 @@ func (f *File) parseWhileXRef(offset int64, want int64) (_ syntax.Value, num int
 	if o, ok := headerBefore(f.data, int(keyword), f.limits.MaxObjects); ok {
 		key = o.off
 	}
-	return f.parseBoundedAt(offset, key, want, end)
+	return f.parseBoundedAt(offset, key, want, end, small)
 }
 
 // keywordAt returns where the keyword obj of the header at offset is,
@@ -1282,16 +1290,16 @@ const longObject = 1 << 20
 // the end of the file. An object that is not closed there is read on
 // when it closes further on (File.closes); nothing past end is parsed
 // as part of the object otherwise.
-func (f *File) parseBounded(offset int64, want int64, end int) (v syntax.Value, num int64, found faults, err error) {
-	return f.parseBoundedAt(offset, offset, want, end)
+func (f *File) parseBounded(offset int64, want int64, end int, small bool) (v syntax.Value, num int64, found faults, err error) {
+	return f.parseBoundedAt(offset, offset, want, end, small)
 }
 
 // parseBoundedAt is parseBounded of the object read from offset whose
 // header the scan found at key: the same place in a file read by
 // scanning, and after offset where the cross-reference data leads to
 // white space or a comment before the header.
-func (f *File) parseBoundedAt(offset, key int64, want int64, end int) (v syntax.Value, num int64, found faults, err error) {
-	v, num, found, _, err = f.parseTo(offset, want, end)
+func (f *File) parseBoundedAt(offset, key int64, want int64, end int, small bool) (v syntax.Value, num int64, found faults, err error) {
+	v, num, found, _, err = f.parseTo(offset, want, end, small)
 	if !found.short || end >= len(f.data) {
 		found.short = false // the end of the file is no bound
 		return v, num, found, err
@@ -1302,7 +1310,7 @@ func (f *File) parseBoundedAt(offset, key int64, want int64, end int) (v syntax.
 	}
 	switch how {
 	case pastClosed:
-		v, num, found, _, err = f.parseTo(offset, want, to)
+		v, num, found, _, err = f.parseTo(offset, want, to, small)
 		found.short = false
 	case pastSpent:
 		found.short, found.lost = false, true
@@ -1314,14 +1322,14 @@ func (f *File) parseBoundedAt(offset, key int64, want int64, end int) (v syntax.
 // file before end. found.short says that a string, an array or a
 // dictionary of it was not closed at end, and pos where the parser
 // stopped.
-func (f *File) parseTo(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, pos int, _ error) {
-	v, num, found, pos, _, err := f.parseFrom(offset, want, end)
+func (f *File) parseTo(offset int64, want int64, end int, small bool) (_ syntax.Value, num int64, found faults, pos int, _ error) {
+	v, num, found, pos, _, err := f.parseFrom(offset, want, end, small)
 	return v, num, found, pos, err
 }
 
 // parseFrom is parseTo, and says where the keyword obj of the header
 // was read.
-func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num int64, found faults, pos, keyword int, _ error) {
+func (f *File) parseFrom(offset int64, want int64, end int, small bool) (_ syntax.Value, num int64, found faults, pos, keyword int, _ error) {
 	if offset < 0 || offset >= int64(len(f.data)) {
 		return syntax.Value{}, 0, faults{}, 0, 0, fmt.Errorf("offset %d is outside the file", offset)
 	}
@@ -1337,6 +1345,14 @@ func (f *File) parseFrom(offset int64, want int64, end int) (_ syntax.Value, num
 		return syntax.Value{}, 0, faults{}, pos, 0, fmt.Errorf("offset %d holds object %d, not %d", offset, num, want)
 	}
 	keyword = pos - 3
+	if small {
+		// Read only as far as bigElems, to know whether the object is big:
+		// found.cut says so. The value is not kept, and the big turn is not
+		// taken (parseSmall).
+		v, big, err := f.parseSmall(&p)
+		found = faults{cut: big, skipped: p.Skipped, short: p.Unclosed}
+		return v, num, found, p.Pos(), keyword, err
+	}
 	v, err := f.parse(&p, bigKey{at: pos, end: end})
 	found, pos = faults{cut: p.Cut, skipped: p.Skipped, short: p.Unclosed}, p.Pos()
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
@@ -1376,6 +1392,13 @@ func (f *File) Empty(num int64) bool {
 type objCell struct {
 	slot   atomic.Pointer[objSlot]
 	parses atomic.Uint32
+	// big is set once an object is found to be big (of more than bigElems
+	// elements), so that a later ResolveSmall of it costs no parse.
+	big atomic.Bool
+	// smallParses counts the bounded parses done to learn whether the
+	// object is big (bigObject); a big object is probed once however often
+	// it is named.
+	smallParses atomic.Uint32
 }
 
 // keepAfter is the number of times an object is parsed, at most: the
@@ -1542,7 +1565,7 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 	e, _ := f.entryOf(num)
 	switch e.kind {
 	case entryOffset:
-		s.v, _, what, err = f.parseAtCut(e.off, num)
+		s.v, _, what, err = f.parseAtCut(e.off, num, false)
 		if isGivenUp(err) {
 			// The search for where the object ends was given up: that
 			// is not that the table is wrong about it.
@@ -1555,7 +1578,7 @@ func (f *File) parseObject(num int64, depth int) (*objSlot, error) {
 			}
 		}
 	case entryCompressed:
-		s.v, what, err = f.fromObjStm(e.off, num, int(e.idx), depth)
+		s.v, what, err = f.fromObjStm(e.off, num, int(e.idx), depth, false)
 		if errors.Is(err, errObjStmSpent) || isGivenUp(err) {
 			return nil, err
 		}
@@ -1714,6 +1737,103 @@ func (f *File) resolve(v syntax.Value, depth int) syntax.Value {
 		v = f.object(v.N, depth)
 	}
 	return v
+}
+
+// ResolveSmall is Resolve for an entry of an image that has a meaning only
+// when small: its colour space, colour key, decode array or filters. It
+// returns the value of Resolve, and false, for a value that is not a
+// reference to a big object (one of more than bigElems elements); for such
+// a reference it returns null and true, having read at most the first
+// bigElems elements of the object, once, and nothing of it is kept. A big
+// object is one however it is read, and the answer does not depend on what
+// was read before or on how many readers there are.
+func (f *File) ResolveSmall(v syntax.Value) (out syntax.Value, big bool) {
+	return f.resolveSmall(v, 0)
+}
+
+func (f *File) resolveSmall(v syntax.Value, depth int) (out syntax.Value, big bool) {
+	for hops := 0; v.Kind == syntax.Ref; hops++ {
+		if hops >= 32 {
+			return syntax.Value{}, false
+		}
+		num := v.N
+		if f.bigObject(num, depth) {
+			f.CutOnce(boundBigUsed, strconv.FormatInt(num, 10), 1, 0)
+			return syntax.Value{}, true
+		}
+		v = f.object(num, depth)
+	}
+	return v, false
+}
+
+// cellFor returns the cell that keeps object num, or nil for an object
+// that has no cell (one beyond the cross-reference data that is not kept).
+func (f *File) cellFor(num int64) (cell *objCell) {
+	if num < int64(len(f.xref)) {
+		if num < int64(len(f.objs)) {
+			return &f.objs[num]
+		}
+		return nil
+	}
+	if _, ok := f.far[num]; !ok {
+		c, _ := f.farCells.Load(num)
+		cell, _ = c.(*objCell)
+		return cell
+	}
+	if f.objs != nil {
+		c, _ := f.farCells.LoadOrStore(num, &objCell{})
+		cell, _ = c.(*objCell)
+	}
+	return cell
+}
+
+// bigObject reports whether object num is big: of more than bigElems
+// elements. The answer is remembered in the object's cell, so that the
+// first call parses at most its first bigElems elements and every later one
+// costs nothing, with any number of readers. An object read whole by
+// Resolve first is probed the same way: the answer does not depend on
+// what was read before. The big turn is never taken and lastBig is never
+// set.
+func (f *File) bigObject(num int64, depth int) bool {
+	if num <= 0 {
+		return false // no such object, as in slot
+	}
+	cell := f.cellFor(num)
+	if cell != nil && cell.big.Load() {
+		return true
+	}
+	if cell != nil {
+		cell.smallParses.Add(1)
+	}
+	if !f.parseObjectSmall(num, depth) {
+		return false
+	}
+	if cell != nil {
+		cell.big.Store(true)
+	}
+	return true
+}
+
+// parseObjectSmall reads object num only as far as bigElems, to know
+// whether it is big. It is the narrow path of parseObject that does not
+// read the whole of a big object, and does not keep it: nothing of it is
+// noted or counted here. An object in an object stream is found the same
+// way.
+func (f *File) parseObjectSmall(num int64, depth int) bool {
+	e, _ := f.entryOf(num)
+	switch e.kind {
+	case entryOffset:
+		if _, _, what, err := f.parseAtCut(e.off, num, true); err == nil {
+			return what.cut
+		}
+	case entryCompressed:
+		if _, what, err := f.fromObjStm(e.off, num, int(e.idx), depth, true); err == nil {
+			return what.cut
+		}
+	}
+	// An object the table does not name, or that is not where it says, is
+	// found by Resolve itself (recovered): it is not known to be big here.
+	return false
 }
 
 // RefNumber returns the object number v refers to, or 0 if v is not a

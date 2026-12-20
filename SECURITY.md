@@ -235,6 +235,7 @@ Bounds that are fixed:
 | The places of the cross-reference data, put in order when an object needs them | 16 bytes for each object of the table while they are made, and 16 at most after |
 | Where the objects begin, kept for a file that was scanned | 4 bytes for each object header (8 in a file of 4 GiB or more), for the first 65,536 headers of the file or one for each 32 bytes of it, whichever is more: 1/8 of its size at most, or 256 KiB. Past them, where the next object begins is found by searching the file from the object. While the file is scanned, 24 bytes for each header it has, in a list made at that length, are held and then released: three times the size of a file of nothing but the shortest headers |
 | Values of the arrays and dictionaries of one object, keys included | `MaxDecodedBytes` divided by 64 bytes, and 65,536 at least; past it the object is cut, with `limit.exceeded` |
+| The colour space, colour key, decode array or filters of an image, where one is an object of more than 65,536 elements | Not read: the first 65,536 elements are read once, the image is read as if the entry were not there, and the file says so with one `limit.exceeded` |
 | Objects of one object stream | What its header holds: an object stream whose /N says more is read for the numbers it has, and decoded no further than `MaxDecodedBytes` allows |
 | Pages | 1,048,576 |
 | Nesting of arrays and dictionaries | 100 |

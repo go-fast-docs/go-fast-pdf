@@ -412,7 +412,7 @@ func (f *File) closes(off int64) (end int, how int, err error) {
 		if p.next = next; p.next < 0 {
 			break // the last object ends with the file
 		}
-		_, _, found, _, err := f.parseTo(at, -1, int(p.next))
+		_, _, found, _, err := f.parseTo(at, -1, int(p.next), false)
 		if isGivenUp(err) {
 			p.next = at // not looked at: the next reader begins with it
 			return 0, 0, f.gaveUp(err)
@@ -425,7 +425,7 @@ func (f *File) closes(off int64) (end int, how int, err error) {
 			break
 		}
 		limit := min(int64(len(f.data)), at+p.left)
-		_, _, found, pos, err := f.parseTo(at, -1, int(limit))
+		_, _, found, pos, err := f.parseTo(at, -1, int(limit), false)
 		if isGivenUp(err) {
 			p.next = at
 			return 0, 0, f.gaveUp(err)
@@ -1158,7 +1158,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 	case entryOffset:
 		var end int
 		if end, err = f.rec.scan.end(loc.e.off, f.stopper()); err == nil {
-			if s.v, _, what, err = f.parseBounded(loc.e.off, num, end); err == nil {
+			if s.v, _, what, err = f.parseBounded(loc.e.off, num, end, false); err == nil {
 				s.v, bad = f.decrypt(s.v, num, loc.e.gen, loc.e.off)
 			}
 		}
@@ -1170,7 +1170,7 @@ func (f *File) recovered(num int64, depth int) (_ *objSlot, ok bool, _ error) {
 		// reader may not use it: what is kept is the same for any.
 		key := -loc.e.off - 1
 		if o, _, err = f.loadObjStm(key, depth, objStmGet(found{num: -1, off: loc.e.off})); err == nil {
-			s.v, what, err = o.object(f, key, num, int(loc.e.idx))
+			s.v, what, err = o.object(f, key, num, int(loc.e.idx), false)
 			s.stm = key
 		}
 	}

@@ -123,14 +123,15 @@ func readColourSpace(f *file.File, fr *function.Reader, v syntax.Value, depth in
 	if depth > maxColourSpaceDepth {
 		return cs, "a colour space that refers to itself"
 	}
-	v = f.Resolve(v)
+	v, _ = f.ResolveSmall(v)
 	name := v
 	if v.Kind == syntax.Array && len(v.List) > 0 {
-		name = f.Resolve(v.List[0])
+		name, _ = f.ResolveSmall(v.List[0])
 	}
 	arg := func(i int) syntax.Value {
 		if v.Kind == syntax.Array && len(v.List) > i {
-			return f.Resolve(v.List[i])
+			a, _ := f.ResolveSmall(v.List[i])
+			return a
 		}
 		return syntax.Value{}
 	}
@@ -400,7 +401,7 @@ func coded(filter string) bool {
 // lastFilter returns the last filter of a stream, or of an image in a
 // content stream.
 func lastFilter(f *file.File, v syntax.Value) syntax.Value {
-	filters := f.Resolve(v.Get("Filter"))
+	filters, _ := f.ResolveSmall(v.Get("Filter"))
 	if filters.Kind != syntax.Array {
 		return filters
 	}
@@ -534,12 +535,12 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 
 // lastParms returns the parameters of the last of an image's filters.
 func lastParms(f *file.File, xobj syntax.Value) syntax.Value {
-	parms := f.Resolve(xobj.Get("DecodeParms"))
+	parms, _ := f.ResolveSmall(xobj.Get("DecodeParms"))
 	if parms.Kind == syntax.Array {
 		list := parms.List
 		parms = syntax.Value{}
 		if n := len(list); n > 0 {
-			parms = f.Resolve(list[n-1])
+			parms, _ = f.ResolveSmall(list[n-1])
 		}
 	}
 	return parms
@@ -646,7 +647,8 @@ func jbig2Error(err error) error {
 // those of a component when the array does not.
 func decodeArray(f *file.File, xobj syntax.Value, n int, def func(c int) (float64, float64)) [][2]float64 {
 	out := make([][2]float64, n)
-	list := f.Resolve(xobj.Get("Decode")).Elems()
+	de, _ := f.ResolveSmall(xobj.Get("Decode"))
+	list := de.Elems()
 	for c := range out {
 		lo, hi := def(c)
 		if 2*c+1 < len(list) {
@@ -1060,20 +1062,25 @@ func (m *mask) over(s *samples, stop *atomic.Bool) ([]byte, error) {
 
 // maskOf returns the mask that the dictionary of an image gives it, which
 // is a stream, a soft mask or a stencil, or an array of ranges of colour;
-// ok is false for none.
-func maskOf(f *file.File, xobj syntax.Value) (m syntax.Value, soft, ok bool) {
+// ok is false for none. big is true where /Mask is a reference to a big
+// object (of more elements than a colour key can have): such a mask is not
+// read, and ok is true, for the image has one.
+func maskOf(f *file.File, xobj syntax.Value) (m syntax.Value, soft, ok, big bool) {
 	if m = f.Resolve(xobj.Get("SMask")); m.Kind == syntax.Stream {
-		return m, true, true
+		return m, true, true, false
 	}
-	m = f.Resolve(xobj.Get("Mask"))
-	return m, false, m.Kind == syntax.Stream || m.Kind == syntax.Array && len(m.List) > 0
+	m, big = f.ResolveSmall(xobj.Get("Mask"))
+	if big {
+		return syntax.Value{}, false, true, true
+	}
+	return m, false, m.Kind == syntax.Stream || m.Kind == syntax.Array && len(m.List) > 0, false
 }
 
 // maskSize reports whether an image has a mask that readMask can read, as
 // far as the dictionaries say, and returns its size: 0 for ranges of
 // colour.
 func maskSize(f *file.File, xobj syntax.Value) (w, h int, ok bool) {
-	m, soft, ok := maskOf(f, xobj)
+	m, soft, ok, _ := maskOf(f, xobj)
 	if !ok || m.Kind != syntax.Stream {
 		return 0, 0, ok
 	}
@@ -1096,7 +1103,12 @@ func maskSize(f *file.File, xobj syntax.Value) (w, h int, ok bool) {
 // is then not to be delivered, for without its mask it would show what
 // the file leaves out.
 func readMask(f *file.File, src imageSrc, n, bpc int, limit int64) (out mask, decoded int64, why string, cut bool) {
-	m, soft, ok := maskOf(f, src.v)
+	m, soft, ok, big := maskOf(f, src.v)
+	if big {
+		// A colour key that is a big object is not read: the image is not
+		// delivered without its mask, as for one that cannot be read.
+		return out, 0, maskReason(errMaskBig), false
+	}
 	if !ok {
 		return out, 0, "", false
 	}
@@ -1149,6 +1161,11 @@ func readMask(f *file.File, src imageSrc, n, bpc int, limit int64) (out mask, de
 }
 
 const noMask = "without its mask, which is not read: "
+
+// errMaskBig is why a colour key that is a big object is not read: a
+// colour key has two numbers for each component of the image, so a big one
+// is no colour key.
+var errMaskBig = errors.New("its colour key has more elements than are read here")
 
 // maskReason is why a mask was not read, "" for no error.
 func maskReason(err error) string {

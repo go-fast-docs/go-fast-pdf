@@ -219,14 +219,14 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 // handed over as it is in the file, does not show: "" for nothing.
 func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t corepicture.Turn) string {
 	does := ""
-	_, _, masked := maskOf(f, xobj)
+	_, _, masked, _ := maskOf(f, xobj)
 	switch {
 	case t != 0:
 		does = "turns or mirrors"
 	case masked:
 		does = "masks"
 	default:
-		v := f.Resolve(xobj.Get("ColorSpace"))
+		v, _ := f.ResolveSmall(xobj.Get("ColorSpace"))
 		if v.IsNull() {
 			return "" // the data says its colours
 		}
