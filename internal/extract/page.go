@@ -78,6 +78,10 @@ type Image struct {
 	// pattern's cell has the clip of what the pattern fills.
 	Clip               [4]float64
 	Clipped, ClipShape bool
+	// Tiled is set for an image of a pattern's cell, which is shown many
+	// times: the clip in force is of the area the pattern fills, and not of
+	// the cell, so the image is not said to be cropped.
+	Tiled bool
 	// innerOff and innerNoPaint are set when the image of a pattern's
 	// cell is off or not painted by what the cell itself says, whatever
 	// holds where the pattern fills (fillPattern).
@@ -1758,6 +1762,7 @@ func (in *interp) addImage(img Image) {
 	img.NoPaint = Unpainted(in.gs.fillAlpha)
 	img.After = int32(len(in.text))
 	img.SeeThrough = img.SeeThrough || in.gs.seenThrough() || in.patternFill != nil
+	img.Tiled = in.patternFill != nil
 	img.clip(&in.gs)
 	if in.patternFill != nil {
 		// What the cell itself says, apart from where the pattern fills:

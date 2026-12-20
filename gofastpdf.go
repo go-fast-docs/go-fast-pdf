@@ -307,6 +307,9 @@ type imageRef struct {
 	obj    int64 // the object number of an image XObject, 0 for none
 	inline bool
 	turn   corepicture.Turn // which way up the page shows it
+	// cut is how much the page's clip cuts off the picture, as it is
+	// stored (cutOf); the zero Cut cuts nothing.
+	cut corepicture.Cut
 	// The dictionary of an inline image, and its data when data is
 	// asked for (extract.Image).
 	dict syntax.Value
@@ -589,7 +592,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs, stop)
 					}
 					out.images = append(out.images, imageRef{block: int32(k), obj: c.Images[i].Obj, inline: c.Images[i].Inline,
-						turn: turnOf(c.Images[i].Axes, m),
+						turn: turnOf(c.Images[i].Axes, m), cut: cutOf(&c.Images[i]),
 						dict: c.Images[i].Dict, data: c.Images[i].Data})
 				}
 			}
