@@ -358,7 +358,7 @@ func TestHeaderForms(t *testing.T) {
 	} {
 		data := "x" + at
 		f := &File{core: &core{data: []byte(data), limits: DefaultLimits()}}
-		_, num, _, _, err := f.parseTo(1, -1, len(data))
+		_, num, _, _, err := f.parseTo(1, -1, len(data), false)
 		if got := err == nil; got != want || got && num != 12 {
 			t.Errorf("%q: object %d, %v; want one: %v", at, num, err, want)
 		}

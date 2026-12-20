@@ -1807,7 +1807,7 @@ func (in *interp) drawXObject(rawName []byte) {
 		d := imageDict{obj: int64(xobj.Obj)}
 		d.width = in.f.Resolve(xobj.Get("Width")).Number()
 		d.height = in.f.Resolve(xobj.Get("Height")).Number()
-		if cs := in.f.Resolve(xobj.Get("ColorSpace")); cs.Kind == syntax.Name {
+		if cs, _ := in.f.ResolveSmall(xobj.Get("ColorSpace")); cs.Kind == syntax.Name {
 			d.space = "/" + cs.NameString()
 		}
 		if xobj.Has("F") {

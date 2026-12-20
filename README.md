@@ -581,7 +581,9 @@ turns, masks or gives other colours than its data says; a picture whose mask can
 is too fine for the limits with its own pixels, and one whose
 colours are mixed with those of a matte (`/Matte`) keeps them so. The page has the warning
 `image.as_stored` with the number of such images and the reason for the first, and `limit.exceeded`
-where it was a limit.
+where it was a limit. An object of more than 65,536 elements that an image names as its colour space,
+colour key, decode array or filters is not read: the image is read as if the entry were not there, and the
+file says so with one `limit.exceeded`.
 
 What is decoded for pictures is counted apart from what the pages take, so that asking for the data never costs a page or its text. It follows
 from the limit on decoded bytes (`--max-decoded-bytes`), and so does the data handed on:

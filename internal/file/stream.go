@@ -811,7 +811,7 @@ var boundObjStm = &Bound{Key: "objstm", Message: func(n, _ int64) string {
 // stmNum. found says what reading it found: that it has more elements
 // than maxElems, that it was not at idx and was found by its number,
 // where bytes of it were read past.
-func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, found faults, err error) {
+func (f *File) fromObjStm(stmNum, num int64, idx, depth int, small bool) (v syntax.Value, found faults, err error) {
 	s, _, err := f.objStm(stmNum, depth, func(v *File) syntax.Value { return v.object(stmNum, depth+1) })
 	if errors.Is(err, errObjStmSpent) {
 		return syntax.Value{}, faults{}, fmt.Errorf("object stream %d: %w", stmNum, err)
@@ -819,7 +819,7 @@ func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, fo
 	if err != nil {
 		return syntax.Value{}, faults{}, err
 	}
-	return s.object(f, stmNum, num, idx)
+	return s.object(f, stmNum, num, idx, small)
 }
 
 // object reads object num from the stream, whose key is key (objStm),
@@ -828,7 +828,7 @@ func (f *File) fromObjStm(stmNum, num int64, idx, depth int) (v syntax.Value, fo
 // maxElems, and was cut there; moved, that the stream has another object
 // at idx, or none, and this one was found by its number in the header;
 // skipped, where bytes of it were read past.
-func (s *objStm) object(f *File, key, num int64, idx int) (_ syntax.Value, found faults, _ error) {
+func (s *objStm) object(f *File, key, num int64, idx int, small bool) (_ syntax.Value, found faults, _ error) {
 	if idx < 0 || idx >= len(s.nums) || s.nums[idx] != num {
 		// The index is wrong; the header still says where the object is.
 		if idx = s.find(num); idx < 0 {
@@ -843,6 +843,18 @@ func (s *objStm) object(f *File, key, num int64, idx int) (_ syntax.Value, found
 		return syntax.Value{}, faults{}, fmt.Errorf("object %d lies outside its object stream", num)
 	}
 	p := syntax.NewParser(s.data, int(at), f.limits.MaxNesting)
+	if small {
+		// Read only as far as bigElems, to know whether the object is big:
+		// found.cut says so. The value is not kept, and the big turn is not
+		// taken (parseSmall).
+		v, big, err := f.parseSmall(&p)
+		found.cut, found.skipped = big, p.Skipped
+		if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {
+			found.empty = true
+			return syntax.Value{}, found, nil
+		}
+		return v, found, err
+	}
 	v, err := f.parse(&p, bigKey{stm: key, at: int(at)})
 	found.cut, found.skipped = p.Cut, p.Skipped
 	if err == io.EOF || errors.Is(err, syntax.ErrSyntax) {

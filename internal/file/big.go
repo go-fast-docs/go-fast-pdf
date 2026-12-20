@@ -87,6 +87,23 @@ func (b *bigObject) to(p *syntax.Parser) (syntax.Value, error) {
 	return b.v, b.err
 }
 
+// parseSmall reads the object that p is at, as far as bigElems, to know
+// whether it is big: of more than bigElems elements. It is parse without
+// the big turn and without lastBig: a big object is not read past its
+// first bigElems elements, and nothing of it is kept. big is true for a
+// big object, whose value is then null; otherwise the value is read as
+// parse would read it where it is not big (but it is not detached, for
+// the caller reads it again the ordinary way).
+func (f *File) parseSmall(p *syntax.Parser) (v syntax.Value, big bool, err error) {
+	p.Skipped, p.Unclosed = 0, false
+	p.Limit(bigElems)
+	v, err = p.Object()
+	if p.Cut {
+		return syntax.Value{}, true, err
+	}
+	return v, false, err
+}
+
 // parse reads the object that p is at, whose place is key, as far as
 // maxElems. The names and strings of an object of an object stream (key.stm)
 // are its own (detach).

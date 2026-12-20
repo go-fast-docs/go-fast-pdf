@@ -104,7 +104,7 @@ func (in *interp) inlineSpace(v syntax.Value) syntax.Value {
 		case "DeviceGray", "DeviceRGB", "DeviceCMYK", "Indexed", "Pattern":
 			return v
 		}
-		if r := in.f.Resolve(in.spaceDict().Get(v.NameString())); !r.IsNull() {
+		if r, _ := in.f.ResolveSmall(in.spaceDict().Get(v.NameString())); !r.IsNull() {
 			return r
 		}
 	case syntax.Array:

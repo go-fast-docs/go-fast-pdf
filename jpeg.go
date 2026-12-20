@@ -233,7 +233,7 @@ func deviceSpace(n int) colourSpace {
 // the JPEG, or is left out, is that of the JPEG's components, and so is
 // one that cannot be read, of which why says what it is.
 func jpegColours(f *file.File, fr *function.Reader, xobj syntax.Value, n int, limit int64, work *int) (cs colourSpace, why string) {
-	v := f.Resolve(xobj.Get("ColorSpace"))
+	v, _ := f.ResolveSmall(xobj.Get("ColorSpace"))
 	if !v.IsNull() {
 		if cs, why = readColourSpace(f, fr, v, 0, limit, work); cs.cut != nil {
 			return cs, why
@@ -251,7 +251,8 @@ func jpegColours(f *file.File, fr *function.Reader, xobj syntax.Value, n int, li
 // a colour space of n components that go from 0 to 1: it has two numbers
 // for each, and what follows them says nothing.
 func decodes(f *file.File, xobj syntax.Value, n int) bool {
-	list := f.Resolve(xobj.Get("Decode")).Elems()
+	de, _ := f.ResolveSmall(xobj.Get("Decode"))
+	list := de.Elems()
 	for i, v := range list[:min(2*n, len(list))] {
 		if x, ok := f.Resolve(v).Float(); ok && x != float64(i%2) {
 			return true
@@ -271,11 +272,11 @@ func decodes(f *file.File, xobj syntax.Value, n int) bool {
 func jpegPicture(f *file.File, fr *function.Reader, src imageSrc, data []byte, t corepicture.Turn, limit func() int64, room *int64, work *int) (pic picture, todo *making) {
 	uprightEXIF(data)
 	pic = picture{data: data, mime: mimeJPEG, file: true}
-	_, _, masked := maskOf(f, src.v)
+	_, _, masked, _ := maskOf(f, src.v)
 	j, ok := corepicture.ReadJPEG(data)
 	h := jpegHeader{j}
 	if !ok {
-		v := f.Resolve(src.v.Get("ColorSpace"))
+		v, _ := f.ResolveSmall(src.v.Get("ColorSpace"))
 		cs, _ := readColourSpace(f, fr, v, 0, 0, nil)
 		if t != 0 || masked || decodes(f, src.v, 4) || !v.IsNull() && cs.fam != famGray && cs.fam != famRGB {
 			pic.stored = "a JPEG whose header cannot be read"
