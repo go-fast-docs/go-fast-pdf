@@ -554,6 +554,22 @@ picture as the page shows it, however the file stores it.
   can have more pixels than its image: in a scan stored in layers the image is a coarse layer of colour, and
   the mask is the letters. The data then has the pixels of the mask, each in the colour of the pixel of the image it
   lies in.
+- **The layers of a scanned page as one picture** - a scanner that keeps files small stores a page as an image of the
+  paper and, over it, its ink: images seen through a mask of one bit a pixel, or stencils painted in the colour of
+  the ink. None of them alone is the page. Where a page is stored so, there is one image block for all of them:
+  its ID is theirs, in the order they are painted, joined by `+` (`obj-38+obj-39`), `"attrs": {"layers": "2"}` says how
+  many they are, its place is that of the paper, and with `ImagesData` its data is one picture of the page, with as many
+  pixels as the finest layer has where it lies: a JPEG, gray where every layer is, or a PNG where every layer is
+  gray and has one bit a pixel, is a stencil or is of one pixel, which is a page in black and white. A page is taken for one when an image covers half of it or more, and
+  each image painted after that one lies within it, to half a percent of the page, the same way up, is seen through
+  such a mask or is such a stencil, and has nothing painted before it since the image before that could show: text
+  with ink, a path or a shading. The page has no text, or is a scan that holds its text (`part.image_text`); it is a page of a PDF, not of an XPS document; and a picture of more than 64 images is not made.
+  Nothing is decoded to find that out, so the blocks are the same without the data, but in one case: where the data is
+  asked for and one of the layers cannot be made as the page shows it, or there is no room left for the picture of
+  all of them, each image has its own block and its own data, as on any other
+  page. The colour of a stencil is read where the page writes it as gray, as red, green and blue or as four inks, in
+  a colour space of the device or an `ICCBased`, `CalGray` or `CalRGB` one, without the profile; a stencil in another
+  colour space is no layer.
 
 | In the file | Given as |
 |---|---|

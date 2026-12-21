@@ -114,6 +114,13 @@ type gstate struct {
 	// fillPattern is the name of the pattern that fills, "" when the
 	// colour of a fill is not a pattern (pattern.go).
 	fillPattern string
+
+	// fill is the colour that fills, as red, green and blue, where it is
+	// known: fillUnknown is set where it is not, and fillOther while the
+	// colour space of the fill is one whose colours are not read here
+	// (colour.go). A stencil mask is painted with it (Image.Fill).
+	fill                   [3]uint8
+	fillOther, fillUnknown bool
 }
 
 // seenThrough reports whether what is painted can let show what is under

@@ -482,7 +482,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 		}
 		return pic, &making{held: held, run: func(stop *atomic.Bool) (picture, error) {
 			return encode(img, stop)
-		}}, nil
+		}, draw: func(*atomic.Bool) (image.Image, error, error) { return img, pic.damaged, nil }}, nil
 	}
 	return pic, &making{held: held, run: func(stop *atomic.Bool) (picture, error) {
 		img, err := draw(nil, stop)
@@ -490,6 +490,9 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 			return picture{}, err
 		}
 		return encode(img, stop)
+	}, draw: func(stop *atomic.Bool) (image.Image, error, error) {
+		img, err := draw(nil, stop)
+		return img, pic.damaged, err
 	}}, nil
 }
 
@@ -542,7 +545,11 @@ func (d *damage) warn(part *gofastcore.Part) {
 // when data is asked for, its bytes on the first block that shows the
 // image. inline counts the images of the page that have no object of
 // their own.
-func (st *state) image(out *pageOut, ref imageRef, inline *int) {
+//
+// lay is set for an image that is a layer of a picture (merged.go): what is
+// found of it is written there, and where it is fit to be one its picture
+// is not made yet.
+func (st *state) image(out *pageOut, ref imageRef, inline *int, lay *layerPart) {
 	part, view := &out.part, out.view
 	if st.f.x != nil {
 		st.fixedImage(out, ref)
@@ -639,6 +646,12 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 		img.ID = drawing
 		img.Width, img.Height = ref.turn.Size(kind.width, kind.height)
 	}
+	if lay != nil {
+		lay.img, lay.shows, lay.fill = img, kind.shown() && kind.why == "" && kind.mime != "image/jp2", ref.fill
+		// By its dictionary, which is not read again here for an image
+		// that was drawn before.
+		lay.gray, lay.few = layerTones(f, f.Object(ref.obj), ref.fill)
+	}
 	if !wantData {
 		return
 	}
@@ -667,6 +680,9 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 			src.v = f.Object(ref.obj)
 		}
 		st.funcs.Through(f)
+		if lay != nil {
+			lay.stencil = isStencil(f, src.v)
+		}
 		if !kind.shown() {
 			// The same data in every position, and it is given once; what
 			// the page does with it is said of each.
@@ -699,6 +715,12 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 			pic.stored = given.pic.stored
 		}
 		given.pic = pic
+		if lay != nil && pic.stored == "" && !pic.limit && (todo != nil && todo.draw != nil && !todo.inTurn || todo == nil && pic.file && pic.mime == mimeJPEG) {
+			// A layer: made with the others, or given as it is here, once
+			// all of them are read (mergeLayers).
+			lay.ok, lay.given, lay.pic, lay.todo = true, given, pic, todo
+			return
+		}
 		st.givePicture(given, todo)
 		return
 	}

@@ -71,6 +71,16 @@ type Image struct {
 	// gaps.
 	After      int32
 	SeeThrough bool
+	// Fill is the colour that fills where the image is drawn, as red,
+	// green and blue, which a stencil mask is painted with, unless
+	// FillUnknown is set: for a pattern, and for a colour space whose
+	// colours are not read (colour.go).
+	Fill        [3]uint8
+	FillUnknown bool
+	// Paints is how many paths and shadings were painted before the
+	// image, whatever they look like: two images with the same number
+	// have none between them.
+	Paints int32
 	// Clip is the box, on the page, that the clip in force where the image
 	// is drawn lets show (W, W*, the /BBox of a form), when Clipped is
 	// set. ClipShape is set when not all of that box may show: the clip is
@@ -509,6 +519,8 @@ type interp struct {
 	clips       int32
 	textClip    int32
 	clipPainted []bool
+	// paints counts the paths and shadings painted so far (Image.Paints).
+	paints int32
 
 	// The path being built and the rules painted, with Options.Rules,
 	// and the segments along an axis converted on the page.
@@ -830,6 +842,7 @@ func (in *interp) reset(f *file.File, p *file.Page, opts Options, res *Result) {
 	in.unmapped, in.assumed, in.byOutline, in.fontMissing = 0, 0, 0, false
 	in.formActive, in.formCalls = in.formActive[:0], 0
 	in.clips, in.textClip, in.clipPainted = 0, 0, in.clipPainted[:0]
+	in.paints = 0
 	in.breaks, in.marks, in.stopped = in.breaks[:0], in.marks[:0], false
 	in.rp.reset()
 	in.rules, in.ruleSegs, in.ruleOps, in.followPaths = in.rules[:0], 0, 0, opts.Rules
@@ -1405,6 +1418,7 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 		if in.followPaths {
 			in.pathOperator(scan, string(op), args)
 		}
+		in.paints++
 		in.painted()
 		if in.gs.fillPattern != "" {
 			if op[0] == 'S' || op[0] == 's' {
@@ -1419,12 +1433,15 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 	// --- colour: only what says that a fill is a pattern (pattern.go) ---
 	case "cs":
 		g.fillPattern = "" // a colour space sets its initial colour
+		in.fillSpace(scan, args)
 	case "sc", "g", "rg", "k":
 		g.fillPattern = ""
+		in.fillColour(scan, string(op), args)
 	case "scn":
 		// Only a tiling pattern can paint an image: the path is followed
 		// for one alone (a shading pattern is a pattern too).
 		g.fillPattern = ""
+		in.fillColour(scan, "sc", args)
 		if n := len(args); n > 0 && args[n-1].Kind == content.Name {
 			name := in.decodeName(scan.Raw(args[n-1]))
 			if in.tilingPattern(name).Kind == syntax.Stream {
@@ -1432,6 +1449,7 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 			}
 		}
 	case "sh":
+		in.paints++
 		in.painted()
 	case "BI":
 		in.inlineImage(scan, args)
@@ -1761,6 +1779,8 @@ func (in *interp) addImage(img Image) {
 	img.OptionalOff = own || in.offDepth > 0
 	img.NoPaint = Unpainted(in.gs.fillAlpha)
 	img.After = int32(len(in.text))
+	img.Paints = in.paints
+	img.Fill, img.FillUnknown = in.gs.fill, in.gs.fillUnknown || in.gs.fillPattern != ""
 	img.SeeThrough = img.SeeThrough || in.gs.seenThrough() || in.patternFill != nil
 	img.Tiled = in.patternFill != nil
 	img.clip(&in.gs)

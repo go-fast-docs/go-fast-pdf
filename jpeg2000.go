@@ -193,39 +193,34 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 	pic.width, pic.height = t.Size(ow, oh)
 	dec := decodeOf(f, xobj, s.n, s.bpc, &cs, stencil)
 	held := int64(len(data)) + int64(len(m.s.data)) + samples + made + pngRowsHeld(pic.width)
-	return pic, &making{held: held, inTurn: cs.fam == famFunc && !stencil, coarse: coarse, run: func(stop *atomic.Bool) (picture, error) {
-		out := pic
-		out.damaged = m.s.damaged
-		notMade := func(err error) (picture, error) {
-			var bound boundError
-			if errors.Is(err, errStopped) {
-				return picture{}, err
-			}
-			if errors.As(err, &bound) {
-				p := stored(jpxNotDecoded(errPictureLimit))
-				p.limit = true
-				return p, nil
-			}
-			return stored(jpxNotDecoded(err)), nil
+	// instead is the file's bytes, given where the picture cannot be made.
+	instead := func(err error) (*picture, error) {
+		var bound boundError
+		switch {
+		case errors.Is(err, errStopped), errors.Is(err, jpx.ErrStopped):
+			return nil, errStopped
+		case errors.As(err, &bound), errors.Is(err, jpx.ErrLimit):
+			p := stored(jpxNotDecoded(errPictureLimit))
+			p.limit = true
+			return &p, nil
 		}
+		p := stored(jpxNotDecoded(err))
+		return &p, nil
+	}
+	// decode makes the picture, not yet written as a file: or says what
+	// is given in its place.
+	decode := func(stop *atomic.Bool) (rastered image.Image, damaged error, in *picture, err error) {
 		img, damage := jpx.Decode(data, opt)
 		if img == nil {
-			switch {
-			case errors.Is(damage, jpx.ErrStopped):
-				return picture{}, errStopped
-			case errors.Is(damage, jpx.ErrLimit):
-				p := stored(jpxNotDecoded(errPictureLimit))
-				p.limit = true
-				return p, nil
-			default:
-				return stored(jpxNotDecoded(damage)), nil
-			}
+			in, err = instead(damage)
+			return nil, nil, in, err
 		}
 		if fromData && !stencil {
 			switch img.Space {
 			case jpx.SpaceYCC:
 				if err := img.YCCToRGB(); err != nil {
-					return stored(jpxNotDecoded(err)), nil
+					in, err = instead(err)
+					return nil, nil, in, err
 				}
 			case jpx.SpaceBlack:
 				for i, v := range img.Samples {
@@ -233,25 +228,36 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 				}
 			}
 		}
+		s := s
 		s.data = img.Samples
 		alpha := img.Opacity
 		if alpha != nil && info.Premultiplied {
 			divide(s.data, alpha, n)
 		}
-		var rastered image.Image
-		switch {
-		case alpha != nil:
+		if alpha != nil {
 			rastered, _, err = raster(dec, &s, &cs, false, alpha, t, work, stop)
-		default:
+		} else {
 			rastered, err = drawn(dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
 		}
 		if err != nil {
-			return notMade(err)
+			in, err = instead(err)
+			return nil, nil, in, err
 		}
-		out.damaged = damage
-		if out.damaged == nil {
-			out.damaged = m.s.damaged
+		if damaged = damage; damaged == nil {
+			damaged = m.s.damaged
 		}
+		return rastered, damaged, nil, nil
+	}
+	return pic, &making{held: held, inTurn: cs.fam == famFunc && !stencil, coarse: coarse, run: func(stop *atomic.Bool) (picture, error) {
+		out := pic
+		rastered, damaged, in, err := decode(stop)
+		if err != nil {
+			return picture{}, err
+		}
+		if in != nil {
+			return *in, nil
+		}
+		out.damaged = damaged
 		var buf bytes.Buffer
 		if kind.mime == mimeJPEG {
 			err = jpeg.Encode(&stopWriter{&buf, stop}, opaqueImage(rastered), &jpeg.Options{Quality: corepicture.Quality})
@@ -261,10 +267,19 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 			err = encodePNG(&pngEncoder, &buf, rastered, stop)
 		}
 		if err != nil {
-			return notMade(err)
+			if in, err = instead(err); err != nil {
+				return picture{}, err
+			}
+			return *in, nil
 		}
 		out.data = buf.Bytes()
 		return out, nil
+	}, draw: func(stop *atomic.Bool) (image.Image, error, error) {
+		rastered, damaged, in, err := decode(stop)
+		if err == nil && in != nil {
+			err = errors.New(in.stored)
+		}
+		return rastered, damaged, err
 	}}, nil
 }
 

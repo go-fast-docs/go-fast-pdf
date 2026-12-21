@@ -244,6 +244,9 @@ type pageOut struct {
 	textTicket *extract.Ticket
 	// images says, for each image block of the part, which image it is.
 	images []imageRef
+	// layers are the image blocks that are the layers of one picture, the
+	// paper first (merged.go).
+	layers [][]int32
 	// shown are the images whose blocks say what their data is, which is
 	// given when the page is handed on (state.deliver).
 	shown []shownImage
@@ -310,6 +313,8 @@ type imageRef struct {
 	// cut is how much the page's clip cuts off the picture, as it is
 	// stored (cutOf); the zero Cut cuts nothing.
 	cut corepicture.Cut
+	// fill is the colour a stencil mask is painted with (extract.Image).
+	fill [3]uint8
 	// The dictionary of an inline image, and its data when data is
 	// asked for (extract.Image).
 	dict syntax.Value
@@ -556,6 +561,30 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 			}
 			images = len(c.Images)
 			e.noteScan(out, c, &layout.Page{M: m, Width: width, Height: height}, &lay, opts, &limits)
+			// The layers of a scanned page, which are given as one picture
+			// (merged.go): by the blocks of their images, the paper first.
+			if !noImages && (!lay.HasText || out.scan.is()) {
+				groups := layerGroups(f, c, &layout.Page{M: m, Width: width, Height: height}, func(i int) corepicture.Turn { return turnOf(c.Images[i].Axes, m) })
+				if len(groups) > 0 {
+					blockOf := make(map[int32]int32, len(lay.Images))
+					for k, i := range lay.Images {
+						if i >= 0 {
+							blockOf[i] = int32(k)
+						}
+					}
+					for _, g := range groups {
+						blocks := make([]int32, 0, len(g))
+						for _, i := range g {
+							if k, ok := blockOf[i]; ok {
+								blocks = append(blocks, k)
+							}
+						}
+						if len(blocks) == len(g) {
+							out.layers = append(out.layers, blocks)
+						}
+					}
+				}
+			}
 			for k, i := range lay.Images {
 				if i >= 0 {
 					// The description of the figure the image is part of,
@@ -592,7 +621,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						img.Href = pa.imageHref(lay.Blocks[k].Loc.BBox, objs, stop)
 					}
 					out.images = append(out.images, imageRef{block: int32(k), obj: c.Images[i].Obj, inline: c.Images[i].Inline,
-						turn: turnOf(c.Images[i].Axes, m), cut: cutOf(&c.Images[i]),
+						turn: turnOf(c.Images[i].Axes, m), cut: cutOf(&c.Images[i]), fill: c.Images[i].Fill,
 						dict: c.Images[i].Dict, data: c.Images[i].Data})
 				}
 			}

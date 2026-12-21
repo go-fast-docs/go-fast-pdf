@@ -3,6 +3,7 @@ package gofastpdf
 import (
 	"bytes"
 	"context"
+	"image"
 	"sync"
 	"sync/atomic"
 
@@ -39,6 +40,11 @@ type making struct {
 	// run makes the picture. It ends with errStopped once stop holds
 	// true, and has no other error.
 	run func(stop *atomic.Bool) (picture, error)
+	// draw makes the picture as run does and leaves it as it is, not
+	// written as a file, for one that is a layer of another (merged.go);
+	// damaged is what run would say of its data. Where run would give
+	// the file's own bytes instead, draw has an error.
+	draw func(stop *atomic.Bool) (img image.Image, damaged, err error)
 	// held is the most memory it takes, with what it keeps to be made of.
 	held int64
 	// inTurn is set where making it counts against a limit, which is
@@ -135,6 +141,13 @@ type pictureRoom struct {
 	// data is for the data handed on, whatever it was made of
 	// (DecodeBudget.TakePictureData).
 	data int64
+	// layers is for the pictures made of the layers of a scanned page
+	// (merged.go), by their pixels: as much as work was when the document
+	// began. It is apart from work so that no image is without its data
+	// for pictures made of others before it: where layers is used up, the
+	// images of a page are given each for itself, as without this. It is
+	// this package's, and one for a PDF document and those embedded in it.
+	layers int64
 }
 
 // again returns what a file that is read again is taken from, where took is
@@ -170,6 +183,15 @@ func (r *pictureRoom) settle(d *gofastcore.DecodeBudget) {
 	d.TakePictureData(d.PictureDataLeft() - r.data)
 }
 
+// newPictureRoom returns the room of a document that is in no other PDF
+// document: files for the files of its pictures, and what d has.
+func newPictureRoom(files int64, d *gofastcore.DecodeBudget) *pictureRoom {
+	r := &pictureRoom{files: files}
+	r.from(d)
+	r.layers = r.work
+	return r
+}
+
 // pictureRoomKey is the key of the room for the files of pictures in a
 // context.
 type pictureRoomKey struct{}
@@ -186,7 +208,7 @@ func (st *state) roomForPictures(ctx context.Context) context.Context {
 	room, ok := ctx.Value(pictureRoomKey{}).(*pictureRoom)
 	if !ok {
 		st.had, st.shared = max(st.budget, 0), st.embedded
-		room = &pictureRoom{files: st.had}
+		room = newPictureRoom(st.had, st.dec)
 		ctx = context.WithValue(ctx, pictureRoomKey{}, room)
 	}
 	room.from(st.dec)
