@@ -676,8 +676,12 @@ func TestPictureAsStored(t *testing.T) {
 			{Content: "q " + positions[second].cm + " cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"},
 		}}.bytes(), &gofastcore.Options{Images: gofastcore.ImagesData})
 	}
-	for _, at := range [][2]int{{up, quarter}, {quarter, up}, {quarter, quarter}} {
-		doc := two("", at[0], at[1])
+	for i, at := range [][2]int{{up, quarter}, {quarter, up}, {quarter, quarter}, {up, quarter}, {quarter, up}} {
+		dict := ""
+		if i > 2 {
+			dict = "/SMask 2 0 R"
+		}
+		doc := two(dict, at[0], at[1])
 		for i := range 2 {
 			im := doc.Parts[i].Blocks[0].Image
 			if im.ID != "obj-1" || (im.Data != nil) != (i == 0) {
