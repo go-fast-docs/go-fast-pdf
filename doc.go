@@ -664,6 +664,10 @@
 //     and written as JPEG of quality 92, or as PNG where the image has a
 //     mask, opacity of its own (SMaskInData), a table of colours or is a
 //     stencil; what cannot be decoded is given as the file holds it.
+//     The images of a scanned page stored in layers, its paper and over
+//     it its ink through masks of one bit a pixel, are one block and one
+//     JPEG, or PNG for a page in black and white, with Attrs["layers"] and an ID that joins theirs by "+"
+//     (merged.go says which pages are taken for one).
 //     Samples, of 1 to 16
 //     bits, and CCITT fax and JBIG2 data are PNG. Where the data is not the picture
 //     as the page shows it, the page has the warning image.as_stored,

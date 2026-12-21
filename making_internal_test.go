@@ -427,9 +427,7 @@ func TestDataCut(t *testing.T) {
 // a document of its own has it.
 func roomFor(limit int64) pictureRoom {
 	_, dec := gofastcore.WithDecodeBudget(context.Background(), gofastcore.Limits{MaxDecodedBytes: limit}, 0)
-	r := pictureRoom{files: limit}
-	r.from(dec)
-	return r
+	return *newPictureRoom(limit, dec)
 }
 
 // TestSharedRoom: the room for pictures is that of the count that a
@@ -437,7 +435,7 @@ func roomFor(limit int64) pictureRoom {
 // never more than there is and nothing given back.
 func TestSharedRoom(t *testing.T) {
 	const gib = 1 << 30
-	if r := roomFor(gib); r != (pictureRoom{pictureWork * gib, gib, gib}) {
+	if r := roomFor(gib); r != (pictureRoom{work: pictureWork * gib, files: gib, data: gib, layers: pictureWork * gib}) {
 		t.Errorf("%+v", r)
 	}
 	_, dec := gofastcore.WithDecodeBudget(context.Background(), gofastcore.Limits{MaxDecodedBytes: gib}, 0)

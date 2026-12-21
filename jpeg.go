@@ -368,10 +368,19 @@ func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader,
 	}
 	dec := decodeOf(f, src.v, h.Components, 8, &cs, false)
 	pic.width, pic.height = t.Size(ow, oh)
+	draw := func(stop *atomic.Bool) (image.Image, error, error) {
+		s, err := h.samples(raw.data, transformed, stop)
+		if err != nil {
+			return nil, nil, err
+		}
+		img, err := drawn(dec, &s, &cs, false, m, ow, oh, t, work, stop)
+		return img, m.s.damaged, err
+	}
 	return &making{
 		held:   need + int64(len(raw.data)) + int64(len(m.s.data)) + pngRowsHeld(pic.width),
 		inTurn: cs.fam == famFunc,
 		coarse: coarse,
+		draw:   draw,
 		run: func(stop *atomic.Bool) (picture, error) {
 			notMade := func(err error) (picture, error) {
 				var bound boundError
@@ -384,11 +393,7 @@ func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader,
 				raw.stored = notDecoded + err.Error()
 				return raw, nil
 			}
-			s, err := h.samples(raw.data, transformed, stop)
-			if err != nil {
-				return notMade(err)
-			}
-			img, err := drawn(dec, &s, &cs, false, m, ow, oh, t, work, stop)
+			img, _, err := draw(stop)
 			if err != nil {
 				return notMade(err)
 			}

@@ -821,11 +821,15 @@ func (st *state) finish(out *pageOut) (whole bool) {
 		}
 	}
 	inline := 0
+	plans, layer := planLayers(out)
 	for _, ref := range out.images {
 		if stopped(st.stop) {
 			return false
 		}
-		st.image(out, ref, &inline)
+		st.image(out, ref, &inline, layer[ref.block])
+	}
+	if plans != nil {
+		st.mergeLayers(out, plans)
 	}
 	// The object streams that reading the images used, which the page
 	// is the first to use, are charged with the page's.

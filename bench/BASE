@@ -1,4 +1,4 @@
 # The commit that bench/compare.sh measures against: the tree of the last
 # release, or of the last change that was made for speed. The nightly
 # job fails when a benchmark is more than 10 percent slower than there.
-5e5c0c81ffafccfab0fb31b22081b38cba5ff7d7
+73ba531d7cec302f17256197d3b2d5b49461a8a8
