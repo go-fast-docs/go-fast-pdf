@@ -660,9 +660,11 @@
 //     which is set to upright; any other is decoded and written again, as
 //     PNG with a mask and else as JPEG, of quality 92. A picture whose
 //     mask has more pixels than it has is given with those of the mask,
-//     each in the colour of the pixel it lies in. JPEG 2000 is given
-//     as it is in the file, whatever the page does with it, and keeps the
-//     size and the ID of the image as it is stored; samples, of 1 to 16
+//     each in the colour of the pixel it lies in. JPEG 2000 is decoded
+//     and written as JPEG of quality 92, or as PNG where the image has a
+//     mask, opacity of its own (SMaskInData), a table of colours or is a
+//     stencil; what cannot be decoded is given as the file holds it.
+//     Samples, of 1 to 16
 //     bits, and CCITT fax and JBIG2 data are PNG. Where the data is not the picture
 //     as the page shows it, the page has the warning image.as_stored,
 //     which says why. The size, the type and the ID are those of the data given:

@@ -613,7 +613,7 @@ func TestPictureAsStored(t *testing.T) {
 	jpx := func(dict string) string {
 		return pdftest.Stream(picDict+"/Filter /JPXDecode "+dict, "a JPEG 2000 file")
 	}
-	badMask := pdftest.Stream(picDict+"/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JPXDecode", "a JPEG 2000 file")
+	badMask := pdftest.Stream(picDict+"/ImageMask true /BitsPerComponent 1 /Filter /DCTDecode", "a JPEG")
 	const up, down, quarter = 0, 1, 4
 	for _, c := range []struct {
 		name     string
@@ -631,19 +631,19 @@ func TestPictureAsStored(t *testing.T) {
 		{"no JPEG at all, a quarter turn", []string{jpeg("", "nothing")}, quarter, "header", "obj-1", "image/jpeg", 64, 48},
 		{"no JPEG at all, inverted", []string{jpeg("/Decode [1 0 1 0 1 0]", "nothing")}, up, "header", "obj-1", "image/jpeg", 64, 48},
 		{"of a colour space that is not read", []string{pdftest.Stream(picDict+"/ColorSpace /Pattern /BitsPerComponent 8 /Filter /DCTDecode", string(plain))}, up, "Pattern", "obj-1", "image/jpeg", 64, 48},
-		{"JPEG, its mask not read", []string{jpeg("/SMask 2 0 R", string(plain)), badMask}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
-		{"samples, their mask not read", []string{pdftest.Stream(picDict+"/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 2 0 R", rgbRows()), badMask}, up, "without its mask", "obj-1", "image/png", 64, 48},
+		{"JPEG, its mask not read", []string{jpeg("/Mask 2 0 R", string(plain)), badMask}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
+		{"samples, their mask not read", []string{pdftest.Stream(picDict+"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 2 0 R", rgbRows()), badMask}, up, "without its mask", "obj-1", "image/png", 64, 48},
 		{"JPEG with a mask and a matte", []string{jpeg("/SMask 2 0 R", string(plain)), strings.Replace(softMask(), "/Width", "/Matte [0 0 0] /Width", 1)}, up, "matte", "obj-1", "image/png", 64, 48},
-		{"gray JPEG, its mask not read", []string{dct("/ColorSpace /DeviceGray /SMask 2 0 R", grayJPEG(func(x, y int) uint8 { return grayAt(x, y).R })), badMask}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
+		{"gray JPEG, its mask not read", []string{dct("/ColorSpace /DeviceGray /Mask 2 0 R", grayJPEG(func(x, y int) uint8 { return grayAt(x, y).R })), badMask}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
 		{"JPEG, its mask damaged", []string{jpeg("/SMask 2 0 R", string(plain)), strings.Replace(softMask(), "/BitsPer", "/Filter /FlateDecode /BitsPer", 1)}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
-		{"JPEG inverted, its mask not read", []string{jpeg("/Decode [1 0 1 0 1 0] /SMask 2 0 R", string(plain)), badMask}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
-		{"JPEG turned, its mask not read", []string{jpeg("/SMask 2 0 R", string(plain)), badMask}, quarter, "without its mask", "obj-1-r270", "image/jpeg", 48, 64},
-		{"samples, a finer mask not read", []string{pdftest.Stream(picDict+"/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 2 0 R", rgbRows()), strings.Replace(badMask, "/Width 64", "/Width 640", 1)}, up, "without its mask", "obj-1", "image/png", 64, 48},
+		{"JPEG inverted, its mask not read", []string{jpeg("/Decode [1 0 1 0 1 0] /Mask 2 0 R", string(plain)), badMask}, up, "without its mask", "obj-1", "image/jpeg", 64, 48},
+		{"JPEG turned, its mask not read", []string{jpeg("/Mask 2 0 R", string(plain)), badMask}, quarter, "without its mask", "obj-1-r270", "image/jpeg", 48, 64},
+		{"samples, a finer mask not read", []string{pdftest.Stream(picDict+"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 2 0 R", rgbRows()), strings.Replace(badMask, "/Width 64", "/Width 640", 1)}, up, "without its mask", "obj-1", "image/png", 64, 48},
 		{"samples, a finer mask damaged", []string{pdftest.Stream(picDict+"/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 2 0 R", rgbRows()), strings.Replace(softMask(), "/Width 64", "/Width 640", 1)}, up, "without its mask", "obj-1", "image/png", 64, 48},
-		{"JPEG 2000, upright", []string{jpx("/ColorSpace /DeviceRGB")}, up, "", "obj-1", "image/jp2", 64, 48},
-		{"JPEG 2000, a quarter turn", []string{jpx("")}, quarter, "turns or mirrors", "obj-1", "image/jp2", 64, 48},
-		{"JPEG 2000 with a mask", []string{jpx("/SMask 2 0 R"), softMask()}, up, "masks", "obj-1", "image/jp2", 64, 48},
-		{"JPEG 2000 of inks", []string{jpx("/ColorSpace /DeviceCMYK")}, up, "colours", "obj-1", "image/jp2", 64, 48},
+		{"JPEG 2000, not a picture, upright", []string{jpx("/ColorSpace /DeviceRGB")}, up, "not decoded", "obj-1", "image/jp2", 64, 48},
+		{"JPEG 2000, not a picture, a quarter turn", []string{jpx("")}, quarter, "not decoded", "obj-1", "image/jp2", 64, 48},
+		{"JPEG 2000, not a picture, with a mask", []string{jpx("/SMask 2 0 R"), softMask()}, up, "not decoded", "obj-1", "image/jp2", 64, 48},
+		{"JPEG 2000, not a picture, of inks", []string{jpx("/ColorSpace /DeviceCMYK")}, up, "not decoded", "obj-1", "image/jp2", 64, 48},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			data := synthDoc{Objects: c.objects, Pages: []synthPage{{Content: "q " + positions[c.at].cm + " cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"}}}.bytes()
@@ -668,8 +668,8 @@ func TestPictureAsStored(t *testing.T) {
 		})
 	}
 
-	// One that is given once and drawn in two positions: the second says
-	// what its data does not show.
+	// One that is given once and drawn in two positions: the second has no
+	// data, and both say that it is not a picture.
 	two := func(dict string, first, second int) *gofastcore.Document {
 		return mustExtract(t, synthDoc{Objects: []string{jpx(dict), softMask()}, Pages: []synthPage{
 			{Content: "q " + positions[first].cm + " cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"},
@@ -677,9 +677,8 @@ func TestPictureAsStored(t *testing.T) {
 		}}.bytes(), &gofastcore.Options{Images: gofastcore.ImagesData})
 	}
 	for i, at := range [][2]int{{up, quarter}, {quarter, up}, {quarter, quarter}, {up, quarter}, {quarter, up}} {
-		masked := i > 2 // then no drawing of it shows its data
 		dict := ""
-		if masked {
+		if i > 2 {
 			dict = "/SMask 2 0 R"
 		}
 		doc := two(dict, at[0], at[1])
@@ -688,7 +687,7 @@ func TestPictureAsStored(t *testing.T) {
 			if im.ID != "obj-1" || (im.Data != nil) != (i == 0) {
 				t.Errorf("%v, page %d: %s, %d bytes", at, i+1, im.ID, len(im.Data))
 			}
-			if msg := asStoredMessage(&doc.Parts[i]); (msg != "") != (masked || at[i] == quarter) {
+			if msg := asStoredMessage(&doc.Parts[i]); !strings.Contains(msg, "not decoded") {
 				t.Errorf("%v, page %d: %q", at, i+1, msg)
 			}
 		}
