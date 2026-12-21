@@ -163,7 +163,9 @@ func TestStopAnywhere(t *testing.T) {
 		}
 		var err error
 		whole := watch(t, name, time.Minute, func() { err = run(nil) })
-		if most := 60 * soon; whole > most {
+		// The instrumentation that counts coverage slows the decoder, as the
+		// race detector does: the time is held to without it.
+		if most := 60 * soon; whole > most && testing.CoverMode() == "" {
 			t.Errorf("%s: %d bytes take %v", name, len(data), whole)
 		}
 		worst := time.Duration(0)
