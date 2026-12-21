@@ -361,17 +361,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 			pic, todo = jpegPicture(f, fr, src, data, t, limit, &rooms.work, work)
 			return pic, todo, nil
 		}
-		short := false
-		jlimit := func() int64 {
-			short = rooms.work <= most
-			return min(rooms.work, most)
-		}
-		defer func() {
-			if err == file.ErrTruncated && short {
-				err = errNoRoom
-			}
-		}()
-		pic, todo, err = jpxPicture(f, fr, src, kind, data, t, jlimit, &rooms.work, work)
+		pic, todo, err = jpxPicture(f, fr, src, kind, data, t, limit, &rooms.work, work)
 		return pic, todo, err
 	}
 	room := &rooms.work

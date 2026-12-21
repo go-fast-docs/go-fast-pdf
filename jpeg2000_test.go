@@ -216,16 +216,50 @@ func TestJPEG2000NotDecoded(t *testing.T) {
 	}
 }
 
-// TestJPEG2000Limit: a limit that leaves no room for the data of a JPEG
-// 2000 image gives none, and the page says so.
+// TestJPEG2000Limit: a limit that leaves no room to make the picture of a
+// JPEG 2000 image gives the file's bytes, and the page says so.
 func TestJPEG2000Limit(t *testing.T) {
 	region := jpxFile(t, "region.j2k")
 	data := synthDoc{Objects: []string{jpxImage("", region)}, Pages: []synthPage{{Content: "q 100 0 0 100 72 600 cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"}}}.bytes()
-	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 300}})
+	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 2000}})
 	part := &doc.Parts[0]
 	im := onlyImage(t, doc)
-	if len(im.Data) != 0 {
-		t.Errorf("%d bytes given within a limit of 1", len(im.Data))
+	if im.MIME != "image/jp2" {
+		t.Errorf("%s", im.MIME)
+	}
+	if !bytes.Equal(im.Data, []byte(region)) {
+		t.Errorf("%d bytes, want the %d of the file", len(im.Data), len(region))
+	}
+	if msg := asStoredMessage(part); !strings.Contains(msg, "not decoded") {
+		t.Errorf("as_stored %q, want \"not decoded\"", msg)
+	}
+	if !part.Has(gofastcore.WarnLimitExceeded) {
+		t.Errorf("no limit.exceeded: %v", part.Warnings)
+	}
+}
+
+// TestJPEG2000LimitTwoImages: with room enough for the first of two JPEG
+// 2000 images and not the second, the first is decoded and the second is
+// given as the file holds it.
+func TestJPEG2000LimitTwoImages(t *testing.T) {
+	region := jpxFile(t, "region.j2k") // gray, 45 by 37
+	colour := jpxFile(t, "colour.jp2") // RGB, 45 by 37
+	data := synthDoc{Objects: []string{jpxImage("", region), jpxImage("", colour)}, Pages: []synthPage{{Content: "q 100 0 0 100 72 600 cm /Im1 Do Q q 100 0 0 100 150 600 cm /Im2 Do Q", Resources: "/XObject << /Im1 1 0 R /Im2 2 0 R >>"}}}.bytes()
+	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 6000}})
+	part := &doc.Parts[0]
+	blocks := imageBlocks(doc)
+	if len(blocks) != 2 {
+		t.Fatalf("%d images", len(blocks))
+	}
+	first, second := blocks[0].Image, blocks[1].Image
+	if first.MIME != "image/jpeg" || len(first.Data) == 0 {
+		t.Errorf("first: %s, %d bytes", first.MIME, len(first.Data))
+	}
+	if second.MIME != "image/jp2" || !bytes.Equal(second.Data, []byte(colour)) {
+		t.Errorf("second: %s, %d bytes, want the %d of the file", second.MIME, len(second.Data), len(colour))
+	}
+	if msg := asStoredMessage(part); !strings.Contains(msg, "not decoded") {
+		t.Errorf("as_stored %q, want \"not decoded\"", msg)
 	}
 	if !part.Has(gofastcore.WarnLimitExceeded) {
 		t.Errorf("no limit.exceeded: %v", part.Warnings)

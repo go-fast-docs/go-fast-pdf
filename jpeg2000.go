@@ -26,13 +26,9 @@ import (
 // BitsPerComponent is not used: the depth is the data's. Its Decode array
 // is applied, as for the other images.
 
-const (
-	// jpxQuality is the quality of the JPEG.
-	jpxQuality = 92
-	// maxJPXBytes bounds the memory that decoding one picture takes, with
-	// its samples.
-	maxJPXBytes = 1 << 30
-)
+// maxJPXBytes bounds the memory that decoding one picture takes, with its
+// samples.
+const maxJPXBytes = 1 << 30
 
 // jpxKind is formOfImage for JPEG 2000 data: its media type, from the
 // dictionaries alone, nothing decoded. Where the data's own colour space
@@ -72,8 +68,15 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 	stored := func(why string) picture {
 		return picture{data: data, mime: "image/jp2", file: true, width: int(w), height: int(h), stored: why}
 	}
+	// Where a limit stops the conversion, the picture is the file's bytes,
+	// as for a JPEG (jpegPicture's limited).
+	limited := func() (picture, *making, error) {
+		p := stored(jpxNotDecoded(errPictureLimit))
+		p.limit = true
+		return p, nil, nil
+	}
 	if limit() <= 0 {
-		return picture{}, nil, errNoRoom // a limit of 0 is none
+		return limited() // a limit of 0 is none
 	}
 	stencil := false
 	if v := f.Resolve(xobj.Get("ImageMask")); v.Kind == syntax.Bool && v.N != 0 {
@@ -91,11 +94,11 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		*room -= cs.decoded
 		switch {
 		case cs.cut != nil:
-			return picture{}, nil, cs.cut
+			return limited()
 		case cs.fam == famNone:
 			return stored("its colours are not known, " + why), nil, nil
 		case limit() <= 0:
-			return picture{}, nil, errNoRoom
+			return limited()
 		}
 		opt.Colours, opt.Coded = cs.n, cs.fam == famIndexed
 	} else {
@@ -107,7 +110,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		case errors.Is(err, jpx.ErrStopped):
 			return picture{}, nil, errStopped
 		case errors.Is(err, jpx.ErrLimit):
-			return picture{}, nil, file.ErrTruncated
+			return limited()
 		default:
 			return stored(jpxNotDecoded(err)), nil, nil
 		}
@@ -131,7 +134,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 	case f.Resolve(xobj.Get("Mask")).Kind == syntax.Array && info.Depth != 8:
 		return stored(fmt.Sprintf("a range of colours left out, of samples of %d bits", info.Depth)), nil, nil
 	case int64(info.Width)*int64(info.Height) > maxImagePixels:
-		return picture{}, nil, file.ErrTruncated
+		return limited()
 	}
 	if !stencil {
 		opt.Alpha = info.Alpha && (inData == 1 || inData == 2)
@@ -149,7 +152,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		var cut bool
 		m, decoded, why, cut = readMask(f, src, n, 8, limit())
 		if *room -= decoded; cut {
-			return picture{}, nil, file.ErrTruncated
+			return limited()
 		}
 		if why != "" {
 			pic.stored, pic.limit = why, m.limit
@@ -165,14 +168,15 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 	if masked {
 		made += px // the alpha
 	}
+	coarse := false
 	if m.finer(s.width, s.height) {
 		ow, oh = finest(s.width, s.height, m.s.width, m.s.height)
 		fine := layerBytes(s.width, s.height, ow, oh)
 		if (ow != s.width || oh != s.height) && fine+rowBytes(t, ow, oh) <= *room {
 			made = fine
 		} else {
-			ow, oh = s.width, s.height
-			pic.stored, pic.limit = coarser+errPictureLimit.Error(), true
+			ow, oh, coarse = s.width, s.height, true
+			pic.stored = coarser + errPictureLimit.Error()
 		}
 	}
 	made += rowBytes(t, ow, oh)
@@ -182,23 +186,35 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 	}
 	counts := samples + made + cs.labBytes(px)
 	if counts > *room {
-		return picture{}, nil, errNoRoom
+		return limited()
 	}
 	*room -= counts
 	pic.mime = kind.mime
 	pic.width, pic.height = t.Size(ow, oh)
 	dec := decodeOf(f, xobj, s.n, s.bpc, &cs, stencil)
 	held := int64(len(data)) + int64(len(m.s.data)) + samples + made + pngRowsHeld(pic.width)
-	return pic, &making{held: held, inTurn: cs.fam == famFunc && !stencil, run: func(stop *atomic.Bool) (picture, error) {
+	return pic, &making{held: held, inTurn: cs.fam == famFunc && !stencil, coarse: coarse, run: func(stop *atomic.Bool) (picture, error) {
 		out := pic
 		out.damaged = m.s.damaged
+		notMade := func(err error) (picture, error) {
+			var bound boundError
+			if errors.Is(err, errStopped) {
+				return picture{}, err
+			}
+			if errors.As(err, &bound) {
+				p := stored(jpxNotDecoded(errPictureLimit))
+				p.limit = true
+				return p, nil
+			}
+			return stored(jpxNotDecoded(err)), nil
+		}
 		img, damage := jpx.Decode(data, opt)
 		if img == nil {
 			switch {
 			case errors.Is(damage, jpx.ErrStopped):
 				return picture{}, errStopped
 			case errors.Is(damage, jpx.ErrLimit):
-				p := stored("a JPEG 2000 image that takes more than the room for pictures")
+				p := stored(jpxNotDecoded(errPictureLimit))
 				p.limit = true
 				return p, nil
 			default:
@@ -209,7 +225,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 			switch img.Space {
 			case jpx.SpaceYCC:
 				if err := img.YCCToRGB(); err != nil {
-					return picture{}, err
+					return stored(jpxNotDecoded(err)), nil
 				}
 			case jpx.SpaceBlack:
 				for i, v := range img.Samples {
@@ -230,7 +246,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 			rastered, err = drawn(dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
 		}
 		if err != nil {
-			return picture{}, err
+			return notMade(err)
 		}
 		out.damaged = damage
 		if out.damaged == nil {
@@ -238,14 +254,14 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		}
 		var buf bytes.Buffer
 		if kind.mime == mimeJPEG {
-			err = jpeg.Encode(&stopWriter{&buf, stop}, opaqueImage(rastered), &jpeg.Options{Quality: jpxQuality})
+			err = jpeg.Encode(&stopWriter{&buf, stop}, opaqueImage(rastered), &jpeg.Options{Quality: corepicture.Quality})
 		} else if sm, ok := rastered.(*sampleImage); ok && sm.rows() {
 			err = writeSamplePNG(&buf, sm, stop)
 		} else {
 			err = encodePNG(&pngEncoder, &buf, rastered, stop)
 		}
 		if err != nil {
-			return picture{}, err
+			return notMade(err)
 		}
 		out.data = buf.Bytes()
 		return out, nil
