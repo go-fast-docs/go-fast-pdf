@@ -1,0 +1,31 @@
+name: macOS tests
+
+# The tests on macOS themselves. macos.yml starts this workflow and
+# watches it, and nothing else does: it has no schedule of its own,
+# because a job that waits for a macOS runner that never comes ends its
+# run as failed, and such a run started by a schedule sends a message
+# that says so. Started by macos.yml it is stopped there instead, and
+# says nothing. To run the tests by hand, start macos.yml (gh workflow
+# run macos.yml), which reports what they say.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # darwin/arm64. Without poppler and qpdf, the differential checks skip
+  # themselves, as on Windows. A scheduled or hand-started run always
+  # runs the tests: it has no change to look at, so this workflow has no
+  # `changes` job as ci.yml has.
+  test:
+    name: test (macos-latest, stable)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Test
+        run: go test -race -timeout 20m ./...
