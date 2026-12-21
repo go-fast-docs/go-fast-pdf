@@ -560,7 +560,7 @@ picture as the page shows it, however the file stores it.
 | JPEG that is this picture as it is: upright, gray or RGB, with no mask | the file's own bytes, not decoded. Only an orientation in its EXIF data, which a PDF viewer does not follow and other programs do, is set to upright in the copy |
 | Any other JPEG | decoded and written again: JPEG of quality 92, with half the resolution in colour (4:2:0), and the colour profile of the first where the colours are still its own; with a mask PNG |
 | Samples of 1 to 16 bits (gray, RGB, CMYK, Lab, indexed, inks), CCITT fax, JBIG2, stencil masks | PNG |
-| JPEG 2000 | the file's own bytes, always: it is not decoded here |
+| JPEG 2000 | decoded and written again: JPEG of quality 92, or PNG where the image has a mask, opacity of its own (`SMaskInData`), a table of colours or is a stencil |
 
 `width` and `height` are those of the picture as it is shown, with `--images meta` too: of its mask, where
 that has more pixels. So is the `id`:
@@ -576,8 +576,8 @@ in pixels, what the page cuts off, so that a program can cut the part shown itse
 shows all of the picture.
 
 What cannot be done is said. A JPEG that is damaged, or that a limit leaves no room for, is given as the file
-holds it (its block then gives the type, the size and the ID it is stored with, which `--images meta` cannot know), and so is a JPEG 2000 image that the page
-turns, masks or gives other colours than its data says; a picture whose mask cannot be read is given without it, one whose mask
+holds it (its block then gives the type, the size and the ID it is stored with, which `--images meta` cannot know), and so is a JPEG 2000 image that cannot be
+decoded; a picture whose mask cannot be read is given without it, one whose mask
 is too fine for the limits with its own pixels, and one whose
 colours are mixed with those of a matte (`/Matte`) keeps them so. The page has the warning
 `image.as_stored` with the number of such images and the reason for the first, and `limit.exceeded`
@@ -790,8 +790,8 @@ file can be read from many goroutines, and the result is the same for any number
   data that is damaged in part gives what could be read of it, with `input.stream_damaged`. CMYK is made RGB by one formula for all files, without the colour profile a file may have,
   and CalRGB is read as RGB, so their colours are near but not as a profile would make them. A sampled function (type 0) that asks for
   cubic interpolation (`/Order 3`), in the function of a Separation or DeviceN colour space, is interpolated linearly, so the colours
-  it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG 2000 is handed on as the file holds it: not turned
-  as the page turns it, and without its mask; the warning `image.as_stored` says so (The data of an image, above)
+  it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG 2000 that cannot be decoded, or
+  that a limit leaves no room for, is given as the file holds it (`image/jp2`), and the warning `image.as_stored` says why (The data of an image, above)
 - **Tagged PDF** - of the structure tree, headings, tables, lists, the descriptions of figures, where its
   paragraphs (P) end and the identifiers of its elements are read, and its order where the white space of
   a page leaves the order open; where white space separates blocks it decides, so a text box that a word

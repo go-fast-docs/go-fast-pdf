@@ -141,10 +141,11 @@ type imageKind struct {
 	// mime is the media type of what is delivered, empty when the
 	// image's encoding is not one this library delivers.
 	mime string
-	// samples is set for an image whose samples are written as PNG, and
-	// jpeg for a JPEG (jpeg.go). Both are given as the page shows them.
-	samples, jpeg bool
-	why           string // why not, for the warning
+	// samples is set for an image whose samples are written as PNG, jpeg
+	// for a JPEG (jpeg.go), and jpx for JPEG 2000 (jpeg2000.go). All are
+	// given as the page shows them.
+	samples, jpeg, jpx bool
+	why                string // why not, for the warning
 	// width and height are the size the picture is made with, in the
 	// position it is stored in, for one of these two (shownSize).
 	width, height int
@@ -152,7 +153,7 @@ type imageKind struct {
 
 // shown reports whether the data of the image is made as the page shows
 // it, in its position: that of the others is as it is stored.
-func (k *imageKind) shown() bool { return k.samples || k.jpeg }
+func (k *imageKind) shown() bool { return k.samples || k.jpeg || k.jpx }
 
 // kindOfImage reads from the image's dictionary how its data can be
 // delivered, the functions of its colour space by fr, and with what size,
@@ -160,7 +161,8 @@ func (k *imageKind) shown() bool { return k.samples || k.jpeg }
 //
 // JPEG data is handed over as it is where it is the picture the page
 // shows, and is otherwise written again: as PNG for an image with a mask
-// that can be read, which the dictionaries say. JPEG 2000 data is handed over as it is.
+// that can be read, which the dictionaries say. JPEG 2000 data is decoded and written
+// as JPEG, or as PNG where it has a mask or a table of colours (jpeg2000.go).
 // Samples, and CCITT fax and JBIG2 data, are written as PNG (raster.go).
 func kindOfImage(f *file.File, fr *function.Reader, src imageSrc, w, h int) imageKind {
 	k := formOfImage(f, fr, src)
@@ -184,7 +186,7 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 		}
 		return imageKind{mime: mimeJPEG, jpeg: true}
 	case "JPXDecode":
-		return imageKind{mime: "image/jp2"}
+		return jpxKind(f, fr, xobj)
 	case "CCITTFaxDecode", "CCF":
 		codec = "CCITT fax"
 	case "JBIG2Decode":
@@ -213,29 +215,6 @@ func formOfImage(f *file.File, fr *function.Reader, src imageSrc) imageKind {
 		return imageKind{why: fmt.Sprintf("%d bits per component", bpc)}
 	}
 	return png
-}
-
-// storedJPX says what the page does with a JPEG 2000 image that its data,
-// handed over as it is in the file, does not show: "" for nothing.
-func storedJPX(f *file.File, fr *function.Reader, xobj syntax.Value, t corepicture.Turn) string {
-	does := ""
-	_, _, masked, _ := maskOf(f, xobj)
-	switch {
-	case t != 0:
-		does = "turns or mirrors"
-	case masked:
-		does = "masks"
-	default:
-		v, _ := f.ResolveSmall(xobj.Get("ColorSpace"))
-		if v.IsNull() {
-			return "" // the data says its colours
-		}
-		if cs, _ := readColourSpace(f, fr, v, 0, 0, nil); (cs.fam == famGray || cs.fam == famRGB) && !decodes(f, xobj, cs.n) {
-			return ""
-		}
-		does = "gives other colours to"
-	}
-	return "JPEG 2000, which is not decoded here, and the page " + does + " the image"
 }
 
 // What pictures may take, in one place. What a JPEG or PNG file counts for
@@ -374,12 +353,26 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 		if err != nil {
 			return pic, nil, err
 		}
-		if !kind.jpeg {
+		if !kind.jpeg && !kind.jpx {
 			return picture{data: data, mime: kind.mime}, nil, nil
 		}
 		limit := func() int64 { return min(rooms.work, most) }
-		pic, todo = jpegPicture(f, fr, src, data, t, limit, &rooms.work, work)
-		return pic, todo, nil
+		if kind.jpeg {
+			pic, todo = jpegPicture(f, fr, src, data, t, limit, &rooms.work, work)
+			return pic, todo, nil
+		}
+		short := false
+		jlimit := func() int64 {
+			short = rooms.work <= most
+			return min(rooms.work, most)
+		}
+		defer func() {
+			if err == file.ErrTruncated && short {
+				err = errNoRoom
+			}
+		}()
+		pic, todo, err = jpxPicture(f, fr, src, kind, data, t, jlimit, &rooms.work, work)
+		return pic, todo, err
 	}
 	room := &rooms.work
 	// What the next stream may decode to. A limit of 0 is none where it is
@@ -687,7 +680,7 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int) {
 		if !kind.shown() {
 			// The same data in every position, and it is given once; what
 			// the page does with it is said of each.
-			given.pic = picture{mime: kind.mime, stored: storedJPX(f, st.funcs, src.v, ref.turn)}
+			given.pic = picture{mime: kind.mime}
 		}
 		if kind.shown() || of.reads(given) {
 			if read = !st.making.next(given, *st.pictures); read {

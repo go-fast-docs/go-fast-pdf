@@ -15,6 +15,7 @@ import (
 	"github.com/go-fast-docs/go-fast-pdf/internal/file"
 	"github.com/go-fast-docs/go-fast-pdf/internal/function"
 	"github.com/go-fast-docs/go-fast-pdf/internal/jbig2"
+	"github.com/go-fast-docs/go-fast-pdf/internal/jpx"
 	"github.com/go-fast-docs/go-fast-pdf/internal/syntax"
 )
 
@@ -383,7 +384,7 @@ func sampled(filter string, jpg bool) bool {
 	case "DCTDecode", "DCT":
 		return jpg
 	case "JPXDecode":
-		return false
+		return true
 	}
 	return true
 }
@@ -527,10 +528,61 @@ func readSamples(f *file.File, src imageSrc, n int, jpg bool, limit int64) (s sa
 			}
 			s.data = g.Pix[:w*h]
 		}
+	case "JPXDecode":
+		if n != 1 {
+			return s, decoded, fmt.Errorf("JPEG 2000 data in a colour space of %d components", n)
+		}
+		// The one component, as the mask is: gray of 8 bits for a soft
+		// mask, packed into 1-bit samples for a stencil.
+		info, err := jpx.ReadInfo(raw, jpx.Options{Stop: src.stop})
+		if err != nil {
+			if errors.Is(err, jpx.ErrStopped) {
+				return s, decoded, errStopped
+			}
+			return s, decoded, err
+		}
+		if info.Width != int(w) || info.Height != int(h) || info.Colours == 0 {
+			return s, decoded, errors.New("a JPEG 2000 mask that is not of its size")
+		}
+		need := int64(w) * int64(h)
+		if need > limit-decoded {
+			return s, decoded, file.ErrTruncated
+		}
+		src.reserve(need)
+		img, damage := jpx.Decode(raw, jpx.Options{Stop: src.stop, Limit: max(limit-decoded, 0), Colours: 1, Bytes: true})
+		decoded += need
+		if img == nil {
+			if errors.Is(damage, jpx.ErrStopped) {
+				return s, decoded, errStopped
+			}
+			return s, decoded, damage
+		}
+		s.damaged = damage
+		if jpg {
+			s.bpc, s.data = 8, img.Samples
+		} else {
+			s.bpc, s.data = 1, packJPXStencil(img.Samples, int(w), int(h))
+		}
 	default:
 		return s, decoded, errNotSamples
 	}
 	return s, decoded, nil
+}
+
+// packJPXStencil packs the 8-bit samples of a JPEG 2000 stencil mask into
+// 1-bit ones, a pixel to a bit, where 255 is 1, each row padded to a byte
+// as samples holds it.
+func packJPXStencil(gray []byte, w, h int) []byte {
+	stride := (w + 7) / 8
+	out := make([]byte, stride*h)
+	for y := range h {
+		for x := range w {
+			if gray[y*w+x] >= 128 {
+				out[y*stride+x/8] |= 0x80 >> (x % 8)
+			}
+		}
+	}
+	return out
 }
 
 // lastParms returns the parameters of the last of an image's filters.

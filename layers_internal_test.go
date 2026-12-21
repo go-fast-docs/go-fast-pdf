@@ -43,7 +43,7 @@ func TestFinest(t *testing.T) {
 		{"", "/Width 20000 /Height 20000", 20, 12},
 		{"", "/Width 20000 /Height 200", 20000, 200},
 		{"", "/Width 20000 /Height 200 /Filter /JBIG2Decode", 20000, 200},
-		{"", "/Width 20000 /Height 200 /Filter /JPXDecode", 20, 12},
+		{"", "/Width 20000 /Height 200 /Filter /JPXDecode", 20000, 200},
 		{"", "/Width -5 /Height 200", 20, 12},
 		{"/ImageMask true", "/Width 20000 /Height 200", 20, 12},
 	} {
