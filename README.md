@@ -613,7 +613,7 @@ from the limit on decoded bytes (`--max-decoded-bytes`), and so does the data ha
 
 The pages of the images that are cut say so (`limit.exceeded`).
 
-Decoding a JPEG and writing it again takes from 6 (plain gray) to 90 milliseconds (noise with a mask) for a
+Decoding a JPEG and writing it again takes from 4 (plain gray) to 66 milliseconds (noise with a mask, written as PNG) for a
 million pixels on one core. The pictures are made beside the pages, and both share the workers: no more run
 at a time than `--workers` says. Each is made once however many pages show it, and the result is the same for any number. Most documents have no such JPEG and
 take no longer for it. A report of 2,410 pages, 423 MB, with 38,000 pictures in CMYK, most of them tiny:
