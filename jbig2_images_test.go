@@ -141,7 +141,7 @@ func TestJBIG2Damaged(t *testing.T) {
 
 // TestJBIG2GlobalsShared: the images of several pages that name one stream
 // of globals have it decoded once, and it counts once against the room for
-// pictures, which is 8 times the limit.
+// pictures, which is 16 times the limit.
 func TestJBIG2GlobalsShared(t *testing.T) {
 	const pages = 8
 	data := unhex(t, jbig2Data)

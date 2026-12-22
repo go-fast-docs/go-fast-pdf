@@ -604,16 +604,16 @@ file says so with one `limit.exceeded`.
 What is decoded for pictures is counted apart from what the pages take, so that asking for the data never costs a page or its text. It follows
 from the limit on decoded bytes (`--max-decoded-bytes`), and so does the data handed on:
 
-- **Work**: 8 times the limit may be decoded and made for pictures, so 8 GiB and 64 times the size of the file by default, and
-  8 times whatever smaller limit is set. A letter page scanned at 600 dpi in black and white takes 4 MB of it, and one at 300 dpi in colour 59 MB
-  as samples, or 34 MB as a JPEG that is written again: 1,000 pages of the first kind take half of it. Once it is used up, a JPEG is given as the file
+- **Work**: 16 times the limit may be decoded and made for pictures, so 16 GiB and 128 times the size of the file by default, and
+  16 times whatever smaller limit is set. A letter page scanned at 600 dpi in black and white takes 4 MB of it, and one at 300 dpi in colour 59 MB
+  as samples, or 34 MB as a JPEG that is written again: 1,000 pages of the first kind take a quarter of it. Once it is used up, a JPEG is given as the file
   holds it, and an image of any other kind has no data.
 - **Data**: the data of all images together is at most the limit. The first image past it, in the order of the pages, and all
   after it have none.
 
 The pages of the images that are cut say so (`limit.exceeded`).
 
-Decoding a JPEG and writing it again takes from 6 (plain gray) to 90 milliseconds (noise with a mask) for a
+Decoding a JPEG and writing it again takes from 4 (plain gray) to 66 milliseconds (noise with a mask, written as PNG) for a
 million pixels on one core. The pictures are made beside the pages, and both share the workers: no more run
 at a time than `--workers` says. Each is made once however many pages show it, and the result is the same for any number. Most documents have no such JPEG and
 take no longer for it. A report of 2,410 pages, 423 MB, with 38,000 pictures in CMYK, most of them tiny:
@@ -715,7 +715,7 @@ That is a rule of position, which you choose, and not a judgement of this librar
 
 The library is made to be given files from anywhere. Every size that a file decides is bounded: the
 input (1 GiB by default), what its streams decode to (1 GiB and 8 times the size of the file together, 64
-MiB each; 8 times as much again for the data of images, where that is asked for, of which no more is handed on than the limit), the text and the blocks of the document (256 MiB and 8 times the size of the file), pages,
+MiB each; 16 times as much again for the data of images, where that is asked for, of which no more is handed on than the limit), the text and the blocks of the document (256 MiB and 8 times the size of the file), pages,
 objects, nesting, the text and the shapes of one page. Decoded bytes and text
 are counted for a document and the files attached to it together. Fonts, object streams and the pages of the page
 tree count against the limit on decoded bytes, and the pages read side by side decode no more than what is left of

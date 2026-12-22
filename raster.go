@@ -769,13 +769,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 	first, right, down := t.Steps(w, h)
 	maxv := s.maxValue()
 	// The value of each sample of each component, by a table.
-	tables := make([][]float64, s.n)
-	for c := range tables {
-		tables[c] = make([]float64, maxv+1)
-		for v := range tables[c] {
-			tables[c][v] = dec[c][0] + float64(v)*(dec[c][1]-dec[c][0])/float64(maxv)
-		}
-	}
+	tables := sampleTables(dec, s.n, maxv)
 	var tint *tints
 	if cs.fam == famFunc && !stencil {
 		tint = newTints(cs, tables, work)
@@ -859,13 +853,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 	// colours pixel by pixel.
 	var luts [][]uint8
 	if cs.fam == famGray || cs.fam == famRGB || cs.fam == famCMYK || stencil {
-		luts = make([][]uint8, s.n)
-		for c := range luts {
-			luts[c] = make([]uint8, maxv+1)
-			for v := range luts[c] {
-				luts[c][v] = uint8(math.Round(255 * min(max(tables[c][v], 0), 1)))
-			}
-		}
+		luts = deviceTables(tables)
 	}
 	if s.bpc == 8 && !pixelByPixel && !stencil && (cs.fam == famGray || cs.fam == famRGB || cs.fam == famCMYK) {
 		if !deviceRows(img, s, cs.fam, luts, alpha, t, stop) {
@@ -915,6 +903,32 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 		}
 	}
 	return img, int64(len(img.Pix)), nil
+}
+
+// sampleTables returns the value of each sample, up to maxv, of each of n
+// components, decoded by dec.
+func sampleTables(dec [][2]float64, n, maxv int) [][]float64 {
+	tables := make([][]float64, n)
+	for c := range tables {
+		tables[c] = make([]float64, maxv+1)
+		for v := range tables[c] {
+			tables[c][v] = dec[c][0] + float64(v)*(dec[c][1]-dec[c][0])/float64(maxv)
+		}
+	}
+	return tables
+}
+
+// deviceTables returns the values of tables as those of a device colour
+// space, a byte each.
+func deviceTables(tables [][]float64) [][]uint8 {
+	luts := make([][]uint8, len(tables))
+	for c := range luts {
+		luts[c] = make([]uint8, len(tables[c]))
+		for v := range luts[c] {
+			luts[c][v] = uint8(math.Round(255 * min(max(tables[c][v], 0), 1)))
+		}
+	}
+	return luts
 }
 
 // deviceRows fills img, the picture in the position t, from samples of 8

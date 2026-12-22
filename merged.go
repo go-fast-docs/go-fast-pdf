@@ -165,6 +165,18 @@ type layerPart struct {
 	// gray is set where its dictionary says that it has no colour, and
 	// few where it has few tones besides: one bit a pixel, or one pixel.
 	gray, few bool
+	// was is the same image where it was given before as it is alone.
+	was *givenImage
+}
+
+// givenBefore makes the image that was read as g the one that was given
+// before.
+func (out *pageOut) givenBefore(g, was *givenImage) {
+	for i := range out.shown {
+		if out.shown[i].given == g {
+			out.shown[i].given, out.shown[i].first = was, false
+		}
+	}
 }
 
 // layerTones reads from the dictionary v of an image, which as a stencil
@@ -270,7 +282,11 @@ func (st *state) mergeLayers(out *pageOut, plans []*layerPlan) {
 	for _, p := range plans {
 		apart := func() {
 			for i := range p.parts {
-				if part := &p.parts[i]; part.ok {
+				switch part := &p.parts[i]; {
+				case part.ok && part.was != nil:
+					part.given.pic = picture{}
+					out.givenBefore(part.given, part.was)
+				case part.ok:
 					st.givePicture(part.given, part.todo)
 				}
 			}
@@ -332,7 +348,9 @@ func (st *state) mergeLayers(out *pageOut, plans []*layerPlan) {
 				}
 				// Its picture is the merged one's: one drawn again elsewhere
 				// is made for that place.
-				delete(st.images, part.img.ID)
+				if part.was == nil {
+					delete(st.images, part.img.ID)
+				}
 				part.given.pic = picture{}
 			}
 			merged := &givenImage{}
@@ -457,7 +475,7 @@ func drawLayers(parts []layerPart, w, h int, at []image.Rectangle, gray, few boo
 			err = encodePNG(&pngEncoder, &buf, canvas, stop)
 		}
 	} else {
-		err = jpeg.Encode(&stopWriter{&buf, stop}, canvas, &jpeg.Options{Quality: corepicture.Quality})
+		err = corepicture.WriteJPEG(&stopWriter{&buf, stop}, canvas)
 	}
 	if err != nil {
 		if stopped(stop) {
@@ -599,23 +617,19 @@ func layerOver(pix []byte, w, h, each int, r image.Rectangle, img image.Image, s
 	if sw <= 0 || sh <= 0 {
 		return true
 	}
+	if p, ok := img.(*seenThrough); ok {
+		return p.over(pix, w, h, each, r, stop)
+	}
 	rw, rh := r.Dx(), r.Dy()
 	x0, x1 := max(r.Min.X, 0), min(r.Max.X, w)
 	if x0 >= x1 {
 		return true
 	}
-	// The brightness of a colour, for a gray picture.
-	bright := func(cr, cg, cb uint8) uint8 {
-		if cr == cg && cg == cb {
-			return cr
-		}
-		return uint8((299*uint32(cr) + 587*uint32(cg) + 114*uint32(cb) + 500) / 1000)
-	}
 	// set paints the pixels from x to end of row with one colour.
 	set := func(row []byte, x, end int, cr, cg, cb uint8) {
 		if each == 1 {
 			d := row[x:end]
-			d[0] = bright(cr, cg, cb)
+			d[0] = brightness(cr, cg, cb)
 			for n := 1; n < len(d); n *= 2 {
 				copy(d[n:], d[:n])
 			}
@@ -684,6 +698,7 @@ func layerOver(pix []byte, w, h, each int, r image.Rectangle, img image.Image, s
 			return true
 		}
 	}
+	whole := false // no pixel of line lets any through
 	over := func(d *byte, c, a uint32) {
 		*d = uint8((c*a + uint32(*d)*(255-a) + 127) / 255)
 	}
@@ -691,11 +706,25 @@ func layerOver(pix []byte, w, h, each int, r image.Rectangle, img image.Image, s
 		if stopped(stop) {
 			return false
 		}
+		row := pix[y*w*each:]
 		if sy := b.Min.Y + scaled(y-r.Min.Y, sh, rh); sy != had {
 			read(sy, line)
-			had = sy
+			had, whole = sy, !stencil
+			for i := 3; i < len(line) && whole; i += 4 {
+				whole = line[i] == 255
+			}
+		} else if whole {
+			// The same row of a layer that covers what is under it, as the
+			// paper is, which has few rows: as it was drawn before.
+			copy(row[x0*each:x1*each], pix[((y-1)*w+x0)*each:])
+			continue
 		}
-		row := pix[y*w*each:]
+		if whole && each == 4 {
+			for x, c := range columns[x0-r.Min.X : x1-r.Min.X] {
+				binary.LittleEndian.PutUint32(row[4*(x0+x):], binary.LittleEndian.Uint32(line[c:]))
+			}
+			continue
+		}
 		for x := x0; x < x1; x++ {
 			c := line[columns[x-r.Min.X]:][:4]
 			cr, cg, cb, ca := c[0], c[1], c[2], c[3]
@@ -712,7 +741,7 @@ func layerOver(pix []byte, w, h, each int, r image.Rectangle, img image.Image, s
 			if each == 1 {
 				// Gray layers: one of a colour all the same counts by its
 				// brightness.
-				v := bright(cr, cg, cb)
+				v := brightness(cr, cg, cb)
 				if ca == 255 {
 					row[x] = v
 				} else {

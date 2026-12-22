@@ -118,7 +118,7 @@ func TestPicturesCostNoPage(t *testing.T) {
 			}
 			data := d.bytes()
 			given := map[int]bool{}
-			limits, with := []int64{4_500, 9_000, 20_000, 70_000, 200_000, 600_000, 1_500_000, 0}, []int{1, 2, 7}
+			limits, with := []int64{2_250, 4_500, 9_000, 20_000, 70_000, 200_000, 600_000, 1_500_000, 0}, []int{1, 2, 7}
 			if pdftest.RaceEnabled {
 				limits, with = []int64{9_000, 200_000, 0}, []int{1, 7}
 			}
@@ -189,8 +189,8 @@ func TestPicturesOfAttachmentsCostNoPage(t *testing.T) {
 		return gofastpdf.Extract(ctx, r, size, opts)
 	}
 	// A picture counts for 7 bytes a pixel and 16 a row, and there is room
-	// for four in 8 times the limit.
-	const limit = (4*(7*400*300+16*300+1024) + 1000) / 8
+	// for four in 16 times the limit.
+	const limit = (4*(7*400*300+16*300+1024) + 1000) / gofastcore.PictureWork
 	for _, workers := range []int{1, 4} {
 		doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Workers: workers, Child: child, Limits: gofastcore.Limits{MaxDecodedBytes: limit}})
 		if len(doc.Children) != 3 {

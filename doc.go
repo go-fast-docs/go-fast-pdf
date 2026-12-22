@@ -766,7 +766,7 @@
 //     that is not attached to another is read as far as the limit
 //     goes, so that the document has a part. What is decoded for the
 //     data of images is counted apart from this, so that no page is
-//     lost to it: 8 times the limit, whatever the limit is, may be
+//     lost to it: 16 times the limit, whatever the limit is, may be
 //     decoded and made for them, past which a JPEG is given as the file
 //     holds it and another image has no data, and the data given is at
 //     most the limit, past which no image has any.

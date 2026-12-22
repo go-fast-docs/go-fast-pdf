@@ -379,7 +379,7 @@ func TestRowOnItsSide(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if took := 1<<29 - rooms.work; took != want {
+		if took := pictureWork<<26 - rooms.work; took != want {
 			t.Errorf("position %d: counts for %d, want %d", tu, took, want)
 		}
 		if img, err := png.Decode(bytes.NewReader(pic.data)); err != nil || img.Bounds().Dx()*img.Bounds().Dy() != w {
@@ -438,7 +438,7 @@ func TestHeavyObjects(t *testing.T) {
 		data := b.Bytes()
 		// The two positions read it for the kind of the image, and for its
 		// data: with room for 12,500 values, of 64 bytes, once.
-		doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 20_000 * 40 / 8}})
+		doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)), &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 20_000 * 40 / pictureWork}})
 		if err != nil {
 			t.Fatal(err)
 		}
