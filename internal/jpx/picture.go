@@ -306,6 +306,13 @@ func (t *tile) paint(w *writer) error {
 	for i := 0; i < 3 && pixels; i++ {
 		pixels = w.channels[i].comp == i && w.tables[i] == nil
 	}
+	// A tile the file has nothing of is of one colour: its rows are the
+	// first one again. But not where a channel is taken from the tiles next
+	// to it (put).
+	empty := t.found == 0 && !everyBand
+	for i := range w.channels {
+		empty = empty && sources[w.channels[i].comp] != nil
+	}
 	for y := y0; y < y1; y++ {
 		for i := range w.channels {
 			if t.d.stopped() {
@@ -341,6 +348,33 @@ func (t *tile) paint(w *writer) error {
 					p[0], p[1], p[2] = byte(v), byte(g[x]), byte(b[x])
 				}
 			}
+		}
+		if empty {
+			return w.repeat(x0, x1, y0, y1)
+		}
+	}
+	return nil
+}
+
+// repeat copies the row y0 of the pixels from x0 to x1 to those under it,
+// up to y1.
+func (w *writer) repeat(x0, x1, y0, y1 int) error {
+	img := w.img
+	for _, p := range [2]struct {
+		all []byte
+		n   int // bytes of a pixel
+	}{{img.Samples, img.Colours * (1 + btoi(img.Depth > 8))}, {img.Opacity, 1}} {
+		if p.all == nil {
+			continue
+		}
+		from := ((y0-w.y0)*img.Width + x0 - w.x0) * p.n
+		row := p.all[from:][:(x1-x0)*p.n]
+		for y := y0 + 1; y < y1; y++ {
+			if (y-y0)&63 == 0 && w.d.stopped() {
+				return ErrStopped
+			}
+			from += img.Width * p.n
+			copy(p.all[from:], row)
 		}
 	}
 	return nil

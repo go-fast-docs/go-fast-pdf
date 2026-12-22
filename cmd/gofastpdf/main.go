@@ -95,7 +95,7 @@ func version() string {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("gofastpdf", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	format := flags.String("format", "json", "what to write: json, markdown or text")
+	format := flags.String("format", "json", "what to write: json, markdown, html or text")
 	output := flags.String("o", "", "write to this `file` and not to standard output")
 	password := flags.String("password", "", "the password of an encrypted file")
 	keys := gofastcore.AddKeyFlag(flags)
@@ -142,9 +142,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	render := &gofastcore.RenderOptions{}
 	renderFlags.Apply(render)
 	switch *format {
-	case "json", "markdown", "text":
+	case "json", "markdown", "html", "text":
 	default:
-		return usage("-format %q: write json, markdown or text", *format)
+		return usage("-format %q: write json, markdown, html or text", *format)
 	}
 	if *pages != "" {
 		r, err := pageRange(*pages)
@@ -223,6 +223,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !several {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
 	}
+	// HTML: a page for one document, one page of all for several.
+	page := gofastcore.NewHTMLStream(w, render, !several && !renderFlags.Separate())
 
 	for _, path := range inputs {
 		if ctx.Err() != nil {
@@ -264,6 +266,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				if err = d.WriteJSON(w, o); err == nil {
 					err = w.WriteByte('\n')
 				}
+			case "html":
+				name := ""
+				if i == 0 {
+					name = path // an embedded document begins with the line that names it
+				}
+				err = page.Write(d, name)
 			case "markdown":
 				if several && i == 0 {
 					fmt.Fprintf(w, "<!-- %s -->\n\n", path)
@@ -287,6 +295,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		if err != nil {
 			failed(path, err)
+		}
+	}
+	if *format == "html" {
+		err := page.Close()
+		if e := w.Flush(); err == nil {
+			err = e
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "gofastpdf: %v\n", err)
+			return 1
 		}
 	}
 	return status

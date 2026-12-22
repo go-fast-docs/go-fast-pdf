@@ -450,7 +450,7 @@ func TestOutputFile(t *testing.T) {
 func TestCommandLine(t *testing.T) {
 	english := filepath.Join(fixtures, "english.pdf")
 	for _, args := range [][]string{
-		{}, {"-format", "html", english}, {"-images", "all", english}, {"-pages", "x", english}, {"-pages", "5-2", english},
+		{}, {"-format", "xhtml", english}, {"-images", "all", english}, {"-pages", "x", english}, {"-pages", "5-2", english},
 		{"-pages", "0", english}, {"-pages", "-", english}, {"-workers", "-1", english}, {"-exclude-hidden=nonsense", english},
 		{"-no-such-flag", english},
 	} {
