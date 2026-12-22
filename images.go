@@ -449,7 +449,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 	*room -= counts
 	pic.width, pic.height = t.Size(ow, oh)
 	dec := decodeOf(f, xobj, s.n, s.bpc, &cs, stencil)
-	draw := func(work *int, stop *atomic.Bool) (image.Image, error) {
+	draw := func(layer bool, work *int, stop *atomic.Bool) (image.Image, error) {
 		if ink {
 			one := samples{width: 1, height: 1, bpc: s.bpc, n: s.n, data: s.data}
 			img, _, err := raster(dec, &one, &cs, false, []byte{255}, 0, work, stop)
@@ -458,7 +458,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 			}
 			return inked(img.(*image.NRGBA).NRGBAAt(0, 0), &m, t), nil
 		}
-		return drawn(dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
+		return drawn(layer, dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
 	}
 	encode := func(img image.Image, stop *atomic.Bool) (picture, error) {
 		var out bytes.Buffer
@@ -476,7 +476,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 	if cs.fam == famFunc && !stencil {
 		// The work of the function is known when the colours are made.
 		src.reserve(made)
-		img, err := draw(work, src.stop)
+		img, err := draw(false, work, src.stop)
 		if err != nil {
 			return pic, nil, err
 		}
@@ -485,20 +485,27 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 		}, draw: func(*atomic.Bool) (image.Image, error, error) { return img, pic.damaged, nil }}, nil
 	}
 	return pic, &making{held: held, run: func(stop *atomic.Bool) (picture, error) {
-		img, err := draw(nil, stop)
+		img, err := draw(false, nil, stop)
 		if err != nil {
 			return picture{}, err
 		}
 		return encode(img, stop)
 	}, draw: func(stop *atomic.Bool) (image.Image, error, error) {
-		img, err := draw(nil, stop)
+		img, err := draw(true, nil, stop)
 		return img, pic.damaged, err
 	}}, nil
 }
 
 // drawn makes the picture of samples with their mask, of ow by oh pixels:
-// as many as the samples have, or more (layered).
-func drawn(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, m *mask, ow, oh int, t corepicture.Turn, work *int, stop *atomic.Bool) (image.Image, error) {
+// as many as the samples have, or more (layered). layer says that it is for
+// a layer of another picture, which may be one with no pixels made
+// (seenThrough).
+func drawn(layer bool, dec [][2]float64, s *samples, cs *colourSpace, stencil bool, m *mask, ow, oh int, t corepicture.Turn, work *int, stop *atomic.Bool) (image.Image, error) {
+	if layer {
+		if p := through(dec, s, cs, stencil, m, ow, oh, t); p != nil {
+			return p, nil
+		}
+	}
 	if ow == s.width && oh == s.height {
 		alpha, err := m.over(s, stop)
 		if err != nil {

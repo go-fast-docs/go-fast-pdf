@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/jpeg"
 	"sync/atomic"
 
 	corepicture "github.com/go-fast-docs/go-fast-core/picture"
@@ -208,8 +207,9 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		return &p, nil
 	}
 	// decode makes the picture, not yet written as a file: or says what
-	// is given in its place.
-	decode := func(stop *atomic.Bool) (rastered image.Image, damaged error, in *picture, err error) {
+	// is given in its place. layer says that it is for a layer of another
+	// picture, which may be one that has no pixels made (seenThrough).
+	decode := func(layer bool, stop *atomic.Bool) (rastered image.Image, damaged error, in *picture, err error) {
 		img, damage := jpx.Decode(data, opt)
 		if img == nil {
 			in, err = instead(damage)
@@ -237,7 +237,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		if alpha != nil {
 			rastered, _, err = raster(dec, &s, &cs, false, alpha, t, work, stop)
 		} else {
-			rastered, err = drawn(dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
+			rastered, err = drawn(layer, dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
 		}
 		if err != nil {
 			in, err = instead(err)
@@ -250,7 +250,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 	}
 	return pic, &making{held: held, inTurn: cs.fam == famFunc && !stencil, coarse: coarse, run: func(stop *atomic.Bool) (picture, error) {
 		out := pic
-		rastered, damaged, in, err := decode(stop)
+		rastered, damaged, in, err := decode(false, stop)
 		if err != nil {
 			return picture{}, err
 		}
@@ -260,7 +260,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		out.damaged = damaged
 		var buf bytes.Buffer
 		if kind.mime == mimeJPEG {
-			err = jpeg.Encode(&stopWriter{&buf, stop}, opaqueImage(rastered), &jpeg.Options{Quality: corepicture.Quality})
+			err = corepicture.WriteJPEG(&stopWriter{&buf, stop}, opaqueImage(rastered))
 		} else if sm, ok := rastered.(*sampleImage); ok && sm.rows() {
 			err = writeSamplePNG(&buf, sm, stop)
 		} else {
@@ -275,7 +275,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 		out.data = buf.Bytes()
 		return out, nil
 	}, draw: func(stop *atomic.Bool) (image.Image, error, error) {
-		rastered, damaged, in, err := decode(stop)
+		rastered, damaged, in, err := decode(true, stop)
 		if err == nil && in != nil {
 			err = errors.New(in.stored)
 		}

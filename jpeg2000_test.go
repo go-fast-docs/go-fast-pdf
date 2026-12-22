@@ -2,6 +2,7 @@ package gofastpdf_test
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -216,12 +217,17 @@ func TestJPEG2000NotDecoded(t *testing.T) {
 	}
 }
 
+// largeMask is a mask with more samples than there is room for under a limit
+// that the files of testdata fit.
+var largeMask = pdftest.Stream(fmt.Sprintf("/Type /XObject /Subtype /Image /Width 400 /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", 20*gofastcore.PictureWork),
+	string(pdftest.Deflate(make([]byte, 400*20*gofastcore.PictureWork))))
+
 // TestJPEG2000Limit: a limit that leaves no room to make the picture of a
 // JPEG 2000 image gives the file's bytes, and the page says so.
 func TestJPEG2000Limit(t *testing.T) {
 	region := jpxFile(t, "region.j2k")
-	data := synthDoc{Objects: []string{jpxImage("", region)}, Pages: []synthPage{{Content: "q 100 0 0 100 72 600 cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"}}}.bytes()
-	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 2000}})
+	data := synthDoc{Objects: []string{jpxImage("/SMask 2 0 R", region), largeMask}, Pages: []synthPage{{Content: "q 100 0 0 100 72 600 cm /Im1 Do Q", Resources: "/XObject << /Im1 1 0 R >>"}}}.bytes()
+	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 6000}})
 	part := &doc.Parts[0]
 	im := onlyImage(t, doc)
 	if im.MIME != "image/jp2" {
@@ -244,7 +250,7 @@ func TestJPEG2000Limit(t *testing.T) {
 func TestJPEG2000LimitTwoImages(t *testing.T) {
 	region := jpxFile(t, "region.j2k") // gray, 45 by 37
 	colour := jpxFile(t, "colour.jp2") // RGB, 45 by 37
-	data := synthDoc{Objects: []string{jpxImage("", region), jpxImage("", colour)}, Pages: []synthPage{{Content: "q 100 0 0 100 72 600 cm /Im1 Do Q q 100 0 0 100 150 600 cm /Im2 Do Q", Resources: "/XObject << /Im1 1 0 R /Im2 2 0 R >>"}}}.bytes()
+	data := synthDoc{Objects: []string{jpxImage("", region), jpxImage("/SMask 3 0 R", colour), largeMask}, Pages: []synthPage{{Content: "q 100 0 0 100 72 600 cm /Im1 Do Q q 100 0 0 100 150 600 cm /Im2 Do Q", Resources: "/XObject << /Im1 1 0 R /Im2 2 0 R >>"}}}.bytes()
 	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 6000}})
 	part := &doc.Parts[0]
 	blocks := imageBlocks(doc)

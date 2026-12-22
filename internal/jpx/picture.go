@@ -150,7 +150,10 @@ func round(v, half, top float32) int32 {
 	if !(v > 0) {
 		return 0
 	}
-	return int32(min(v, top))
+	if v >= top {
+		return int32(top)
+	}
+	return int32(v)
 }
 
 // together makes the next row of the first three components, which one
@@ -296,6 +299,13 @@ func (t *tile) paint(w *writer) error {
 			}
 		}
 	}
+	// The first three channels are those three as they are, of a byte each:
+	// put together.
+	img := w.img
+	pixels := three != nil && len(w.channels) >= 3 && img.Colours == 3 && img.Depth <= 8 && three[0].comp.dx == w.dx && !everyBand
+	for i := 0; i < 3 && pixels; i++ {
+		pixels = w.channels[i].comp == i && w.tables[i] == nil
+	}
 	for y := y0; y < y1; y++ {
 		for i := range w.channels {
 			if t.d.stopped() {
@@ -320,7 +330,17 @@ func (t *tile) paint(w *writer) error {
 					return err
 				}
 			}
-			w.put(i, x0, x1, y, s)
+			if !pixels || i > 2 {
+				w.put(i, x0, x1, y, s)
+			} else if i == 0 {
+				out := img.Samples[3*((y-w.y0)*img.Width+x0-w.x0):][:3*(x1-x0)]
+				r := three[0].row[:x1-x0]
+				g, b := three[1].row[:len(r)], three[2].row[:len(r)]
+				for x, v := range r {
+					p := out[3*x : 3*x+3 : 3*x+3]
+					p[0], p[1], p[2] = byte(v), byte(g[x]), byte(b[x])
+				}
+			}
 		}
 	}
 	return nil

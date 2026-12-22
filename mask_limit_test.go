@@ -19,7 +19,7 @@ import (
 // limit is not taken from the pictures.
 func TestMaskOverTheLimit(t *testing.T) {
 	const w, h = 800, 600
-	const before = 5_000
+	const before = 2_500
 	const flate = "/Filter /FlateDecode "
 	const gray1, gray8 = "/ColorSpace /DeviceGray /BitsPerComponent 1 ", "/ColorSpace /DeviceGray /BitsPerComponent 8 "
 	zeros := func(n int) string { return string(pdftest.Deflate(make([]byte, n))) }
@@ -62,7 +62,7 @@ func TestMaskOverTheLimit(t *testing.T) {
 				int64(c.bytes) + 2000, // the image and not its mask
 				int64(c.bytes+c.maskBytes) + 2000,
 				int64(c.bytes+c.maskBytes+w*h) + 2000,
-				whole - 8, whole + 7, 0,
+				whole - pictureWork, whole + pictureWork - 1, 0,
 			} {
 				limit := room / pictureWork
 				doc, err := Extract(context.Background(), bytes.NewReader(data), int64(len(data)),

@@ -112,7 +112,7 @@ func (st *state) makeBy(ctx context.Context, workers int) {
 // pictureWork is how many times the limit on decoded bytes may be decoded
 // and made for pictures, which is go-fast-core's to say
 // (DecodeBudget.TakePicture): here for what the messages say.
-const pictureWork = 8
+const pictureWork = gofastcore.PictureWork
 
 // pictureRoom is what is left for the pictures of a document, and of the
 // documents embedded in it.

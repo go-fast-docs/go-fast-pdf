@@ -41,6 +41,7 @@ type level[T sample] struct {
 	// to at are put together, and the filter has done with those up to
 	// at-steps.
 	rows  [8][]T
+	zero  [8]bool // which of them were nothing but 0 when put together
 	at    int
 	out   int // the row that is given next
 	steps int
@@ -60,15 +61,27 @@ type kernel[T sample] struct {
 	// all does all the steps that the row r[0] lets be done: the first on
 	// the row before it, r[1], the next on the one before that.
 	all func(r *[6][]T)
+	// low is join for high samples that are all 0, and between is all for
+	// rows r[0] and r[2] that are: with the same results (but for the sign
+	// of a 0), for less. nil where there is no such way.
+	low     func(row, low []T, odd bool)
+	between func(r *[6][]T)
 	// alone is for a single row that is a high one.
 	alone func(row []T)
 }
 
-var reversible = kernel[int32]{2, join53, step53, all53, half53}
+// A picture that holds little detail, as the ink of a scanned page is
+// often stored, has nothing in most of its bands: their samples are 0, and
+// what is made of them alone is too.
+var reversible = kernel[int32]{steps: 2, join: join53, step: step53, all: all53, alone: half53}
 
 // The samples of a single row or column are scaled with the steps of the
 // bands (scales).
-var irreversible = kernel[float32]{4, join97, step97, all97, func([]float32) {}}
+var irreversible = kernel[float32]{steps: 4, join: join97, step: step97, all: all97, low: low97, between: between97, alone: func([]float32) {}}
+
+// everyBand is a switch for tests: bands with nothing in them are gone through
+// as any other.
+var everyBand bool
 
 // next returns the next row, which holds until the one after it is asked
 // for.
@@ -104,7 +117,11 @@ func (l *level[T]) next() ([]T, error) {
 			for i := range l.steps + 2 {
 				l.near[i] = l.rows[(s-i)&7]
 			}
-			l.k.all(&l.near)
+			if l.k.between != nil && l.zero[s&7] && l.zero[(s-2)&7] {
+				l.k.between(&l.near)
+			} else {
+				l.k.all(&l.near)
+			}
 			continue
 		}
 		for i := range l.steps {
@@ -130,20 +147,30 @@ func (l *level[T]) next() ([]T, error) {
 func (l *level[T]) load(s int) ([]T, error) {
 	var low, high []T
 	var err error
+	of, lowZero := &l.bands[0], false
 	if s&1 == 0 {
-		if low, err = l.low.next(); err == nil {
-			high, err = l.bands[0].row(s >> 1)
-		}
+		low, err = l.low.next()
 	} else {
-		if low, err = l.bands[1].row(s >> 1); err == nil {
-			high, err = l.bands[2].row(s >> 1)
-		}
+		of = &l.bands[2]
+		low, err = l.bands[1].row(s >> 1)
+		lowZero = !l.bands[1].some
+	}
+	if err == nil {
+		high, err = of.row(s >> 1)
 	}
 	if err != nil {
 		return nil, err
 	}
-	row := l.rows[s&7]
-	l.k.join(row, low, high, l.x0&1 != 0)
+	row, highZero := l.rows[s&7], !of.some
+	l.zero[s&7] = lowZero && highZero && !everyBand
+	switch {
+	case l.zero[s&7]:
+		clear(row)
+	case highZero && l.k.low != nil && len(row) >= 9 && !everyBand:
+		l.k.low(row, low, l.x0&1 != 0)
+	default:
+		l.k.join(row, low, high, l.x0&1 != 0)
+	}
 	return row, nil
 }
 
@@ -159,7 +186,8 @@ type bandRows[T sample] struct {
 	rows  []T
 	cy    int // the row of code-blocks that rows has
 	has   bool
-	dirty bool // rows has had another row of code-blocks
+	some  bool // one of the code-blocks of that row has data
+	dirty bool // rows has something in it
 }
 
 // row returns the row y of the band.
@@ -191,7 +219,7 @@ func (r *bandRows[T]) decode(cy, top int) error {
 			clear(rows[:min(len(rows), manySteps)])
 		}
 	}
-	r.dirty = true
+	r.dirty, r.some = false, false
 	half := uint(btoi(len(r.res.bands) == 3))
 	py := cy>>(r.res.ppy-half-b.ycb) - r.res.py0
 	w := b.x1 - b.x0
@@ -206,6 +234,7 @@ func (r *bandRows[T]) decode(cy, top int) error {
 			if cb.first < 0 {
 				continue
 			}
+			r.dirty, r.some = true, true
 			if d.stopped() {
 				return ErrStopped
 			}
@@ -517,6 +546,60 @@ func join97(row, low, high []float32, odd bool) {
 	row[3] = c2
 }
 
+// low97 is join97 for a row of nine samples or more whose high ones are 0:
+// its steps, less what they would add of those.
+func low97(row, low []float32, odd bool) {
+	n := len(row)
+	var a, b, c, d float32
+	highs := n / 2
+	if odd {
+		highs = n - n/2
+		a = low[0]
+		b = -float32(gamma * float32(a+a))
+		a1 := low[1]
+		b1 := -float32(gamma * float32(a+a1))
+		c = a - float32(beta*float32(b+b1))
+		d = b - float32(alpha*float32(c+c))
+		a, b = a1, b1
+		row[0], row[1] = d, c
+		low, highs, row = low[2:], highs-3, row[2:]
+	} else {
+		a = low[0]
+		a1 := low[1]
+		b = -float32(gamma * float32(a+a1))
+		c = a - float32(beta*float32(b+b))
+		a = a1
+		row[0] = c
+		low, highs, row = low[2:], highs-2, row[1:]
+	}
+	m := min(len(low), highs)
+	pairs := row[:2*m]
+	for i, a1 := range low[:m] {
+		b1 := -float32(gamma * float32(a+a1))
+		c1 := a - float32(beta*float32(b+b1))
+		pairs[2*i] = b - float32(alpha*float32(c+c1))
+		pairs[2*i+1] = c1
+		a, b, c = a1, b1, c1
+	}
+	row = row[2*m:]
+	if len(low) == m {
+		b1 := -float32(gamma * float32(a+a))
+		c1 := a - float32(beta*float32(b+b1))
+		row[0] = b - float32(alpha*float32(c+c1))
+		row[1] = c1
+		row[2] = b1 - float32(alpha*float32(c1+c1))
+		return
+	}
+	a1 := low[m]
+	b1 := -float32(gamma * float32(a+a1))
+	c1 := a - float32(beta*float32(b+b1))
+	row[0] = b - float32(alpha*float32(c+c1))
+	row[1] = c1
+	c2 := a1 - float32(beta*float32(b1+b1))
+	row[2] = b1 - float32(alpha*float32(c1+c2))
+	row[3] = c2
+}
+
 // lift97 takes f times the sum of both neighbours from every other sample
 // of the row, from the first on.
 func lift97(row []float32, first int, f float32) {
@@ -552,5 +635,19 @@ func all97(r *[6][]float32) {
 		c -= float32(beta * float32(d+b))
 		d -= float32(alpha * float32(r5[x]+c))
 		r1[x], r2[x], r3[x], r4[x] = a, b, c, d
+	}
+}
+
+// between97 is all97 where r[0] and r[2] are 0.
+func between97(r *[6][]float32) {
+	r1 := r[1]
+	r2, r3 := r[2][:len(r1)], r[3][:len(r1)]
+	r4, r5 := r[4][:len(r1)], r[5][:len(r1)]
+	for x, a := range r1 {
+		c, d := r3[x], r4[x]
+		b := -float32(gamma * float32(c+a))
+		c -= float32(beta * float32(d+b))
+		d -= float32(alpha * float32(r5[x]+c))
+		r2[x], r3[x], r4[x] = b, c, d
 	}
 }

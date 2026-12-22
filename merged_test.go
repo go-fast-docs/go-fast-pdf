@@ -170,7 +170,7 @@ func TestLayersWithoutRoom(t *testing.T) {
 		t.Fatalf("%d image blocks with room, want 1", n)
 	}
 	// Room for the layers, each of few pixels, and not for one of all.
-	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 30000}})
+	doc := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 240_000 / gofastcore.PictureWork}})
 	blocks := layerBlocks(&doc.Parts[0])
 	if len(blocks) != 3 {
 		t.Fatalf("%d image blocks, want 3", len(blocks))
