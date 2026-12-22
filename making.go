@@ -58,7 +58,7 @@ type making struct {
 // maxMakingBytes bounds the memory that pictures take that are made at
 // the same time, with the samples of those that wait for it; one that
 // takes more is made alone.
-const maxMakingBytes = 256 << 20
+const maxMakingBytes = 1 << 30
 
 // pictureMaker makes pictures, and shares the workers with what reads the
 // pages: of the pages being read (page), the picture being read by the
