@@ -9,7 +9,7 @@ are. It is written from scratch on the standard library: its one dependency is
 [go-fast-core](https://github.com/go-fast-docs/go-fast-core), the document model that the go-fast libraries
 share.
 
-- It returns **paragraphs in reading order**, each with its place on the page, as JSON, Markdown or text.
+- It returns **paragraphs in reading order**, each with its place on the page, as JSON, Markdown, HTML or text.
 - It extracts **everything** a page holds, and says where the file declares text **not shown** or drawn
   with **no ink**; it leaves nothing out and judges nothing.
 - It reads files that are **encrypted or damaged**, and is bounded in time and memory on files made to
@@ -82,6 +82,9 @@ gofastpdf document.pdf
 # As Markdown or plain text, into a file
 gofastpdf --format markdown -o document.md document.pdf
 
+# As a web page, with the pictures beside it in the folder document.images
+gofastpdf --format html --images files -o document.html document.pdf
+
 # Several files, or every .pdf, .xps and .oxps file under a directory: one JSON document per line
 gofastpdf reports/ appendix.pdf > all.jsonl
 
@@ -112,7 +115,7 @@ gofastpdf --exclude-display=hidden --format text document.pdf
 # Text that is wholly outside the visible box of its page left out, of JSON too
 gofastpdf --exclude-off-page document.pdf
 
-# Bold, italic and links as spans, and the names of destinations as anchors (Markdown has them by default)
+# Bold, italic and links as spans, and the names of destinations as anchors (Markdown and HTML have them by default)
 gofastpdf --spans document.pdf
 
 # Markdown of the text alone, with no bold, italic or links
@@ -126,10 +129,11 @@ gofastpdf --furniture --stored --part-markers --format text document.pdf
 gofastpdf --stored=macro --format text document.pdf
 ```
 
-The flags for Markdown and text are those of every go-fast command: `--furniture`, `--stored[=kinds]`,
-`--part-markers`, `--loc-markers` (a line before each block giving its place, as the JSON's `loc` has it),
-`--emphasis` (on by default, in Markdown only: bold, italic, struck out, code, superscript and subscript text is written
-as such, and the characters of the text that would be read as markup within a line are escaped; `--emphasis=false` leaves both out and keeps the links),
+The flags for Markdown, HTML and text are those of every go-fast command: `--furniture`, `--stored[=kinds]`,
+`--part-markers`, `--loc-markers` (a line before each block giving its place, as the JSON's `loc` has it; in HTML, data attributes),
+`--fragment` (in HTML, one `<article>` in place of a page),
+`--emphasis` (on by default, in Markdown and HTML: bold, italic, struck out, code, superscript and subscript text is written
+as such, and in Markdown the characters of the text that would be read as markup within a line are escaped; `--emphasis=false` leaves both out and keeps the links),
 `--exclude-display[=reasons]`, and `--children` (on by default: a line naming each attached file;
 `--children=false` leaves them out; `--children=separate` writes each attached file, in every format, as a
 document of its own after its PDF, with its `source.origin`, and JSON one line per document). The command
@@ -140,8 +144,8 @@ raise -max-text-bytes to read more of it`, go-fast-core's `Document.Remarks`, as
 go-fast command; `--quiet` leaves that out); a file that cannot be read is reported there and makes the
 exit status 1.
 
-`--spans` reports bold, italic and the like, and links, as spans; it is on for Markdown, which writes them,
-unless `--spans=false` is given. `--images files` saves the pictures to files, which Markdown and JSON (`src`)
+`--spans` reports bold, italic and the like, and links, as spans; it is on for Markdown and HTML, which write them,
+unless `--spans=false` is given. `--images files` saves the pictures to files, which Markdown, HTML and JSON (`src`)
 link to: in the folder `--images-dir` names, which stands for `--images files`, or beside the output,
 `report.images` for `-o report.md`. A picture has one file, named after its bytes, and nothing in the folder
 is ever replaced (go-fast-core's README, Images). A picture with no file, as without this option or one whose data

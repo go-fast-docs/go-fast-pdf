@@ -40,7 +40,7 @@ func TestTimeout(t *testing.T) {
 		code := run(context.Background(), args, &out, &errs)
 		return out.String(), errs.String(), code
 	}
-	for _, format := range []string{"json", "markdown", "text"} {
+	for _, format := range []string{"json", "markdown", "html", "text"} {
 		out, errs, code := command("-quiet", "-timeout", "1ns", "-format", format, a, b)
 		want := ""
 		for _, path := range []string{a, b} {
@@ -99,10 +99,10 @@ func TestSharedFlagHelp(t *testing.T) {
 	}
 	help = strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, in JSON), files (saved to files, which Markdown and JSON link to) or none (no block for a picture; its alternative text is kept as a note) (default \"meta\")",
+		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too, in JSON), files (saved to files, which Markdown, HTML and JSON link to) or none (no block for a picture; its alternative text is kept as a note) (default \"meta\")",
 		"-images-dir string the folder pictures are saved to, which stands for -images files; without it, one beside the output: report.images for -o report.md. A picture has one file, named after its content, and no file there is ever replaced",
-		"-spans report bold, italic and the like, and links, as spans; with them the names of destinations are anchors (in Markdown, which writes them, on unless -spans=false is given)",
-		"-emphasis in Markdown, write what is bold, italic, struck out, code, superscript or subscript as such, and escape the characters of the text that would be read as markup within a line; -emphasis=false leaves both out and keeps the links (default true)",
+		"-spans report bold, italic and the like, and links, as spans; with them the names of destinations are anchors (in Markdown and HTML, which write them, on unless -spans=false is given)",
+		"-emphasis in Markdown and HTML, write what is bold, italic, struck out, code, superscript or subscript as such, and in Markdown escape the characters of the text that would be read as markup within a line; -emphasis=false leaves both out and keeps the links (default true)",
 		"-timeout duration the longest one file may take, with the files embedded in it; one that takes longer fails, and the next is read (0: no limit) (default 30s)",
 		"-max-decoded-bytes int decompressed bytes read from a file and the files embedded in it (0: the default, 1 GiB and 8 times the size of the file; -1: no limit)",
 		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)",
