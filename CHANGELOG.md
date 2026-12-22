@@ -1,5 +1,75 @@
 # Changelog
 
+## v0.16.0 (2026-12-22)
+
+- **The command writes HTML**: `-format html`, a page for one document and one page of all for several. It has what the Markdown has,
+  and merged cells, underlining, the numbers of a list and the places that links lead to (go-fast-core's README, HTML).
+  `-fragment` writes an `<article>` in place of a page, and with `-images files` or `data` drawings of Windows (WMF, EMF) are SVG.
+- go-fast-core is v0.14.0.
+- **Paragraphs set double on a page of lines set single are whole more often**, as in court opinions with long quotations. How far
+  apart two lines of a paragraph may be was judged by the most common distance of the page alone. Now lines that stand closer
+  together than the rest of the page end their paragraph at a wider space, and lines further apart than is common are joined
+  where they stand evenly and the sentence visibly runs on (README, Limitations). Held against the paragraphs that 615 tagged
+  files declare, files of a public web crawl that were scored once and not looked at: of the 83 with many lines set wide 48 are
+  better and 4 worse, of the 532 others 28 better and 12 worse. A tenth fewer paragraphs are cut where they should not be.
+
+Pictures, in the order the changes were made. Each is measured against the one before it, so the figures of the last
+ones (`-images data`, scanned books in layers) are those of this version.
+
+- **A JPEG 2000 image is given as the page shows it, a JPEG, or a PNG where it has transparency** (README, `image.as_stored`). With `ImagesData` its data was the JPEG 2000 data of the file, which few programs open, without its mask and without the colour space of the PDF. It is now decoded (`internal/jpx`) and written as a JPEG of quality 92, or as a PNG where the image has a mask, opacity of its own (`SMaskInData`), a table of colours or is a stencil. A colour space in the image's dictionary is used in place of the one in the data, and a mask whose own data is JPEG 2000 is read.
+  - What cannot be decoded is still given as the file holds it (`image/jp2`), and the page says why with `image.as_stored`; where the room for pictures is used up, it is given as the file holds it, with `image.as_stored` and `limit.exceeded`. Decoding these images counts against the room for pictures, as it does for the others. Data that is damaged in part is given as far as it could be decoded, with `input.stream_damaged`.
+  - New `TestJPEG2000Images`, `TestJPEG2000Turned`, `TestJPEG2000ColourSpace`, `TestJPEG2000Masks`, `TestJPEG2000NotDecoded`, `TestJPEG2000Limit`, `TestJPEG2000LimitTwoImages` and `TestJPEG2000Meta`.
+  - Measured with the data of the images, against v0.15.0. Over 175 scanned documents, 42 hold 12,773 JPEG 2000 images: 7,647 are now JPEG or PNG, and each opens with the size its block states; 5,126, in 16 books, are past the room for pictures at the default limits and are given as the file holds them, as before. The pages that say `image.as_stored` go from 6,090 to 2,600. Over the 1,089 development files, 13 hold 27: 26 are converted, and one of 212 million pixels is not. No image that had data is without it, and nothing but the images and what is said of them differs. In two files an image of samples has its mask, which is JPEG 2000 data, where it was given without it.
+  - What it costs, where the data is asked for: a book of 774 pages and 39 MB, whose 1,548 images are JPEG 2000, of which 595 fit the room for pictures, takes 70 s of processor time where it took 0.7 s, 1,917 MB of memory where it took 117 MB, and its JSON is 1,019 MB where it was 17 MB. Most of that is the letters of the pages, which are an image of colour with a finer mask and are written as PNG with the pixels of the mask. Without the data (`-images meta`, the default) nothing is decoded.
+- A scanned page stored in layers is one picture. A scanner that keeps files small stores a page as an image of the
+  paper and, over it, its ink: images seen through a mask of one bit a pixel, or stencils painted in the colour of
+  the ink. Such a page was given as its images, none of which is the page. It is now one image block: its ID is
+  theirs joined by `+` (`obj-38+obj-39`), `"attrs": {"layers": "2"}` says how many they are (go-fast-core's
+  `AttrLayers`), and with `ImagesData` its data is one picture of the page with as many pixels as the finest layer
+  has: a JPEG, gray where every layer is, or a PNG of a few tones for a page in black and white. A page is taken for
+  one by what it draws and by the dictionaries of its images, with nothing decoded (README, "The layers of a scanned
+  page as one picture"). Where the data is asked for and a layer cannot be made as the page shows it, or the room for
+  such pictures is used up, each image is given for itself as before; that room is apart from the room for
+  pictures, so no image is without its data for it (SECURITY.md).
+  - Measured against the code before it, with `-images data` at the default limits: of 175 scanned documents 41 have
+    such pages, 7,903 of them. 4,845 are given as one picture (4,353 JPEG, 492 PNG), each of which opens at the size
+    it states; the others are given as before, for the room (most in books whose JPEG 2000 layers are not decoded
+    for the same reason). No image that had data is without it, and the text of all 41 is the same. Their output
+    is 6,158 MB, from 15,547 MB, in 362 s, from 354 s. One book of 774 pages: 42 s of processor time from 72 s,
+    878 MB of memory from 1,917 MB. One of 486 pages in black and white: 5.7 s from 2.9 s, 293 MB from 204 MB, with
+    data of the same size. Of 1,089 other PDF files and 185 brochures none has such a page, and the output of the
+    1,089 is the same.
+- The colour that a page fills with is followed where it is written as gray, as red, green and blue or as four inks
+  (`internal/extract`), for the stencils above.
+- **Pictures are made faster where a document has many large ones: those made at the same time may take 1 GiB together,
+  from 256 MiB.** The pictures of two pages scanned at a high resolution filled the 256 MiB, so that the other workers
+  waited, however many there were. It concerns `ImagesData` only: without the data of images no picture is made. What is
+  given is the same.
+  - Measured with `-images data` at the default limits, four processors for each file: 41 scanned books whose pages are
+    stored in layers took 359 s, from 481 s, the slowest 17.9 s, from 24.7 s; 185 brochures took 44 s, from 50 s. The cost
+    is memory: the most that one of these files took is 1,820 MB, from 1,094 MB, and the most that one took beyond before
+    is 920 MB. The output of all 226 is the same. Without the data of images, neither the time nor the memory of 1,130
+    files changed.
+- **The pictures of a book take less time where its pages are stored in layers, and more of its pages are one picture.**
+  - The ink of such a page is drawn through its mask without a picture of the whole page being made of it first, and of the
+    paper, which has fewer rows, each row is made once.
+  - Decoding JPEG 2000 goes past the bands in which the file has nothing, as those of ink mostly are.
+  - JPEGs are written by go-fast-core's `picture.WriteJPEG`, in less than half the time. The bytes of the pictures that are
+    written as JPEG are others than before for it, and the same with every version of Go; without it the output of 1,315
+    files is the same, byte for byte.
+  - The room for making pictures is 16 times `MaxDecodedBytes`, from 8, and so is the room for pages in layers.
+  - Measured with `-images data` at the default limits, four processors for each file, on 41 scanned books in layers: 7,185 of
+    7,903 pages are one picture, from 4,845, and 1,417 images are left as JPEG 2000, from 5,136, in 299 s, from 375 s. The
+    slowest book takes 21.2 s, from 18.9 s. With the room as it was, and without the pages of the next entry, it is 201 s. The output is 8.3 GB, from
+    6.0 GB, for the pages it has more of as pictures.
+  - New `TestSeenThrough`, `TestEmptyRows` and `TestEmptyBands`, which hold the short ways against the long ones.
+- **A page is one picture also where one of its layers was given on a page before.** A mark that is on every page of a book,
+  as a library's is, has its data once, on the first page that shows it alone, and no page after that one was put together
+  with `ImagesData`, though the blocks said that it was without: 463 pages of two of the 41 books. It is read again for them.
+  - New `TestLayersGivenBefore`; it failed before the change.
+- A damaged JPEG 2000 image that has lost most of its tiles is decoded faster: a tile the file has nothing of is painted by its first
+  row. 95 bytes that say they are 65,535 tiles took 0.6 s and take 0.1.
+
 ## v0.15.0 (2026-12-20)
 
 - **Pins go-fast-core v0.12.1 (from v0.10.0)**: `gofastpdf` takes its shared flags for formatting and pictures (README; go-fast-core's README, Inline Markdown, Images and Commands).
