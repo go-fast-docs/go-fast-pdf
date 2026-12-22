@@ -662,7 +662,8 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int, lay *layerPart) 
 	if !wantData {
 		return
 	}
-	if was, ok := st.images[drawing]; ok {
+	was, ok := st.images[drawing]
+	if ok && (lay == nil || !lay.shows || img.Crop != nil) {
 		out.shown = append(out.shown, shownImage{img: img, given: was})
 		return
 	}
@@ -670,7 +671,19 @@ func (st *state) image(out *pageOut, ref imageRef, inline *int, lay *layerPart) 
 	if ref.obj != 0 {
 		given.of, src.took = of, &of.took
 	}
-	st.images[drawing] = given
+	if ok {
+		// A layer that was given on a page before, as a mark that is on all
+		// pages can be: read once more, to be made with the others. Where it
+		// is not, it is the one given before.
+		lay.was = was
+		defer func() {
+			if !lay.ok {
+				out.givenBefore(given, was)
+			}
+		}()
+	} else {
+		st.images[drawing] = given
+	}
 	shown := len(out.shown)
 	out.shown = append(out.shown, shownImage{img: img, given: given, first: true})
 	if kind.mime == "" {

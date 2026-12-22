@@ -230,3 +230,63 @@ func TestLayersBlackAndWhite(t *testing.T) {
 		}
 	}
 }
+
+// A layer that an earlier page has given alone, as a mark that is on all
+// pages can be, is a layer of the pages after it all the same, with data as
+// without; and where there is no room for the picture of the layers, it has
+// its data once.
+func TestLayersGivenBefore(t *testing.T) {
+	doc := synthDoc{Objects: []string{
+		pdftest.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8", string(paperColour[:])),
+		pdftest.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask 3 0 R", string(inkColour[:])),
+		bitImage("/ImageMask true", inkW, inkH, inkAt),
+	}}
+	mark := "q 300 0 0 400 0 400 cm /Im2 Do Q"
+	paper := fmt.Sprintf("q %d 0 0 %d 0 0 cm /Im1 Do Q ", layerPageW, layerPageH)
+	for i, content := range []string{mark, paper + mark, paper + mark, mark, paper + mark} {
+		doc.Pages = append(doc.Pages, synthPage{MediaBox: fmt.Sprintf("[0 0 %d %d]", layerPageW, layerPageH),
+			Content: fmt.Sprintf("BT 3 Tr /F1 12 Tf 100 700 Td (Page %d) Tj ET ", i+1) + content, Resources: "/XObject << /Im1 1 0 R /Im2 2 0 R >>"})
+	}
+	data := doc.bytes()
+	const alone, both = "obj-2", "obj-1+obj-2"
+	for _, images := range []gofastcore.ImageMode{gofastcore.ImagesData, gofastcore.ImagesMeta} {
+		for _, workers := range []int{1, 4} {
+			got := mustExtract(t, data, &gofastcore.Options{Images: images, Workers: workers})
+			var pages [][]byte
+			for i, want := range []string{alone, both, both, alone, both} {
+				blocks := layerBlocks(&got.Parts[i])
+				if len(blocks) != 1 || blocks[0].Image.ID != want {
+					t.Fatalf("%v, %d workers, page %d: %d blocks, the first %s, want %s", images, workers, i+1, len(blocks), blocks[0].Image.ID, want)
+				}
+				if has := blocks[0].Image.Data != nil; has != (images == gofastcore.ImagesData && i != 3) {
+					t.Errorf("%v, %d workers, page %d: data %v", images, workers, i+1, has)
+				}
+				if want == both {
+					pages = append(pages, blocks[0].Image.Data)
+				}
+			}
+			if !bytes.Equal(pages[0], pages[1]) || !bytes.Equal(pages[0], pages[2]) {
+				t.Errorf("%v, %d workers: the same layers give other pictures", images, workers)
+			}
+		}
+	}
+	// Room for the layers, and not for the picture.
+	got := mustExtract(t, data, &gofastcore.Options{Images: gofastcore.ImagesData, Limits: gofastcore.Limits{MaxDecodedBytes: 240_000 / gofastcore.PictureWork}})
+	with := map[string]int{}
+	for i := range got.Parts {
+		for _, b := range layerBlocks(&got.Parts[i]) {
+			if strings.Contains(b.Image.ID, "+") {
+				t.Errorf("page %d: %s", i+1, b.Image.ID)
+			}
+			if b.Image.Data != nil {
+				with[b.Image.ID]++
+			}
+		}
+		if got.Parts[i].Has(gofastcore.WarnLimitExceeded) {
+			t.Errorf("page %d: %v", i+1, got.Parts[i].Warnings)
+		}
+	}
+	if len(with) != 2 || with["obj-1"] != 1 || with[alone] != 1 {
+		t.Errorf("without room the data is given %v times, want each once", with)
+	}
+}

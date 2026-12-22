@@ -165,6 +165,18 @@ type layerPart struct {
 	// gray is set where its dictionary says that it has no colour, and
 	// few where it has few tones besides: one bit a pixel, or one pixel.
 	gray, few bool
+	// was is the same image where it was given before as it is alone.
+	was *givenImage
+}
+
+// givenBefore makes the image that was read as g the one that was given
+// before.
+func (out *pageOut) givenBefore(g, was *givenImage) {
+	for i := range out.shown {
+		if out.shown[i].given == g {
+			out.shown[i].given, out.shown[i].first = was, false
+		}
+	}
 }
 
 // layerTones reads from the dictionary v of an image, which as a stencil
@@ -270,7 +282,11 @@ func (st *state) mergeLayers(out *pageOut, plans []*layerPlan) {
 	for _, p := range plans {
 		apart := func() {
 			for i := range p.parts {
-				if part := &p.parts[i]; part.ok {
+				switch part := &p.parts[i]; {
+				case part.ok && part.was != nil:
+					part.given.pic = picture{}
+					out.givenBefore(part.given, part.was)
+				case part.ok:
 					st.givePicture(part.given, part.todo)
 				}
 			}
@@ -332,7 +348,9 @@ func (st *state) mergeLayers(out *pageOut, plans []*layerPlan) {
 				}
 				// Its picture is the merged one's: one drawn again elsewhere
 				// is made for that place.
-				delete(st.images, part.img.ID)
+				if part.was == nil {
+					delete(st.images, part.img.ID)
+				}
 				part.given.pic = picture{}
 			}
 			merged := &givenImage{}
