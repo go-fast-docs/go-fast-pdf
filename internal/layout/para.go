@@ -307,11 +307,24 @@ func (b *builder) paragraphs(first int, display gofastcore.Display) {
 		// And lines of two paragraphs that the file declares, or of one
 		// and what is in none, are two (Options.Para); with
 		// ParaBreaksOnly, only where the first ends a sentence.
+		if Judge != nil && b.opts.ParaBreaksOnly {
+			// The rules are held against what the file declares: they do
+			// not see it, and what they decide is given to the test.
+			joined := (!ln.item || ln.alone) && b.continues(upC, lnC, before, lines, b.spacing(lines, under, li, leading), right) &&
+				(upC.tab || !EndsEntry(b.text[up.tlo:up.thi]))
+			if joined {
+				ln.pred, ln.start, ln.item = p, false, false
+			}
+			if ln.li < 0 && up.li < 0 {
+				Judge(Judged{Declared: ln.li == up.li, Joined: joined, Gap: (ln.v - up.v) / max(ln.size, up.size), Leading: leading})
+			}
+			continue
+		}
 		apart := ln.li != up.li
 		if apart && b.opts.ParaBreaksOnly && ln.li <= 0 && up.li <= 0 {
 			apart = endsSentence(b.text[up.tlo:up.thi])
 		}
-		if (!ln.item || ln.alone) && !apart && b.continues(upC, lnC, before, lines, leading, right) &&
+		if (!ln.item || ln.alone) && !apart && b.continues(upC, lnC, before, lines, b.spacing(lines, under, li, leading), right) &&
 			(upC.tab || !EndsEntry(b.text[up.tlo:up.thi])) {
 			ln.pred, ln.start, ln.item = p, false, false
 		}
@@ -537,7 +550,8 @@ func under(ln, up *line) bool {
 
 // usualLeading returns the most common distance between the baselines
 // of two lines that stand one under the other, as a multiple of their
-// font size. The lines are written in one direction.
+// font size, and sets that distance of each line (line.over). The lines
+// are written in one direction.
 func (b *builder) usualLeading(lines []line) float64 {
 	fallback := leadingDefault
 	if len(lines) > 0 && b.c.Runs[b.pieces[b.lidx[lines[0].lo]].run].Vertical() {
@@ -548,15 +562,18 @@ func (b *builder) usualLeading(lines []line) float64 {
 	pairs := 0
 	for li := range lines {
 		p := b.pred[li]
+		ln := &lines[li]
+		ln.over = 0
 		if p < 0 || b.claims[p] > 1 {
 			continue
 		}
-		ln, up := &lines[li], &lines[p]
+		up := &lines[p]
 		size := max(ln.size, up.size)
 		if size <= 0 || ln.size < (1-sameSize)*size || up.size < (1-sameSize)*size {
 			continue
 		}
-		if r := (ln.v - up.v) / size; r > 0.5 && r < leadingMax {
+		ln.over = (ln.v - up.v) / size
+		if r := ln.over; r > 0.5 && r < leadingMax {
 			b.hist[int(r/step)]++
 			pairs++
 		}
@@ -581,14 +598,14 @@ func (b *builder) usualLeading(lines []line) float64 {
 // continues reports whether ln, which lies under up, continues its
 // paragraph. before is the line that up continues, or nil when up is
 // the first line of its paragraph; lines are the lines that the pred of
-// a line counts in; right is the right edge of the column the two lines
-// are in.
+// a line counts in; leading is what spacing gives for the two, and right
+// the right edge of the column they are in.
 func (b *builder) continues(up, ln, before *line, lines []line, leading, right float64) bool {
 	size := max(up.size, ln.size)
 	if size <= 0 || min(up.size, ln.size) < (1-sameSize)*size {
 		return false
 	}
-	// No further apart than the lines of this page are.
+	// No further apart than the lines of this page, and next to them, are.
 	if d := (ln.v - up.v) / size; d > leading+leadingSlack {
 		return false
 	}
@@ -1056,3 +1073,51 @@ func endsSentence(t []byte) bool {
 	}
 	return false
 }
+
+// Judge, set by a test only, is given each pair of lines, one under the
+// other, that a tagged PDF declares to be in paragraphs (P), with what the
+// layout decides for them when it does not look at that.
+var Judge func(Judged)
+
+// Judged is such a pair.
+type Judged struct {
+	Declared, Joined bool    // one paragraph: by the file, by the layout
+	Gap, Leading     float64 // between the two, and usual on the page
+}
+
+// spacing returns how far apart the line li and the line over it may be, but
+// for leadingSlack, to be of one paragraph, as a multiple of the font size:
+// as far as the lines of the page usually are, leading, and
+//
+//   - no further than the nearest lines over and under the two are: where
+//     the lines stand closer than on the rest of the page, a wider space is
+//     that between two paragraphs;
+//   - as far as those are, where the sentence visibly runs on: text set
+//     double among text set single.
+//
+// Even spaces alone join nothing further apart than is usual: the entries of
+// a form and the labels of a chart have them too. under has the one line
+// under each.
+func (b *builder) spacing(lines []line, under []int32, li int32, leading float64) float64 {
+	ln := &lines[li]
+	if ln.over == 0 {
+		return leading
+	}
+	near := leadingMax
+	for _, at := range [2]int32{b.pred[li], under[li]} {
+		if at < 0 {
+			continue
+		}
+		// A line of nothing but space shows nothing.
+		if g := lines[at].over; g > 0 && g < near && !b.blank(&lines[at]) && !b.blank(&lines[b.pred[at]]) {
+			near = g
+		}
+	}
+	if ln.over > leading+leadingSlack && ln.over <= near+leadingSlack && near < leadingMax && b.runsOn(&lines[b.pred[li]], ln) {
+		return max(near, leading)
+	}
+	return min(near, leading)
+}
+
+// blank reports whether a line has no text but space.
+func (b *builder) blank(ln *line) bool { return len(trimSpace(b.text[ln.tlo:ln.thi])) == 0 }

@@ -77,6 +77,11 @@ type line struct {
 	// most text.
 	first, last, main *font.Font
 
+	// over is the distance to the one line it lies under, as a multiple of
+	// the font size, 0 where there is none or the two are of different sizes
+	// (usualLeading).
+	over float64
+
 	pred  int32 // the line it continues, -1 for the first of a paragraph
 	start bool  // set when the line starts a paragraph
 	next  int32 // the line that follows in its paragraph, in b.lines; -1 for the last

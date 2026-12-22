@@ -762,12 +762,13 @@ file can be read from many goroutines, and the result is the same for any number
   are read as one
 - **Paragraphs set double among lines set single** - two lines are one paragraph only if their baselines
   stand no further apart than the distance most common between the lines of the page outside its tables,
-  as a multiple of the font size, with a quarter of the font size to spare (where fewer than three pairs
-  of lines show it, 1.2). On a page where lines set single, as in a quotation, notes or a list, outnumber
-  lines set double or one and a half times, each line of the paragraphs set wider is a paragraph by
-  itself. Where lines set double are the most common, the space of one blank line between paragraphs set
-  single is by itself no break: they are told apart by other signs, such as their indents and where their
-  lines end. Spacing is read per page, not per paragraph or style
+  as a multiple of the font size (where fewer than three pairs of lines show it, 1.2), and no further than
+  the nearest lines over and under them, with a quarter of the font size to spare. Lines further apart than
+  is common on the page are one paragraph only if they stand as evenly as the lines next to them and the
+  sentence visibly runs on: the upper line ends in a letter or a comma, and the lower one begins with a small
+  letter. Even spaces alone do not join them, for the entries of a form have them too. So on a page where most
+  lines are set single, a paragraph set double is cut where one of its lines ends with a sentence or the
+  next begins with a capital, a digit or a letter of a script without small letters
 - **Structure** - a table without tags is found only where its columns stand apart with white space,
   rules or the shaded boxes of its cells; one whose columns are set close together with none of these is
   paragraphs, a row a line with its cells apart by tabs. Headings are found by the outline and by type; a
