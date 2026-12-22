@@ -128,6 +128,11 @@ func TestMissingTiles(t *testing.T) {
 		}
 		p.tdx, p.tdy = 3, 9
 		p.fill()
+		for _, s := range p.samples {
+			for i := range s {
+				s[i] = i * 37 % 256
+			}
+		}
 		files["small tiles "+string(rune('0'+depth/4))] = p.encode()
 	}
 	defer func() { everyBand = false }()
