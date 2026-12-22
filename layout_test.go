@@ -208,6 +208,33 @@ func TestParagraphs(t *testing.T) {
 			}
 		})
 	}
+
+	// Lines set double among lines set single: a heading in bold that seems
+	// to run on into the line under it, which is mostly bold too, "Path
+	// Element" over "element Path" with the first word regular.
+	bold := subset("GHIJKL+Courier", "/Flags 262176")
+	for _, tc := range []struct {
+		name, up, word, rest string
+		want                 []string
+	}{
+		{"set double, one typeface", regular, regular, regular, []string{a, joined(quote)}},
+		{"set double, a line that starts in another typeface", regular, subset("ABCDEF+Prestige", "/Flags 32"), regular, []string{a, joined(quote)}},
+		{"set double, a line that starts with a word in bold", regular, bold, regular, []string{a, joined(quote)}},
+		{"set double, a bold line over one that starts regular", bold, regular, bold, []string{paraA[0], joined(paraA[1:]), joined(quote)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			word, rest, _ := strings.Cut(paraA[1], " ")
+			d := synthDoc{Font: fontCourier, Pages: []synthPage{{
+				Fonts: "/F2 " + tc.up + " /F3 " + tc.word + " /F4 " + tc.rest,
+				Content: "BT /F2 10 Tf 1 0 0 1 72 700 Tm (" + paraA[0] + ") Tj\n" +
+					"/F3 10 Tf 1 0 0 1 72 676 Tm (" + word + " ) Tj /F4 10 Tf (" + rest + ") Tj\n" +
+					"1 0 0 1 72 652 Tm (" + paraA[2] + ") Tj ET\n" + draw(10, stack(108, 600, 12, quote...)...),
+			}}}
+			if got := texts(&mustExtract(t, d.bytes(), nil).Parts[0]); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("blocks %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 // TestTextConventions: how lines become the text of a block.

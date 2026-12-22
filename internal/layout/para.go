@@ -1093,7 +1093,8 @@ type Judged struct {
 //     the lines stand closer than on the rest of the page, a wider space is
 //     that between two paragraphs;
 //   - as far as those are, where the sentence visibly runs on: text set
-//     double among text set single.
+//     double among text set single. A heading in bold seems to run on
+//     too, "<Path> Element" over "element Path" (boldOver).
 //
 // Even spaces alone join nothing further apart than is usual: the entries of
 // a form and the labels of a chart have them too. under has the one line
@@ -1113,10 +1114,20 @@ func (b *builder) spacing(lines []line, under []int32, li int32, leading float64
 			near = g
 		}
 	}
-	if ln.over > leading+leadingSlack && ln.over <= near+leadingSlack && near < leadingMax && b.runsOn(&lines[b.pred[li]], ln) {
+	if ln.over > leading+leadingSlack && ln.over <= near+leadingSlack && near < leadingMax &&
+		!boldOver(&lines[b.pred[li]], ln) && b.runsOn(&lines[b.pred[li]], ln) {
 		return max(near, leading)
 	}
 	return min(near, leading)
+}
+
+// boldOver reports whether up is a line in bold, to its end, over one that
+// does not start in bold: a heading over its text. A word in bold or italic
+// at the end of a line of other text does not make it one, nor does a space
+// there in another font.
+func boldOver(up, ln *line) bool {
+	bold := func(f *font.Font) bool { return f != nil && f.Bold }
+	return bold(up.main) && bold(up.last) && !bold(ln.first)
 }
 
 // blank reports whether a line has no text but space.
