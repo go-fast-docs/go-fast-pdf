@@ -550,7 +550,8 @@ func under(ln, up *line) bool {
 
 // usualLeading returns the most common distance between the baselines
 // of two lines that stand one under the other, as a multiple of their
-// font size. The lines are written in one direction.
+// font size, and sets that distance of each line (line.over). The lines
+// are written in one direction.
 func (b *builder) usualLeading(lines []line) float64 {
 	fallback := leadingDefault
 	if len(lines) > 0 && b.c.Runs[b.pieces[b.lidx[lines[0].lo]].run].Vertical() {
@@ -561,15 +562,18 @@ func (b *builder) usualLeading(lines []line) float64 {
 	pairs := 0
 	for li := range lines {
 		p := b.pred[li]
+		ln := &lines[li]
+		ln.over = 0
 		if p < 0 || b.claims[p] > 1 {
 			continue
 		}
-		ln, up := &lines[li], &lines[p]
+		up := &lines[p]
 		size := max(ln.size, up.size)
 		if size <= 0 || ln.size < (1-sameSize)*size || up.size < (1-sameSize)*size {
 			continue
 		}
-		if r := (ln.v - up.v) / size; r > 0.5 && r < leadingMax {
+		ln.over = (ln.v - up.v) / size
+		if r := ln.over; r > 0.5 && r < leadingMax {
 			b.hist[int(r/step)]++
 			pairs++
 		}
@@ -1095,40 +1099,24 @@ type Judged struct {
 // a form and the labels of a chart have them too. under has the one line
 // under each.
 func (b *builder) spacing(lines []line, under []int32, li int32, leading float64) float64 {
-	ln, up := &lines[li], &lines[b.pred[li]]
-	gap, ok := b.gap(lines, li)
-	if !ok {
+	ln := &lines[li]
+	if ln.over == 0 {
 		return leading
 	}
 	near := leadingMax
 	for _, at := range [2]int32{b.pred[li], under[li]} {
-		if at < 0 || b.pred[at] < 0 || b.blank(&lines[at]) || b.blank(&lines[b.pred[at]]) {
+		if at < 0 {
 			continue
 		}
-		if g, ok := b.gap(lines, at); ok {
-			near = min(near, g)
+		// A line of nothing but space shows nothing.
+		if g := lines[at].over; g > 0 && g < near && !b.blank(&lines[at]) && !b.blank(&lines[b.pred[at]]) {
+			near = g
 		}
 	}
-	if near < leadingMax && gap <= near+leadingSlack && b.runsOn(up, ln) {
+	if ln.over > leading+leadingSlack && ln.over <= near+leadingSlack && near < leadingMax && b.runsOn(&lines[b.pred[li]], ln) {
 		return max(near, leading)
 	}
 	return min(near, leading)
-}
-
-// gap returns the distance between line li and the one line it lies under,
-// as a multiple of the font size; ok is false where there is none, or the
-// two are of different sizes.
-func (b *builder) gap(lines []line, li int32) (gap float64, ok bool) {
-	p := b.pred[li]
-	if p < 0 || b.claims[p] > 1 {
-		return 0, false
-	}
-	ln, up := &lines[li], &lines[p]
-	size := max(ln.size, up.size)
-	if size <= 0 || min(ln.size, up.size) < (1-sameSize)*size {
-		return 0, false
-	}
-	return (ln.v - up.v) / size, true
 }
 
 // blank reports whether a line has no text but space.
