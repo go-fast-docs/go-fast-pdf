@@ -16,7 +16,7 @@ share.
   exhaust them.
 - It starts no program, fetches nothing, runs nothing that a file contains, and does no OCR.
 
-> **Status.** v0.16.0 (2026-12-22), on go-fast-core v0.14.0 (schema 0.5). The API is not that of v0.1:
+> **Status.** v0.16.1 (2026-12-22), on go-fast-core v0.14.0 (schema 0.5). The API is not that of v0.1:
 > [MIGRATION.md](MIGRATION.md) says what became what; [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 ## Speed
@@ -770,9 +770,10 @@ file can be read from many goroutines, and the result is the same for any number
   the nearest lines over and under them, with a quarter of the font size to spare. Lines further apart than
   is common on the page are one paragraph only if they stand as evenly as the lines next to them and the
   sentence visibly runs on: the upper line ends in a letter or a comma, and the lower one begins with a small
-  letter. Even spaces alone do not join them, for the entries of a form have them too. So on a page where most
-  lines are set single, a paragraph set double is cut where one of its lines ends with a sentence or the
-  next begins with a capital, a digit or a letter of a script without small letters
+  letter. A line in bold over one that does not start in bold is a heading and is not joined. Even spaces alone
+  do not join lines, for the entries of a form have them too. So on a page where most lines are set single, a
+  paragraph set double is cut where one of its lines ends with a sentence or the next begins with a capital, a
+  digit or a letter of a script without small letters
 - **Structure** - a table without tags is found only where its columns stand apart with white space,
   rules or the shaded boxes of its cells; one whose columns are set close together with none of these is
   paragraphs, a row a line with its cells apart by tabs. Headings are found by the outline and by type; a
