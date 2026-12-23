@@ -200,6 +200,9 @@ func (b *builder) paragraphs(first int, display gofastcore.Display) {
 		start, end, at, _, _ := splitMarker(raw, false)
 		marker := string(raw[start:end])
 		switch {
+		case marker[0] == '[' && b.pred[li] >= 0 && startsSmall(raw[at:]) && !endsSentence(b.text[lines[b.pred[li]].tlo:lines[b.pred[li]].thi]):
+			// A sentence that cites a reference runs on from the line above.
+			ln.item, ln.alone, ln.gap = false, false, false
 		case markers.Counts(marker):
 			ln.alone = false
 		case !markers.Item(marker, string(raw[at:min(len(raw), at+utf8.UTFMax)])):
@@ -678,6 +681,12 @@ func (b *builder) sameMark(head, ln *line) bool {
 	t, u := trimSpace(b.text[head.tlo:head.thi]), trimSpace(b.text[ln.tlo:ln.thi])
 	_, n := utf8.DecodeRune(t)
 	return n > 0 && len(t) > n && len(u) > n && t[n] == ' ' && string(t[:n+1]) == string(u[:n+1])
+}
+
+// startsSmall reports whether t starts with a small letter.
+func startsSmall(t []byte) bool {
+	r, _ := utf8.DecodeRune(t)
+	return unicode.IsLower(r)
 }
 
 // runsOn reports whether the text of up breaks off in a sentence that

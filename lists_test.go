@@ -102,7 +102,8 @@ func TestListItems(t *testing.T) {
 // A number or a letter at the start of a line is a marker only in a list:
 // when the page has the next or the one before it, when a list starts with
 // it after a sentence, or when its line starts a paragraph by itself; and
-// alone only before a letter.
+// alone only before a letter. A number in square brackets, as in a list of
+// references, is one only with the next or the one before it.
 func TestMarkerOnlyInAList(t *testing.T) {
 	line := func(y int, text string) string { return set("F1", 10, 72, y, text) }
 	for _, tc := range []struct {
@@ -137,6 +138,26 @@ func TestMarkerOnlyInAList(t *testing.T) {
 			[]string{
 				`paragraph "The contractor shall do each of the following:"`,
 				`L1 true "(a)" "give notice in writing to the owner of the"`,
+			}},
+		{"a list of references: an entry whose last line is full, and one that is short",
+			line(700, "[8] A. Author, On the reading of files, 2011.") +
+				line(688, "[9] B. Author, A second book on the same matter,") +
+				line(676, "2012.") + line(664, "[10] 2013 in figures."),
+			[]string{
+				`L1 true "[8]" "A. Author, On the reading of files, 2011."`,
+				`L1 true "[9]" "B. Author, A second book on the same matter, 2012."`,
+				`L1 true "[10]" "2013 in figures."`,
+			}},
+		{"lines that break before a citation, of numbers that follow each other",
+			line(700, "This was shown for the first of the methods in") +
+				line(688, "[11] and later for the second and the third in") +
+				line(676, "[12] and by others, who took the same approach."),
+			[]string{`paragraph "This was shown for the first of the methods in [11] and later for the second and the third in [12] and by others, who took the same approach."`}},
+		{"a number in square brackets by itself",
+			para(700, "Before the note") + line(640, "[3] Conversations between the two of them"),
+			[]string{
+				`paragraph "Before the note and some more words of the body that go on for a second line of the same paragraph and end on a third line here."`,
+				`paragraph "[3] Conversations between the two of them"`,
 			}},
 		{"an item by itself that starts a paragraph",
 			para(700, "Before the item") + line(640, "c. Conversations between the two of them"),
