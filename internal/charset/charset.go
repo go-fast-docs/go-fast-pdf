@@ -171,7 +171,9 @@ func component(name string, dingbats bool) (string, bool) {
 		units := make([]uint16, 0, len(rest)/4)
 		for i := 0; i < len(rest); i += 4 {
 			v, ok := upperHex(rest[i : i+4])
-			if !ok {
+			if !ok || v == 0 {
+				// U+0000 is no character: uni00000026 is what matplotlib
+				// names glyph 0x26 of a font that has no names.
 				units = nil
 				break
 			}

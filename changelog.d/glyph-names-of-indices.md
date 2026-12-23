@@ -1,0 +1,2 @@
+- **Labels and numbers of matplotlib figures set in a font without glyph names are read.** Matplotlib names the glyphs of such a font by their numbers in the font (`uni00000026`), which was read as a character of Unicode: `Class of the digits` came out as `�&l�D�V�V` and the values of a heat map were lost. A name with U+0000 in it now names no character, and the text is read by its codes, with `pdf.glyph_text_assumed`, as other tools read it.
+  - Of 2,089 files, 1 changes.

@@ -371,6 +371,15 @@ func TestSimpleFontEncodings(t *testing.T) {
 			t.Errorf("%q, %+v", got, sh)
 		}
 	})
+	t.Run("names of glyph numbers", func(t *testing.T) {
+		// What matplotlib writes for a font whose glyphs have no names:
+		// the glyph's number in hexadecimal. C is glyph 0x26, which is no
+		// ampersand.
+		f := load(t, "<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 0.001 0 0] /Encoding << /Differences [32 /uni00000003 48 /uni00000013 57 /uni0000001c 67 /uni00000026] >> >>")
+		if got, sh := show(f, "C 09"); got != "C 09" || sh.Unmapped != 0 || sh.Assumed != 4 {
+			t.Errorf("%q, %+v", got, sh)
+		}
+	})
 	t.Run("glyphs the font says nothing about", func(t *testing.T) {
 		// Names a program made up. A code that is ASCII is read as
 		// ASCII; one that is not is read as Latin-1 only when the name

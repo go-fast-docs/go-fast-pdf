@@ -37,7 +37,7 @@ func TestGlyphText(t *testing.T) {
 		t.Errorf("DingbatText(eacute) = %q, %v", got, ok)
 	}
 	// Names that say nothing about the text.
-	for _, name := range []string{"", ".notdef", "g23", "a100", "a1", "a1_a2", "cid1234", "G00", "uni12", "uni00G9", "uniD800_x", "u110000", "uD800", "foo_bar", "a_", "small"} {
+	for _, name := range []string{"", ".notdef", "g23", "a100", "a1", "a1_a2", "cid1234", "G00", "uni12", "uni0000", "uni00000026", "uni00410000", "uni00G9", "uniD800_x", "u110000", "uD800", "foo_bar", "a_", "small"} {
 		if got, ok := GlyphText(name); ok {
 			t.Errorf("GlyphText(%q) = %q, want no text", name, got)
 		}
