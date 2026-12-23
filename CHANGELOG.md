@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.17.0 (2026-12-23)
+
+- **The entries of a list of references, `[1]`, `[2]`, ..., are list
+  items**, each with its number as its marker. They were paragraphs, and two
+  entries became one where the last line of the first was full. A number in
+  square brackets is a marker only where the next or the one before it starts
+  a line of the page too, and not where a sentence that cites it runs on from
+  the line above. Of 2,089 PDFs, 26 change, in the kind and the bounds of
+  blocks only: their text is the same.
+  - New cases in `TestMarkerOnlyInAList`, `TestListMarker` and `TestMarkers`;
+    those of a list failed before the change.
+
 ## v0.16.3 (2026-12-23)
 
 - **Labels and numbers of matplotlib figures set in a font without glyph names are read.** Matplotlib names the glyphs of such a font by their numbers in the font (`uni00000026`), which was read as a character of Unicode: `Class of the digits` came out as `�&l�D�V�V` and the values of a heat map were lost. A name with U+0000 in it now names no character, and the text is read by its codes, with `pdf.glyph_text_assumed`, as other tools read it.
