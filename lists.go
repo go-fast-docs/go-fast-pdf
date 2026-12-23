@@ -16,7 +16,9 @@ import (
 // ListMarker: a bullet, or a number or letter that counts) is a list
 // item; with one that counts, when another paragraph of the page has the
 // next or the one before it, or a letter follows it (layout.Markers), so
-// that a telephone number is not an item. The marker goes to
+// that a telephone number is not an item; a number in square brackets
+// ("[3]", an entry of a list of references) only with the next or the one
+// before it. The marker goes to
 // Block.Marker, out of the text, and the renderers put it back in front;
 // Ordered is set when it counts. The layout starts a paragraph at every
 // line with the marker of a list, so that items set one under the other

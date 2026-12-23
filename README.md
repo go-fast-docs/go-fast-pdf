@@ -780,7 +780,8 @@ file can be read from many goroutines, and the result is the same for any number
   heading set like the text around it is not found. In a file without tags, list items are found by their
   markers; a list set without markers is paragraphs. A number or a letter is a marker where the page has
   the next or the one before it; by itself only before a letter, where a list or a paragraph starts, so an
-  item alone on its page can be read as a line of the text above it. A footnote is found by its mark, its smaller type
+  item alone on its page can be read as a line of the text above it; a number in square brackets
+  (`[3]`, an entry of a list of references) never by itself. A footnote is found by its mark, its smaller type
   and its place under the text of the page; one without a mark, or set as large as the text, or marked
   with a number that the page nowhere sets raised, is a paragraph
 - **Scripts written from right to left** - a line's direction is that of the letters at its ends or of

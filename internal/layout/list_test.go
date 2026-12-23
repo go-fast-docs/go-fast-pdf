@@ -18,6 +18,11 @@ func TestListMarker(t *testing.T) {
 		"b) Lettered":           "b)|Lettered|true",
 		"(A) Capital":           "(A)|Capital|true",
 		"A) Capital":            "A)|Capital|true",
+		"[12] A. Author":        "[12]|A. Author|true",
+		"[a] A note":            "",
+		"[2011] A year":         "",
+		"[12]":                  "",
+		"[12], and":             "",
 		"iv. Roman":             "iv.|Roman|true",
 		"(iv) Roman":            "(iv)|Roman|true",
 		"4.2.1 The Contractor":  "4.2.1|The Contractor|true",
@@ -114,6 +119,9 @@ func TestMarkers(t *testing.T) {
 		{"z. A) 999)", "z.", "2010", false, false}, // the ends of the kinds do not meet
 		{"4.2.1", "4.2.1", "2010", true, true},
 		{"v.", "v.", "Brown", false, true},
+		{"[1] [2]", "[2]", "2010", true, true},
+		{"[1] [3]", "[3]", "Author", false, false}, // never by itself
+		{"(1) 2. 3)", "[2]", "Author", false, false},
 		{"v.", "v.", ")", false, false},
 		{"1.", "1.", "", false, false},
 	} {
@@ -126,7 +134,7 @@ func TestMarkers(t *testing.T) {
 		}
 	}
 	// No two markers of different kinds are next to each other.
-	for _, form := range [...]string{"(%s)", "%s)", "%s."} {
+	for _, form := range [...]string{"(%s)", "%s)", "%s.", "[%s]"} {
 		var m Markers
 		for _, s := range []string{"0", "999", "a", "z", "i", "xxxxx"} {
 			m.Add(strings.Replace(form, "%s", s, 1))

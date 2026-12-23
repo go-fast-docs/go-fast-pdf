@@ -27,6 +27,12 @@ import (
 // first of its markers after a sentence that has ended, or where its line
 // would start a paragraph without it (paragraphs): else the line runs on
 // from the line above.
+//
+// A number in square brackets, "[3]", is how an entry of a list of
+// references starts, and also how a sentence cites one, anywhere in a
+// line. It is a marker only with the next or the one before it on the
+// page, and not where a small letter follows it and the sentence of the
+// line above has not ended ("as shown in | [12] and in ...").
 
 // bullets are the characters that mark the items of a list without
 // counting them.
@@ -114,7 +120,7 @@ func mayStartItem(t []byte) bool {
 		return false
 	}
 	switch c := t[0]; {
-	case c >= 0x80, c == '(', c == '-', c == '*':
+	case c >= 0x80, c == '(', c == '[', c == '-', c == '*':
 		return true
 	case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
 		for i := 1; i < len(t) && i <= 13; i++ {
@@ -145,6 +151,12 @@ func markerEnd(s string, item bool) (int, bool) {
 	case r == '(':
 		// (3), (a), (iv)
 		if i := strings.IndexByte(s, ')'); i > 1 && i <= 5 && counter(s[1:i], true) {
+			return i + 1, true
+		}
+		return 0, false
+	case r == '[':
+		// [3]
+		if i := strings.IndexByte(s, ']'); i > 1 && i <= 4 && strings.Trim(s[1:i], "0123456789") == "" {
 			return i + 1, true
 		}
 		return 0, false
@@ -215,12 +227,12 @@ func clause(s string) bool {
 }
 
 // Markers is the set of the markers of a page that count, each a bit: for
-// each of the three forms a marker is written in, "(3)", "3)" and "3.",
+// each of the four forms a marker is written in, "(3)", "3)", "3." and "[3]",
 // the numbers, the small letters, the capitals and the small Roman
 // numbers. Bits next to each other are markers that follow each other,
 // and between two kinds is at least one that no marker has.
 type Markers struct {
-	set [3 * markersOfForm / 64]uint64
+	set [4 * markersOfForm / 64]uint64
 }
 
 // Where the kinds start among the bits of a form: the numbers have 0 to
@@ -241,10 +253,12 @@ func markerBits(marker string) (bits [2]int) {
 	switch {
 	case marker[0] == '(':
 		form = 0
+	case marker[0] == '[':
+		form = 3 * markersOfForm
 	case marker[len(marker)-1] == ')':
 		form = markersOfForm
 	}
-	s := strings.Trim(marker, "().")
+	s := strings.Trim(marker, "()[].")
 	switch c := s[0]; {
 	case c >= '0' && c <= '9':
 		n := 0
@@ -314,8 +328,11 @@ func (m *Markers) Counts(marker string) bool {
 
 // Item reports whether marker, which counts, can be the marker of an item
 // with the text rest: one by itself only before a letter, as a dash is,
-// not before a number ("(515) 281-8373").
+// not before a number ("(515) 281-8373"); one in square brackets never.
 func (m *Markers) Item(marker, rest string) bool {
+	if marker[0] == '[' {
+		return m.Counts(marker)
+	}
 	r, _ := utf8.DecodeRuneInString(rest)
 	return unicode.IsLetter(r) || m.Counts(marker)
 }
