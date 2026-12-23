@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.16.2 (2026-12-23)
+
+- **On go-fast-core v0.15.0.** What the library reads and writes is
+  unchanged. `Options.Rounded`, new in core, is passed on to embedded
+  documents: spreadsheets now have every digit their files store, and the
+  option gives the numbers as the cells show them.
+
 ## v0.16.1 (2026-12-22)
 
 - **A heading in bold is not joined to the text under it where the two stand as far apart as lines set double.** v0.16.0 joins lines
