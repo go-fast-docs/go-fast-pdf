@@ -386,6 +386,10 @@ func (in *interp) show(scan *content.Scanner, o content.Operand) {
 	// cannot be told apart from the page, and this library reads both
 	// the way other readers do: each glyph is a string of its own, and
 	// the spacing between them is a gap like any other.
+	//
+	// Unless the string has spaces of its own between its letters: then
+	// those are between its words, and the spacing fills a line (FPDF
+	// justifies a line of few words that way).
 	if g.tc > 0 && len(raw) > 1 {
 		m := in.tm.mul(g.ctm)
 		em := abs(g.size*g.th) * hypot(m[0], m[1])
@@ -395,6 +399,13 @@ func (in *interp) show(scan *content.Scanner, o content.Operand) {
 			step = g.tc * hypot(m[2], m[3])
 		}
 		if p := (lineEnd{size: em, sizeX: em, space: f.SpaceWidth * em}); step > p.gap() {
+			if step <= em && !in.parted && spacedWords(f, raw) {
+				// The room after its last letter is no gap either.
+				in.filled = true
+				in.showCodes(f, raw)
+				in.filled = false
+				return
+			}
 			for len(raw) > 0 && !in.full {
 				n := f.CodeLen(raw)
 				in.showCodes(f, raw[:n])
@@ -429,6 +440,25 @@ func (in *interp) show(scan *content.Scanner, o content.Operand) {
 		}
 	}
 	in.showCodes(f, raw)
+}
+
+// spacedWords reports whether a string of a font of one byte a code has
+// a space between two others that are not, and two codes that are no
+// spaces side by side.
+func spacedWords(f *font.Font, raw []byte) bool {
+	if f.Composite || bytes.IndexByte(raw, ' ') < 0 {
+		return false
+	}
+	raw = bytes.Trim(raw, " ")
+	if bytes.IndexByte(raw, ' ') < 0 {
+		return false
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i-1] != ' ' && raw[i] != ' ' {
+			return true
+		}
+	}
+	return false
 }
 
 // kernBack takes a move against the direction of writing, of shift in
@@ -574,7 +604,7 @@ func (in *interp) showCodes(f *font.Font, raw []byte) {
 	x0 := in.tm[4]*c[0] + in.tm[5]*c[2] + c[4]
 	y0 := in.tm[4]*c[1] + in.tm[5]*c[3] + c[5]
 	in.advance(tx, ty)
-	if sh.Glyphs > 0 {
+	if sh.Glyphs > 0 && !in.filled {
 		if f.Vertical {
 			ty += g.tc
 		} else {

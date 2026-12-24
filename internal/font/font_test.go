@@ -380,6 +380,19 @@ func TestSimpleFontEncodings(t *testing.T) {
 			t.Errorf("%q, %+v", got, sh)
 		}
 	})
+	t.Run("names of character codes", func(t *testing.T) {
+		// What a printer driver of Windows writes: the character's code in
+		// hexadecimal, whatever code the font gives the glyph.
+		f := load(t, "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+MSTT31c342 /FontDescriptor << /FontFile 1 0 R >> /Encoding << /Differences [1 /G53 /G61 /G20 /GE9 49 /G62] >> >>")
+		if got, sh := show(f, "\x01\x02\x03\x041"); got != "Sa éb" || sh.Unmapped != 0 || sh.Assumed != 5 {
+			t.Errorf("%q, %+v", got, sh)
+		}
+		// Names that count the glyphs are no character codes.
+		f = load(t, "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+Custom /FontDescriptor << /FontFile 1 0 R >> /Encoding << /Differences [65 /G01 /G02 /G41] >> >>")
+		if got, _ := show(f, "ABC"); got != "ABC" {
+			t.Errorf("%q", got)
+		}
+	})
 	t.Run("glyphs the font says nothing about", func(t *testing.T) {
 		// Names a program made up. A code that is ASCII is read as
 		// ASCII; one that is not is read as Latin-1 only when the name

@@ -219,22 +219,49 @@ func (b *builder) separator(prev, next *piece) (sep byte, gap float64) {
 func (b *builder) chains(idx []int32) {
 	start := int32(len(b.lidx))
 	var prev *piece
+	rtl := false // the line has letters written from right to left
 	for _, i := range idx {
 		p := &b.pieces[i]
 		p.sep, p.gap = 0, 0
+		r := &b.c.Runs[p.run]
 		if prev != nil {
 			sep, gap := b.separator(prev, p)
+			// A string that ends where the one before it begins is the
+			// next one of text written from right to left. In a line
+			// without such letters it was drawn out of its order, as dompdf
+			// draws a link after the text around it: a line of its own,
+			// which rejoin puts into the hole left for it.
+			if q := &b.c.Runs[prev.run]; sep == 0 && !rtl && !r.RTL && gap < -abs((q.X1-q.X0)*q.Dx+(q.Y1-q.Y0)*q.Dy) &&
+				hasWord(b.c.Text[q.Off:q.Off+q.Len]) && hasWord(b.c.Text[r.Off:r.Off+r.Len]) {
+				sep = '\n'
+			}
 			if sep == '\n' {
 				b.addLine(start, int32(len(b.lidx)))
 				start = int32(len(b.lidx))
+				rtl = false
 			} else {
 				p.sep, p.gap = sep, float32(gap*b.scale)
 			}
 		}
+		rtl = rtl || r.RTL
 		b.lidx = append(b.lidx, i)
 		prev = p
 	}
 	b.addLine(start, int32(len(b.lidx)))
+}
+
+// hasWord reports whether text has three letters of ASCII: more than a
+// mark, a hyphen or a part of a word that is drawn by itself.
+func hasWord(t []byte) bool {
+	n := 0
+	for _, c := range t {
+		if c|0x20 >= 'a' && c|0x20 <= 'z' {
+			if n++; n == 3 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (b *builder) addLine(lo, hi int32) {
@@ -426,6 +453,11 @@ func (b *builder) merge(a, c *line) {
 			// text, however close they stand: the cells of a row, a
 			// word in bold among others.
 			p.apart = q.run+1 != p.run
+			// A comma that touches the word before it goes on with it.
+			r := &b.c.Runs[p.run]
+			if t := b.c.Text[r.Off : r.Off+r.Len]; sep == 0 && len(t) > 1 && (t[0] == ',' || t[0] == '.' || t[0] == ';') && t[1] == ' ' {
+				p.apart = false
+			}
 			if sep == '\n' || p.apart {
 				sep = ' '
 			}

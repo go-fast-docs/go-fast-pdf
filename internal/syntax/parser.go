@@ -664,13 +664,21 @@ func parseNumber(v *Value, data []byte, pos int) int {
 // StreamData reports whether the keyword stream follows at pos (after
 // white space), and if so the offset of the first byte of stream data.
 // The keyword is followed by a line feed, or a carriage return and a line
-// feed; a lone carriage return is tolerated.
+// feed; a lone carriage return is tolerated, and so are spaces before
+// the end of the line.
 func StreamData(data []byte, pos int) (offset int, ok bool) {
 	pos = SkipSpace(data, pos)
 	if !HasPrefixAt(data, pos, "stream") {
 		return 0, false
 	}
 	pos += len("stream")
+	end := pos
+	for end < len(data) && end-pos < 16 && data[end] == ' ' {
+		end++
+	}
+	if end < len(data) && (data[end] == '\r' || data[end] == '\n') {
+		pos = end
+	}
 	if pos < len(data) && data[pos] == '\r' {
 		pos++
 	}

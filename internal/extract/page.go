@@ -532,6 +532,12 @@ type interp struct {
 	// tabSpaces is set while the strings of an array are shown that takes
 	// the word spacing back after some of its spaces (TJ).
 	tabSpaces bool
+	// filled is set while a string is shown whose character spacing fills a
+	// line (show): the spacing after its last letter is part of it.
+	filled bool
+	// parted is set while the strings of an array are shown that has more
+	// than one: letters are set apart by its numbers too.
+	parted bool
 	// followPaths is Options.Rules until a page is found to be a drawing.
 	followPaths bool
 }
@@ -1339,6 +1345,15 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 				}
 				in.nums = nums
 			}
+			strings := 0
+			if g.tc > 0 {
+				for _, e := range elems {
+					if e.IsString() {
+						strings++
+					}
+				}
+			}
+			in.parted = strings > 1
 			k := 0
 			for _, e := range elems {
 				if e.IsNumber() {
@@ -1364,7 +1379,7 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 					in.show(scan, e)
 				}
 			}
-			in.tabSpaces = false
+			in.tabSpaces, in.parted = false, false
 		}
 	case "'":
 		in.moveLine(0, -g.tl)
