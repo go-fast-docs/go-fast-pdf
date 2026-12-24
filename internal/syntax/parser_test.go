@@ -231,6 +231,9 @@ func TestStreamData(t *testing.T) {
 	}{
 		{"stream\ndata", 7, true},
 		{"stream\r\ndata", 8, true},
+		{"stream \r\ndata", 9, true},
+		{"stream  \ndata", 9, true},
+		{"stream data", 6, true}, // no end of line: the space is data
 		{"stream\rdata", 7, true},
 		{"  \n stream\ndata", 11, true},
 		{"streams\n", 0, false},

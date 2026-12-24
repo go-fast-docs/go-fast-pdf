@@ -1081,6 +1081,23 @@ func (font *Font) parseSimple(f *file.File, dict syntax.Value, toUni *cmap) {
 		}
 	}
 
+	// Names that are character codes in hexadecimal: G61 is an a.
+	if codeNames(&unknown) {
+		ansi := charset.WinAnsi()
+		for code, name := range unknown {
+			if name == "" || font.text[code] != "" {
+				continue
+			}
+			v, _ := codeName(name)
+			if t := ansi[v]; t != "" {
+				if font.assumed == nil {
+					font.assumed = new([256]bool)
+				}
+				font.text[code], unknown[code], font.assumed[code] = t, "", true
+			}
+		}
+	}
+
 	// Glyphs the font says nothing about: read by their codes.
 	for code := range font.text {
 		if font.text[code] != "" || !font.blank[code] && unknown[code] == "" {
@@ -1181,6 +1198,45 @@ func (font *Font) parseSimple(f *file.File, dict syntax.Value, toUni *cmap) {
 	if space >= 0 && stated[space] && font.widths[space] > 0 {
 		font.SpaceWidth = float64(font.widths[space])
 	}
+}
+
+// codeName returns the character code a glyph name of the form G61
+// holds: a G and two hexadecimal digits, as printer drivers of Windows
+// name the glyphs of the fonts they make.
+func codeName(name string) (byte, bool) {
+	if len(name) != 3 || name[0] != 'G' {
+		return 0, false
+	}
+	v := 0
+	for _, c := range []byte(name[1:]) {
+		switch {
+		case c >= '0' && c <= '9':
+			v = v<<4 | int(c-'0')
+		case c >= 'A' && c <= 'F':
+			v = v<<4 | int(c-'A'+10)
+		default:
+			return 0, false
+		}
+	}
+	return byte(v), true
+}
+
+// codeNames reports whether the glyph names a font leaves unexplained
+// are character codes (codeName). All of them have the form, and none is
+// the code of a control character: names that count the glyphs of the
+// font, G00, G01 and on, have the same form and begin with those.
+func codeNames(names *[256]string) bool {
+	n := 0
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if v, ok := codeName(name); !ok || v < 0x20 {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // nameNumber returns the number a made-up glyph name ends in, when the

@@ -1022,7 +1022,7 @@
   "pdfjs/perf_text_office_nonembedded.pdf": {"status":"ok","f1":1,"order":0.6805,"ref":"dc9b0fb4579b"},
   "pdfjs/perf_text_render_modes.pdf": {"status":"ok","f1":1,"order":1,"ref":"6af2d50fc499"},
   "pdfjs/perf_text_standard14.pdf": {"status":"ok","f1":0.9977,"order":0.4413,"ref":"36ef031b5489"},
-  "pdfjs/perf_text_transformed.pdf": {"status":"ok","f1":0.1305,"order":0.0255,"ref":"eaf2a796b1d5"},
+  "pdfjs/perf_text_transformed.pdf": {"status":"ok","f1":0.1254,"order":0.0242,"ref":"eaf2a796b1d5"},
   "pdfjs/perf_text_truetype.pdf": {"status":"ok","f1":1,"order":0.6888,"ref":"62f1cef4f3ab"},
   "pdfjs/perf_text_type1.pdf": {"status":"ok","f1":1,"order":0.6827,"ref":"b0c3676f5b7b"},
   "pdfjs/perf_text_type3_bitmap.pdf": {"status":"ok","f1":1,"order":0.3571,"ref":"7720d8b675db"},

@@ -444,6 +444,8 @@ func TestLetterSpacing(t *testing.T) {
 			[]string{"SUMMARY", joined(paraA)}},
 		{"a spaced sentence with its punctuation",
 			"BT /F1 10 Tf 4 Tc 1 0 0 1 72 700 Tm (Agreed, in part.) Tj ET", []string{"Agreed, in part."}},
+		{"a line justified by character spacing",
+			"BT /F1 10 Tf 1.669 Tc 1 0 0 1 72 700 Tm (dalle ore 9:30 alle 13:00 oppure scrivere) Tj ET", []string{"dalle ore 9:30 alle 13:00 oppure scrivere"}},
 		// Not letters set apart:
 		{"dots that lead to a page number",
 			"BT /F1 10 Tf 1 0 0 1 72 700 Tm (Summary) Tj 54 0 Td (.) Tj " + strings.Repeat("12 0 Td (.) Tj ", 7) + "18 0 Td (12) Tj ET",
@@ -460,6 +462,22 @@ func TestLetterSpacing(t *testing.T) {
 				t.Errorf("blocks %q\nwant   %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestLinkDrawnAfterItsLine: a piece of a line drawn after the text on
+// both sides of it is read where it stands, also when it ends exactly
+// where the last string begins, as text written from right to left does.
+func TestLinkDrawnAfterItsLine(t *testing.T) {
+	// "on 23 May 2023" is drawn last, in the hole left for it:
+	// every letter of the font is 6 points wide.
+	content := "0 g BT /F1 10 Tf 72 700 Td (Published ) Tj ET\n" +
+		"BT /F1 10 Tf 216 700 Td (, page 4535) Tj ET\n" +
+		"0 0 1 rg BT /F1 10 Tf 132 700 Td (on 23 May 2023) Tj ET\n" +
+		"0 g BT /F1 10 Tf 72 680 Td (The next line) Tj ET"
+	got := strings.Join(blockTexts(t, content), " ")
+	if want := "Published on 23 May 2023, page 4535 The next line"; got != want {
+		t.Errorf("text %q\nwant %q", got, want)
 	}
 }
 
