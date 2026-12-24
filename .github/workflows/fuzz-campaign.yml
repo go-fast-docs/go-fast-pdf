@@ -9,8 +9,9 @@ name: Fuzz campaign
 #
 # A failing input is kept as an artifact for 14 days; it becomes a seed
 # under the package's testdata/fuzz with the fix. What the fuzzing finds
-# on the way (the inputs that reach new code) goes into the Actions cache
-# the nightly run keeps, so that each goes on from the other.
+# on the way (the inputs that reach new code) is kept as the artifact
+# that the Nightly workflow fetches and keeps, so that each goes on from
+# the other (.github/scripts/fuzz-corpus.sh).
 
 on:
   workflow_dispatch:
@@ -42,21 +43,26 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: read
-      actions: write # to drop the cache entries this run's entry replaces
-    env:
-      CACHE_PREFIX: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-
-      CACHE_KEY: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-${{ github.run_id }}
+      actions: read # to fetch what earlier runs found
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: Restore what earlier runs found
+      - name: Fetch what earlier runs found
+        id: corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/fuzz-corpus.sh "${{ matrix.pkg }}" "${{ matrix.target }}" ~/fuzz-corpus "${{ matrix.tags }}"
+      # What the runs until 2026-12-24 left in the cache, for the first run
+      # that finds no artifact.
+      - name: Or what the cache still has
+        if: steps.corpus.outputs.found != 'true'
         uses: actions/cache/restore@v6
         with:
           path: ~/fuzz-corpus
-          key: ${{ env.CACHE_KEY }}
-          restore-keys: ${{ env.CACHE_PREFIX }}
+          key: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-none
+          restore-keys: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-
       - name: Fuzz
         env:
           HOURS: ${{ inputs.hours }}
@@ -82,16 +88,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Keep what was found for the next run
-        id: save
-        if: always()
-        uses: actions/cache/save@v6
+        if: always() && steps.corpus.outputs.keep == 'true'
+        uses: actions/upload-artifact@v7
         with:
+          name: ${{ steps.corpus.outputs.name }}
           path: ~/fuzz-corpus
-          key: ${{ env.CACHE_KEY }}
-      - name: Drop the older entries
-        if: always() && steps.save.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh cache list --key "$CACHE_PREFIX" --limit 100 --json id,key --jq '.[] | select(.key != env.CACHE_KEY) | .id' |
-            while read -r id; do gh cache delete "$id"; done
+          if-no-files-found: ignore
+          retention-days: 45

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compares the speed of this tree with that of a base commit, both
-# measured here and now, and fails if a benchmark got more than 10
-# percent slower.
+# measured here and now, and fails if a benchmark got slower: more than 3
+# percent by its instructions, more than 10 by its time. It is run before
+# a release, on a machine that counts instructions.
 #
 #   bench/compare.sh            against the commit named in bench/BASE
 #   bench/compare.sh <commit>   against another one
@@ -18,13 +19,13 @@
 # workers depend on what else the machine's processors are doing.
 #
 # Environment: ROUNDS (default 6), BENCHTIME (default 1s), LIMIT (percent,
-# default 10), OUT (default bench-compare.txt).
+# default 3 for instructions and 10 for time), OUT (default bench-compare.txt).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 base=${1:-$(grep -v '^#' bench/BASE | head -1)}
 rounds=${ROUNDS:-6}
 benchtime=${BENCHTIME:-1s}
-limit=${LIMIT:-10}
+limit=${LIMIT:-10} limit_instr=${LIMIT:-3}
 out=${OUT:-bench-compare.txt}
 pattern='^(BenchmarkExtract$|BenchmarkExtractXPS$|BenchmarkExtractFiles$|BenchmarkScanner$|BenchmarkResolve$)'
 
@@ -54,8 +55,8 @@ done
 	echo "# base: $(git rev-parse --short "$base")  head: $(git rev-parse --short HEAD)$(git diff --quiet HEAD 2>/dev/null || echo ' (modified)')"
 	echo "# $(go version)"
 	echo "# cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //' || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)"
-	echo "# best of $rounds rounds of $benchtime each, the two trees in turns; a change of more than $limit percent for the worse fails"
-	awk -v limit="$limit" '
+	echo "# best of $rounds rounds of $benchtime each, the two trees in turns; a change for the worse of more than $limit_instr percent in instructions, or $limit in time, fails"
+	awk -v limit="$limit" -v limit_instr="$limit_instr" '
 	# The measure of a line: instructions if they are there, else
 	# processor time, else time on the clock.
 	function measure(   i, v, unit) {
@@ -87,7 +88,7 @@ done
 			if (!(key in b)) { printf "%-62s %14s %14.0f %8s\n", name, "-", h[key], "new"; continue }
 			change = 100 * (h[key] - b[key]) / b[key]
 			flag = ""
-			if (change > limit) { flag = "  SLOWER"; bad = 1 }
+			if (change > (unit[name] == "instr/op" ? limit_instr : limit)) { flag = "  SLOWER"; bad = 1 }
 			printf "%-62s %14.0f %14.0f %+7.1f%%%s  %s\n", name, b[key], h[key], change, flag, unit[name]
 		}
 		exit bad
