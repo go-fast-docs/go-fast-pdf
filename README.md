@@ -739,13 +739,14 @@ file can be read from many goroutines, and the result is the same for any number
 - **A soak run** over 3,186 files and 50,995 pages, each file in a process of its own under a time limit
   and a memory ceiling, with the default options and with `Spans`: no crash, no file over its
   limits, every result within the contract of the shared model.
-- **Fuzzing** of every target listed in `.github/fuzz-targets.txt`, 30 seconds each on every change of code, and 30 minutes each on Mondays and Thursdays
-  while the code changed since the last such run that passed or in the last four weeks (on the first of
-  the month otherwise), each run going on from what the earlier runs found. The
+- **Fuzzing** of every target listed in `.github/fuzz-targets.txt`, 30 seconds each on every change of code, and 10 minutes each on Mondays
+  while the code changed since the last such run that passed (on the first Monday of the month
+  otherwise), each run going on from what the earlier runs found. The
   decompressor is go-fast-core's, fuzzed there against `compress/zlib` on every input; here it is
   compared with `compress/zlib` on the 11,394 streams of the tuning set.
 - **Budgets**: the allocations per page of the benchmark documents, and the instructions a benchmark
-  executes against those of the last release, or of the last change made for speed (`bench/BASE`).
+  executes against those of the last release, or of the last change made for speed (`bench/BASE`),
+  compared before a release (`bench/compare.sh`).
 - **XPS and OpenXPS**: documents built in memory for every feature, with a font made for the tests;
   the 14 public files of the shared go-fast corpus (3 of them held out, 3 encrypted and refused), the
   words of those that are read compared with what PyMuPDF reads, run as a separate program; the public

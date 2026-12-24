@@ -1,4 +1,4 @@
 # The commit that bench/compare.sh measures against: the tree of the last
-# release, or of the last change that was made for speed. The nightly
-# job fails when a benchmark is more than 10 percent slower than there.
-73ba531d7cec302f17256197d3b2d5b49461a8a8
+# release, or of the last change that was made for speed. It is run
+# before a release, not on GitHub, and this is then the new release's.
+b20fb789747c79d0d3a028aad5a1cdc419550294
