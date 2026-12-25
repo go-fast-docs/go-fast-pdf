@@ -9,11 +9,11 @@ memory limit (GOMEMLIMIT, or debug.SetMemoryLimit). This is what each setting co
 
 | Setting | One worker: time | memory | 24 workers: time | memory | 24 documents at once: time | memory |
 |---|---:|---:|---:|---:|---:|---:|
-| `GOGC=100` (default) | 57.4 ms | 32 MB | 18.6 ms | 64 MB | 155 ms | 606 MB |
-| `GOGC=200` | 52.0 ms (-9%) | 46 MB (+42%) | 15.6 ms (-16%) | 128 MB (+98%) | 131 ms (-16%) | 1,159 MB (+91%) |
-| `GOGC=400` | 49.2 ms (-14%) | 59 MB (+81%) | 14.9 ms (-20%) | 153 MB (+137%) | 126 ms (-19%) | 2,137 MB (+253%) |
+| `GOGC=100` (default) | 57.9 ms | 36 MB | 22.0 ms | 68 MB | 171 ms | 598 MB |
+| `GOGC=200` | 55.8 ms (-4%) | 47 MB (+28%) | 17.1 ms (-22%) | 115 MB (+69%) | 146 ms (-15%) | 1,080 MB (+81%) |
+| `GOGC=400` | 51.9 ms (-10%) | 60 MB (+63%) | 17.2 ms (-22%) | 162 MB (+137%) | 140 ms (-18%) | 1,859 MB (+211%) |
 
-Time is the best run; memory is the most the process had resident, the median of 5 processes. Measured on AMD Ryzen 9 9900X 12-Core Processor (24 threads, linux/amd64) with go1.27.3-X:nodwarf5, 2026-12-05;
+Time is the best run; memory is the most the process had resident, the median of 5 processes. Measured on AMD Ryzen 9 9900X 12-Core Processor (24 threads, linux/amd64) with go1.27.5-X:nodwarf5, 2026-12-25;
 what each workload reads, the processor time and the number of collections are in [bench/gc.md](gc.md).
 
 ## What is read
@@ -39,27 +39,27 @@ done. The time is the best run of all the processes of a setting.
 
 | Setting | Time | Pages per second | Processor time | Collections | Most memory | Least and most |
 |---|---:|---:|---:|---:|---:|---:|
-| GOGC=100 (the default) | 57.4 ms | 9,239 | 75.3 ms | 12 | 32 MB | 32 MB to 34 MB |
-| GOGC=200 | 52.0 ms | 10,190 | 56.7 ms | 4 | 46 MB | 45 MB to 48 MB |
-| GOGC=400 | 49.2 ms | 10,764 | 51.9 ms | 2 | 59 MB | 58 MB to 63 MB |
+| GOGC=100 (the default) | 57.9 ms | 9,227 | 69.8 ms | 13 | 36 MB | 33 MB to 40 MB |
+| GOGC=200 | 55.8 ms | 9,576 | 62.0 ms | 5 | 47 MB | 46 MB to 49 MB |
+| GOGC=400 | 51.9 ms | 10,282 | 55.9 ms | 3 | 60 MB | 59 MB to 60 MB |
 
 ### One document at a time, 24 workers
 
 | Setting | Time | Pages per second | Processor time | Collections | Most memory | Least and most |
 |---|---:|---:|---:|---:|---:|---:|
-| GOGC=100 (the default) | 18.6 ms | 28,455 | 107 ms | 6 | 64 MB | 57 MB to 76 MB |
-| GOGC=200 | 15.6 ms | 33,902 | 97.6 ms | 1 | 128 MB | 120 MB to 140 MB |
-| GOGC=400 | 14.9 ms | 35,531 | 81.9 ms | 0 | 153 MB | 134 MB to 193 MB |
+| GOGC=100 (the default) | 22.0 ms | 24,269 | 134 ms | 5 | 68 MB | 62 MB to 76 MB |
+| GOGC=200 | 17.1 ms | 31,201 | 90.0 ms | 1 | 115 MB | 101 MB to 121 MB |
+| GOGC=400 | 17.2 ms | 31,136 | 82.4 ms | 0 | 162 MB | 129 MB to 174 MB |
 
 ### 24 documents at once, one worker each
 
 | Setting | Time | Pages per second | Processor time | Collections | Most memory | Least and most |
 |---|---:|---:|---:|---:|---:|---:|
-| GOGC=100 (the default) | 155 ms | 29,980 | 2,206 ms | 13 | 606 MB | 564 MB to 625 MB |
-| GOGC=200 | 131 ms | 35,590 | 1,830 ms | 2 | 1,159 MB | 1,006 MB to 1,210 MB |
-| GOGC=400 | 126 ms | 36,893 | 1,749 ms | 1 | 2,137 MB | 1,862 MB to 2,611 MB |
+| GOGC=100 (the default) | 171 ms | 28,441 | 2,364 ms | 11 | 598 MB | 592 MB to 624 MB |
+| GOGC=200 | 146 ms | 33,289 | 1,982 ms | 3 | 1,080 MB | 990 MB to 1,218 MB |
+| GOGC=400 | 140 ms | 34,825 | 1,931 ms | 1 | 1,859 MB | 1,791 MB to 2,031 MB |
 
-24 of the 1,089 documents end in an error (the corpus has damaged files on purpose); the time they take counts.
+23 of the 1,089 documents end in an error (the corpus has damaged files on purpose); the time they take counts.
 
 ## What to make of it
 

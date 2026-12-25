@@ -24,25 +24,25 @@ share.
 <!-- comparison:begin (written by go run ./bench/compare -readme README.md) -->
 | | Pages per second | Time against go-fast-pdf | Most memory | Words as pdftotext's (F1) |
 |---|---:|---:|---:|---:|
-| go-fast-pdf | 9,404 | 1 | 35 MB | 0.986 |
-| go-fast-pdf, all processors | 19,935 | 0.47 times | 76 MB | 0.986 |
-| gofastpdf (the command) | 7,300 | 1.29 times | 27 MB | 0.986 |
-| pdftotext (poppler) | 2,010 | 4.68 times | 22 MB | the reference |
-| PyMuPDF | 2,237 | 4.20 times | 64 MB | 0.986 |
-| pypdfium2 (PDFium) | 2,217 | 4.24 times | 30 MB | 0.974 |
-| pypdf | 351 | 26.8 times | 76 MB | 0.970 |
-| pdfplumber | 57 | 164 times | 57 MB | 0.964 |
-| pdf_oxide (Rust) | 324 | 29.1 times | 31 MB | 0.974 |
-| pdf-extract (Rust) | 2,067 | 4.55 times | 28 MB | 0.970 |
-| lopdf (Rust) | 6,701 | 1.40 times | 28 MB | 0.900 |
+| go-fast-pdf | 9,241 | 1 | 37 MB | 0.987 |
+| go-fast-pdf, all processors | 18,386 | 0.50 times | 66 MB | 0.987 |
+| gofastpdf (the command) | 6,938 | 1.33 times | 29 MB | 0.987 |
+| pdftotext (poppler) | 2,028 | 4.56 times | 21 MB | the reference |
+| PyMuPDF | 2,241 | 4.12 times | 76 MB | 0.986 |
+| pypdfium2 (PDFium) | 2,235 | 4.13 times | 33 MB | 0.974 |
+| pypdf | 350 | 26.4 times | 77 MB | 0.970 |
+| pdfplumber | 58 | 160 times | 58 MB | 0.964 |
+| pdf_oxide (Rust) | 323 | 28.6 times | 30 MB | 0.974 |
+| pdf-extract (Rust) | 2,074 | 4.46 times | 28 MB | 0.970 |
+| lopdf (Rust) | 6,639 | 1.39 times | 28 MB | 0.900 |
 
 8 documents, 530 pages, 9.7 MB: the long documents of the public corpus's tuning set and one small one.
-Each program reads each document 5 times and its best time counts; the table is the sum over the documents, as a batch of them would take, and on one document the order can differ. Measured on AMD Ryzen 9 9900X 12-Core Processor (24 threads, linux/amd64) with go1.27.3-X:nodwarf5, 2026-12-04.
+Each program reads each document 5 times and its best time counts; the table is the sum over the documents, as a batch of them would take, and on one document the order can differ. Measured on AMD Ryzen 9 9900X 12-Core Processor (24 threads, linux/amd64) with go1.27.5-X:nodwarf5, 2026-12-25.
 The last column is how far each program's words agree with pdftotext's, not how correct they are: 1 is the same words.
 The method, the versions, the time for each document, and how far each pair of programs agree, each as the reference in turn, are in [bench/comparison.md](bench/comparison.md).
 <!-- comparison:end -->
 
-Reading the 1,650 files of the public test corpus, damaged ones included, takes the command 1.5 seconds
+Reading the 1,650 files of the public test corpus, damaged ones included, takes the command 1.7 seconds
 on one thread. `go run ./bench/compare` makes the table again on your machine.
 
 A good part of the time is Go's garbage collector. The library leaves its settings alone, since they
@@ -53,11 +53,11 @@ What each setting costs and gives, on the documents of the table and on a batch 
 <!-- gc:begin (written by go run ./bench/compare -gc -readme README.md) -->
 | Setting | One worker: time | memory | 24 workers: time | memory | 24 documents at once: time | memory |
 |---|---:|---:|---:|---:|---:|---:|
-| `GOGC=100` (default) | 57.4 ms | 32 MB | 18.6 ms | 64 MB | 155 ms | 606 MB |
-| `GOGC=200` | 52.0 ms (-9%) | 46 MB (+42%) | 15.6 ms (-16%) | 128 MB (+98%) | 131 ms (-16%) | 1,159 MB (+91%) |
-| `GOGC=400` | 49.2 ms (-14%) | 59 MB (+81%) | 14.9 ms (-20%) | 153 MB (+137%) | 126 ms (-19%) | 2,137 MB (+253%) |
+| `GOGC=100` (default) | 57.9 ms | 36 MB | 22.0 ms | 68 MB | 171 ms | 598 MB |
+| `GOGC=200` | 55.8 ms (-4%) | 47 MB (+28%) | 17.1 ms (-22%) | 115 MB (+69%) | 146 ms (-15%) | 1,080 MB (+81%) |
+| `GOGC=400` | 51.9 ms (-10%) | 60 MB (+63%) | 17.2 ms (-22%) | 162 MB (+137%) | 140 ms (-18%) | 1,859 MB (+211%) |
 
-Time is the best run; memory is the most the process had resident, the median of 5 processes. Measured on AMD Ryzen 9 9900X 12-Core Processor (24 threads, linux/amd64) with go1.27.3-X:nodwarf5, 2026-12-05;
+Time is the best run; memory is the most the process had resident, the median of 5 processes. Measured on AMD Ryzen 9 9900X 12-Core Processor (24 threads, linux/amd64) with go1.27.5-X:nodwarf5, 2026-12-25;
 what each workload reads, the processor time and the number of collections are in [bench/gc.md](bench/gc.md).
 <!-- gc:end -->
 
