@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.17.2 (2026-12-25)
+
+- **Faster on batches: what pictures need is worked out only for pictures.** Since v0.13.0 the clips of a page, the search for scans and the crop of pictures had made reading slower. A clipping path is now read when a picture is drawn under it, not when it is set; a page whose text all has ink and lies over its pictures is not searched for text under them; a picture that its clip shows whole is not measured against it; and long arrays and lists of pictures grow in fewer steps. The output is the same, byte for byte, on both halves of the public corpus and on 2,000 further files. The open half, 24 documents at once, takes 160 ms, from 173 ms; with one worker the command takes 3% less.
+  - `TestImageClip` has the clips held back, each also read at once; new `TestImageClipAppearance`, `TestInked` and `TestStackHoldsNothing`.
+- Built on go-fast-core v0.15.2, which builds the text of blocks faster. The output is the same.
+
 ## v0.17.1 (2026-12-24)
 
 - **Text drawn out of its order is read where it stands.** A link that a program draws after the text on both sides of it was put behind that text where it ended exactly where the text began: `, page 453523 mai 2023` for `23 mai 2023, page 4535` in files of the French Assemblée nationale (dompdf). It was taken for text written from right to left; that now takes letters of such a script, or a piece of a word.
