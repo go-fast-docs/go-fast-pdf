@@ -107,6 +107,13 @@ func (r *Run) NoInk() bool {
 	return (!fill || Unpainted(r.FillAlpha)) && (!stroke || Unpainted(r.StrokeAlpha))
 }
 
+// mayHideInk reports whether a run drawn in this state may have no ink: it
+// is true wherever NoInk is, and also where text that clips is painted
+// through after all.
+func (g *gstate) mayHideInk() bool {
+	return g.mode == 3 || g.mode == 7 || Unpainted(g.fillAlpha) || Unpainted(g.strokeAlpha)
+}
+
 // Vertical reports whether the run is written from top to bottom.
 func (r *Run) Vertical() bool { return r.Font != nil && r.Font.Vertical }
 
@@ -767,6 +774,7 @@ func (in *interp) showCodes(f *font.Font, raw []byte) {
 	if len(marks) > 0 {
 		in.placeMarks(marks, start, x0, y0, f.Vertical)
 	}
+	in.unseen = in.unseen || g.mayHideInk()
 	in.runs = append(in.runs, Run{
 		Off: int32(start), Len: int32(len(in.text) - start),
 		X0: x0, Y0: y0, X1: x1, Y1: y1, LX: x0, LY: y0, Dx: ge.dx, Dy: ge.dy, Nx: ge.nx, Ny: ge.ny,

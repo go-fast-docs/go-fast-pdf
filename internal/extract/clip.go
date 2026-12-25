@@ -13,8 +13,57 @@ import (
 //
 // The paths of a page are not followed for it: most clip nothing, and a
 // map has a million. It is noted where in the content a path begins, and
-// one that turns out to clip is read again from there, so that each byte
+// one that turns out to clip is read again from there: when an image is
+// drawn under it, which most clips never see, and once, so that each byte
 // of the content is read twice at most.
+
+// heldClip is a clip whose path has not been read yet, or has been, when
+// made is set: then box is what it and those it was set under let show.
+type heldClip struct {
+	path  []byte // the operators, from the first that draws
+	more  bool   // clipPath.more
+	made  bool
+	ctm   matrix
+	under int32 // the clip it was set under, in interp.held plus one; 0 for none
+	box   clipBox
+}
+
+// maxHeldClips is how many clips that are in force together, or were before
+// a Q, are held back: past it a path is read when it clips. A variable for
+// the tests.
+var maxHeldClips = 256
+
+// clipNow returns the clip in force: that of the paths held back, and
+// clipTo.
+func (in *interp) clipNow() clipBox {
+	c := in.gs.clipTo
+	if n := in.gs.held; n > 0 {
+		if by := in.heldClip(n); by.set {
+			c.cut(by)
+		}
+	}
+	return c
+}
+
+// heldClip returns what the clip n of interp.held and those it was set
+// under let show.
+func (in *interp) heldClip(n int32) clipBox {
+	h := &in.held[n-1]
+	if !h.made {
+		if h.under > 0 {
+			h.box = in.heldClip(h.under)
+		}
+		if p := in.readPath(h.path, h.more, &h.ctm); p.open {
+			h.box.cut(p.clip())
+		}
+		h.made = true
+	}
+	return h.box
+}
+
+// dropClips lets go of the clips that were set since the state in force was
+// saved: nothing refers to them.
+func (in *interp) dropClips() { in.held = in.held[:in.gs.held] }
 
 // clipBox is a clip: the box around what it lets show, on the page, in
 // the page's coordinates. set is false where nothing clips. shape is set
@@ -53,6 +102,9 @@ type clipPath struct {
 	at     int
 	follow bool
 	clips  bool // W or W* was given: the path clips when it ends
+	// more is set when anything is drawn after the operator the path begins
+	// with: a clip is mostly one re, which is then all that is read again.
+	more bool
 	// What was read of the path: its subpaths that have a segment, the
 	// box around their points on the page, their first points, and how
 	// many points they have; bent is set by a curve.
@@ -78,7 +130,7 @@ func (in *interp) beginPath(scan *content.Scanner, op string, args []content.Ope
 	}
 	p := &in.path
 	if at, ok := scan.Offset(a[0]); ok {
-		p.at = at + 1
+		p.at, p.more = at+1, false
 		return
 	}
 	// Its first operands are in the stream before.
@@ -89,9 +141,10 @@ func (in *interp) beginPath(scan *content.Scanner, op string, args []content.Ope
 // splitPath is called at the end of a content stream of the page: a path
 // may go on in the next.
 func (in *interp) splitPath(scan *content.Scanner) {
-	if in.path.at > 0 {
-		in.readPath(scan)
-		in.path.at, in.path.follow = 0, true
+	if p := &in.path; p.at > 0 {
+		clips := p.clips
+		*p = in.readPath(scan.Since(p.at-1), p.more, &in.gs.ctm)
+		p.clips, p.follow = clips, true
 	}
 }
 
@@ -103,30 +156,40 @@ func (in *interp) endPath(scan *content.Scanner) {
 		return
 	}
 	if p.clips && in.patternFill == nil {
-		if p.at > 0 {
-			in.readPath(scan)
-		}
-		if p.open {
-			in.gs.clipTo.cut(p.clip())
+		switch {
+		case p.at > 0 && len(in.held) < maxHeldClips:
+			in.held = append(in.held, heldClip{path: scan.Since(p.at - 1), more: p.more, ctm: in.gs.ctm, under: in.gs.held})
+			in.gs.held = int32(len(in.held))
+			in.heldUsed = max(in.heldUsed, len(in.held))
+		case p.at > 0:
+			*p = in.readPath(scan.Since(p.at-1), p.more, &in.gs.ctm)
+			fallthrough
+		default:
+			if p.open {
+				in.gs.clipTo.cut(p.clip())
+			}
 		}
 	}
 	*p = clipPath{}
 }
 
-// readPath reads the path from where it begins up to what the scanner has
-// read.
-func (in *interp) readPath(scan *content.Scanner) {
+// readPath reads a path again, drawn under the matrix c. more is
+// clipPath.more: without it only the first operator draws.
+func (in *interp) readPath(path []byte, more bool, c *matrix) (p clipPath) {
 	again := &in.pathScan
-	again.Reset(scan.Since(in.path.at - 1))
+	again.Reset(path)
 	for k := 1; ; k++ {
 		op, args, ok := again.Next()
 		if !ok {
-			return
+			return p
 		}
-		in.path.add(again, string(op), args, &in.gs.ctm)
+		p.add(again, string(op), args, c)
+		if !more {
+			return p // what follows draws nothing
+		}
 		if k&1023 == 0 && in.opts.Stop != nil && in.opts.Stop.Load() {
 			in.stopped = true
-			return
+			return p
 		}
 	}
 }

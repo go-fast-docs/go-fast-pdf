@@ -2,6 +2,7 @@ package gofastpdf
 
 import (
 	"math"
+	"slices"
 
 	corepicture "github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-pdf/internal/extract"
@@ -24,8 +25,12 @@ func cutOf(img *extract.Image) (c corepicture.Cut) {
 	if !img.Clipped || img.Tiled {
 		return c
 	}
+	q, b := &img.Quad, &img.Clip
+	if q[0] >= b[0] && q[0] <= b[2] && q[2] >= b[0] && q[2] <= b[2] && q[4] >= b[0] && q[4] <= b[2] && q[6] >= b[0] && q[6] <= b[2] &&
+		q[1] >= b[1] && q[1] <= b[3] && q[3] >= b[1] && q[3] <= b[3] && q[5] >= b[1] && q[5] <= b[3] && q[7] >= b[1] && q[7] <= b[3] {
+		return c // the clip lets all of it show
+	}
 	// The corner of its first pixel, and where its rows and columns run to.
-	q := &img.Quad
 	ox, oy := q[6], q[7]
 	ux, uy, vx, vy := q[4]-ox, q[5]-oy, q[0]-ox, q[1]-oy
 	det := ux*vy - uy*vx
@@ -34,7 +39,6 @@ func cutOf(img *extract.Image) (c corepicture.Cut) {
 	}
 	// The box of the clip in parts of the picture, (0, 0) to (1, 1).
 	var part [4][2]float64
-	b := &img.Clip
 	for i, p := range [4][2]float64{{b[0], b[1]}, {b[2], b[1]}, {b[2], b[3]}, {b[0], b[3]}} {
 		x, y := p[0]-ox, p[1]-oy
 		part[i] = [2]float64{(x*vy - y*vx) / det, (ux*y - uy*x) / det}
@@ -76,6 +80,9 @@ func bounds(p [][2]float64) (left, top, right, bottom float64) {
 // withinUnit returns the corners of the part of a convex shape that is in
 // the square from (0, 0) to (1, 1), none where no area of it is.
 func withinUnit(p [][2]float64) [][2]float64 {
+	if !slices.ContainsFunc(p, func(v [2]float64) bool { return !(v[0] >= 0 && v[0] <= 1 && v[1] >= 0 && v[1] <= 1) }) {
+		return p // nothing is cut off, as mostly
+	}
 	for side := range 4 {
 		axis, most := side/2, side%2 == 1 // at 0 or above; at 1 or below
 		in := func(v [2]float64) float64 {

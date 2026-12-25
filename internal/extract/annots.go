@@ -42,6 +42,9 @@ func (in *interp) appearances(p *file.Page) {
 		annots = annots[:MaxAnnotations]
 	}
 	in.res.Shown = make([]bool, len(annots))
+	// The page is drawn: its clips end here, and nothing refers to them when
+	// an appearance, in a state of its own, sets others.
+	in.gs.held, in.held = 0, in.held[:0]
 	for i, ref := range annots {
 		a := in.f.Resolve(ref)
 		if !in.stopped {

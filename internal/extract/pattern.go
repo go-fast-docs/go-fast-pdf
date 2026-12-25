@@ -102,7 +102,7 @@ func (in *interp) fillPattern() {
 				fill := matrix{box[2] - box[0], 0, 0, box[3] - box[1], box[0], box[1]}
 				img.Rect, img.Quad = [4]float64{box[0], box[1], box[2] - box[0], box[3] - box[1]}, fill.quad([4]float64{0, 0, 1, 1})
 				img.Axes = in.base.axes(img.inner)
-				img.clip(&in.gs)
+				img.clip(in)
 			}
 		}
 		return
@@ -148,7 +148,7 @@ func (in *interp) fillPattern() {
 			if r := in.images[at].Rect; img.Rect[2]*img.Rect[3] > r[2]*r[3] {
 				in.images[at].Rect, in.images[at].Quad = img.Rect, img.Quad
 				in.images[at].Axes, in.images[at].inner = img.Axes, img.inner
-				in.images[at].clip(&in.gs)
+				in.images[at].clip(in)
 			}
 			// One image for both patterns: off, or not painted, only
 			// when it is under each.

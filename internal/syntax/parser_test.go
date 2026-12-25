@@ -472,3 +472,26 @@ func TestUnclosed(t *testing.T) {
 		}
 	}
 }
+
+// TestStackHoldsNothing: the room for elements that is kept for the next
+// object holds nothing of the one before.
+func TestStackHoldsNothing(t *testing.T) {
+	for _, in := range []string{
+		"[1 (a) [/b [(c) (d)] /e] << /F [(g)] /H (i) >>]",
+		"<< /A << /B [/C /D /E /F] >> /G [1 2 3",
+		"[" + strings.Repeat("(a) ", 100) + strings.Repeat("[", 200),
+	} {
+		p := NewParser([]byte(in), 0, 0)
+		p.Object()
+		if p.stack != nil || p.box != nil || p.used != 0 {
+			t.Errorf("%.20q: the parser kept the room", in)
+		}
+		box := stacks.Get().(*[]Value)
+		for i, v := range (*box)[:cap(*box)] {
+			if v.Kind != Null || v.Data != nil || v.List != nil {
+				t.Errorf("%.20q: element %d is %v", in, i, v)
+			}
+		}
+		stacks.Put(box)
+	}
+}
