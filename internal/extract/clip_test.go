@@ -78,6 +78,12 @@ func TestImageClip(t *testing.T) {
 		{"a path in three streams", "10 20 m 40 20 | l 40 60 l 10 60 | l h W n /Im Do", box(10, 20, 40, 60), false, false},
 		{"a rectangle in two streams", "10 20 30 | 40 re W n /Im Do", box(10, 20, 40, 60), false, false},
 		{"the clip said in the next stream", "10 20 30 40 re | W n /Im Do", box(10, 20, 40, 60), false, false},
+		{"an image in the stream after the clip", "10 20 30 40 re W n | 0 0 5 5 re f | /Im Do", box(10, 20, 40, 60), false, false},
+		{"a matrix set after the clip", "10 20 30 40 re W n 2 0 0 2 5 5 cm /Im Do", box(10, 20, 40, 60), false, false},
+		{"a clip in one that has not ended", "0 0 50 50 re W n q 10 20 30 40 re W n q 0 0 1 1 re W n Q /Im Do Q 0 0 2 2 re W n", box(10, 20, 40, 50), false, false},
+		{"clips set where others have ended", "0 0 50 50 re W n q 0 0 1 1 re W n Q q 10 20 30 40 re W n /Im Do Q", box(10, 20, 40, 50), false, false},
+		{"a clip kept through a form", "10 20 30 40 re W n q /Form Do Q", box(10, 20, 40, 30), false, true},
+		{"more clips than are held back", strings.Repeat("0 0 90 90 re W n ", 300) + "10 20 30 40 re W n q 0 0 20 90 re W n /Im Do Q", box(10, 20, 20, 60), false, false},
 		{"the box of a form", "                    0 0 m /Form Do", box(10, 10, 50, 30), false, true}, // its path has a line of its own
 		{"the box of a turned form", "/Turned Do", box(-20, 0, 50, 70), false, true},
 		{"a pattern, with the clip of what it fills", "0 0 60 60 re W n /Pattern cs /P scn 10 10 100 20 re f", box(0, 0, 60, 60), false, false},
@@ -86,6 +92,13 @@ func TestImageClip(t *testing.T) {
 		{"two patterns of one image, the second with the smaller area", "/Pattern cs /P scn 10 10 100 20 re f 0 0 60 60 re W n /Same scn 10 10 10 10 re f", box(0, 0, 0, 0), true, false},
 	} {
 		img := clipOf(t, strings.Split(c.content, "|")...)
+		// It is the same when each path is read as it clips.
+		held := maxHeldClips
+		maxHeldClips = 0
+		if at := clipOf(t, strings.Split(c.content, "|")...); at.Clip != img.Clip || at.Clipped != img.Clipped || at.ClipShape != img.ClipShape {
+			t.Errorf("%s: clip %v, %v, %v; read at once %v, %v, %v", c.name, img.Clip, img.Clipped, img.ClipShape, at.Clip, at.Clipped, at.ClipShape)
+		}
+		maxHeldClips = held
 		near := true
 		for i := range c.want {
 			near = near && math.Abs(img.Clip[i]-c.want[i]) < 1e-9
@@ -145,5 +158,31 @@ func BenchmarkClips(b *testing.B) {
 				Page(f, &pages[0], Options{})
 			}
 		})
+	}
+}
+
+// TestImageClipAppearance: the clips a page leaves in force do not reach the
+// images of its annotations, nor those of one annotation the next.
+func TestImageClipAppearance(t *testing.T) {
+	b := pdftest.New()
+	b.Add(pdftest.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80"))
+	form := "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Resources << /XObject << /Im 1 0 R >> >>"
+	b.Add(pdftest.Stream(form, "q 5 5 10 10 re W n q 0 0 8 8 re W n Q /Im Do Q 0 0 1 1 re W n"))
+	b.Add(pdftest.Stream(form, "/Im Do"))
+	doc := pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{
+		Content:   "0 0 2 2 re W n q 0 0 1 1 re W n q",
+		Resources: "/XObject << /Im 1 0 R >>",
+		Extra: "/Annots [<< /Type /Annot /Subtype /Stamp /Rect [0 0 50 50] /AP << /N 2 0 R >> >> " +
+			"<< /Type /Annot /Subtype /Stamp /Rect [0 0 50 50] /AP << /N 3 0 R >> >>]",
+	})
+	images := extractAll(t, open(t, doc.Bytes(), file.Limits{}), Options{Images: true})[0].Images
+	want := [][4]float64{{5, 5, 15, 15}, {0, 0, 50, 50}}
+	if len(images) != len(want) {
+		t.Fatalf("%d images, want %d", len(images), len(want))
+	}
+	for i, w := range want {
+		if images[i].Clip != w || !images[i].Clipped {
+			t.Errorf("image %d: clip %v (%v), want %v", i, images[i].Clip, images[i].Clipped, w)
+		}
 	}
 }

@@ -163,6 +163,7 @@ func (x *Fixed) ShowBack(str []byte, glyphs, unmapped int, px, py, advance float
 	p.valid, p.serial = true, ge.serial
 	p.dx, p.dy, p.nx, p.ny = ge.dx, ge.dy, ge.nx, ge.ny
 	p.size, p.sizeX, p.space, p.vertical = ge.size, ge.sizeX, ge.space, false
+	in.unseen = in.unseen || g.mayHideInk()
 	in.runs = append(in.runs, Run{
 		Off: int32(start), Len: int32(len(text) - start),
 		X0: lx, Y0: ly, X1: rx, Y1: ry, LX: lx, LY: ly, RX: rx, RY: ry, Dx: ge.dx, Dy: ge.dy, Nx: ge.nx, Ny: ge.ny,

@@ -107,6 +107,9 @@ type gstate struct {
 
 	// clipTo is the clip in force (clip.go).
 	clipTo clipBox
+	// held is the last of the clips in force whose paths are held back, in
+	// interp.held plus one; 0 for none. They cut clipTo further.
+	held int32
 
 	// lineWidth is the width of stroked lines, for rules (rules.go).
 	lineWidth float64

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"sync"
 )
 
@@ -37,6 +38,8 @@ type Parser struct {
 	// the size it turned out to have, when it closes.
 	stack []Value
 	box   *[]Value
+	// used is how far the stack was in use when a container closed.
+	used int
 	// opened is the number of containers that are open.
 	opened int
 	// maxElems bounds the elements of arrays and dictionaries, keys and
@@ -101,7 +104,7 @@ func (p *Parser) close(base int) []Value {
 	if n := len(p.stack) - base; n > 0 {
 		list = make([]Value, n)
 		copy(list, p.stack[base:])
-		clear(p.stack[base:]) // nothing of the file is held by the room that is kept
+		p.used = max(p.used, len(p.stack)) // cleared in release
 	}
 	p.stack = p.stack[:base]
 	// The stack goes back to the pool in release: a container is always
@@ -168,6 +171,9 @@ func (p *Parser) elem(depth int) error {
 		return errTooMany
 	}
 	i := len(p.stack)
+	if i == cap(p.stack) {
+		p.stack = slices.Grow(p.stack, i) // twice as many: an array can have a million
+	}
 	p.stack = append(p.stack, Value{})
 	var err error
 	switch {
@@ -196,10 +202,12 @@ func (p *Parser) release(base int) {
 	p.pop(base)
 	if p.opened--; p.opened == 0 {
 		if cap(p.stack) <= maxKeptStack {
+			// Nothing of the file is held by the room that is kept.
+			clear(p.stack[:min(p.used, cap(p.stack))])
 			*p.box = p.stack
 			stacks.Put(p.box)
 		}
-		p.stack, p.box = nil, nil
+		p.stack, p.box, p.used = nil, nil, 0
 	}
 }
 

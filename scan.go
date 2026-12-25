@@ -95,9 +95,12 @@ func scanOf(c *extract.Content, page *layout.Page) (s pageScan, boxes []pictureB
 			covers = max(covers, img.After)
 		}
 	}
+	if covers == 0 && c.Inked {
+		return s, nil // all of the text has ink, over the pictures: the usual page
+	}
 	asked := 0 // the runs to compare with the pictures
 	for i := range c.Runs {
-		if r := &c.Runs[i]; r.Off+r.Len <= covers || r.NoInk() {
+		if r := &c.Runs[i]; r.Off+r.Len <= covers || !c.Inked && r.NoInk() {
 			asked++
 		}
 	}
@@ -148,7 +151,7 @@ func scanOf(c *extract.Content, page *layout.Page) (s pageScan, boxes []pictureB
 			n = characters(c.Text[r.Off : r.Off+r.Len])
 			s.all += n
 		}
-		noInk, end := r.NoInk(), r.Off+r.Len
+		noInk, end := !c.Inked && r.NoInk(), r.Off+r.Len
 		if n == 0 || !noInk && end > covers {
 			continue
 		}
@@ -185,10 +188,14 @@ func scanOf(c *extract.Content, page *layout.Page) (s pageScan, boxes []pictureB
 func characters(text []byte) int {
 	n := 0
 	for i := 0; i < len(text); {
-		r, size := rune(text[i]), 1
-		if r >= utf8.RuneSelf {
-			r, size = utf8.DecodeRune(text[i:])
+		if c := text[i]; c < utf8.RuneSelf {
+			i++
+			if c != ' ' && (c < '\t' || c > '\r') {
+				n++
+			}
+			continue
 		}
+		r, size := utf8.DecodeRune(text[i:])
 		i += size
 		if !unicode.IsSpace(r) {
 			n++

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
@@ -144,6 +145,9 @@ type Content struct {
 	// character (a ligature of lam and alef), in the order of the text.
 	// Put in the order of reading, such a stretch moves whole.
 	Clusters []Cluster
+	// Inked is set when no run is without ink (Run.NoInk), so that none has
+	// to be looked at for it.
+	Inked bool
 }
 
 // MaxPageDecoded is the most that the content of one page may decode to,
@@ -405,7 +409,12 @@ type interp struct {
 	withAF map[uint32]bool
 	// path is the path being built, and pathScan reads it again when it
 	// clips (clip.go).
-	path     clipPath
+	path   clipPath
+	unseen bool // a run may have no ink: not Content.Inked
+	// held are the clips held back (clip.go), heldUsed the most of them
+	// that the page had at a time.
+	held     []heldClip
+	heldUsed int
 	pathScan content.Scanner
 	// patternsCut are the tiling patterns past maxPatternCells whose
 	// cells were not read, each counted once.
@@ -672,7 +681,7 @@ func (in *interp) finish() {
 			}
 			in.unmapped++
 		}
-		in.opts.Use(&Content{Runs: in.runs, Text: in.text, Gaps: in.gaps, Joins: in.joins, Images: in.images, Breaks: in.breaks, Rules: in.rules, Fills: in.fills, Clusters: in.clusters})
+		in.opts.Use(&Content{Runs: in.runs, Text: in.text, Gaps: in.gaps, Joins: in.joins, Images: in.images, Breaks: in.breaks, Rules: in.rules, Fills: in.fills, Clusters: in.clusters, Inked: !in.unseen})
 		if in.opts.Stop != nil && in.opts.Stop.Load() {
 			// Use looks at Stop too: what it made may not be whole.
 			res.Err = ErrStopped
@@ -792,9 +801,11 @@ func (in *interp) trim() {
 	clear(in.stack[:cap(in.stack)])
 	in.stack = in.stack[:0]
 	clear(in.runs)
-	in.runs = in.runs[:0]
+	in.runs, in.unseen = in.runs[:0], false
 	clear(in.images)
 	in.images = in.images[:0]
+	clear(in.held[:in.heldUsed]) // they hold the content
+	in.held, in.heldUsed = in.held[:0], 0
 	clear(in.cutFonts)
 }
 
@@ -809,7 +820,7 @@ func (in *interp) reset(f *file.File, p *file.Page, opts Options, res *Result) {
 	}
 	clear(in.imageOf)
 	clear(in.withAF)
-	in.path = clipPath{}
+	in.path, in.held, in.unseen = clipPath{}, in.held[:0], false
 	clear(in.patternAt)
 	clear(in.patternImage)
 	clear(in.patternsCut)
@@ -1238,6 +1249,7 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 		if n := len(in.stack); n > in.stackFloor[in.level] {
 			in.gs = in.stack[n-1]
 			in.stack = in.stack[:n-1]
+			in.dropClips()
 			in.geomValid = false
 		}
 	case "cm":
@@ -1418,6 +1430,8 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 			p.add(scan, string(op), args, &g.ctm)
 		case p.at == 0 && (op[0] == 'm' || op[0] == 'r'):
 			in.beginPath(scan, string(op), args)
+		case op[0] != 'w':
+			p.more = true
 		}
 		if in.followPaths {
 			in.pathOperator(scan, string(op), args)
@@ -1798,19 +1812,23 @@ func (in *interp) addImage(img Image) {
 	img.Fill, img.FillUnknown = in.gs.fill, in.gs.fillUnknown || in.gs.fillPattern != ""
 	img.SeeThrough = img.SeeThrough || in.gs.seenThrough() || in.patternFill != nil
 	img.Tiled = in.patternFill != nil
-	img.clip(&in.gs)
+	img.clip(in)
 	if in.patternFill != nil {
 		// What the cell itself says, apart from where the pattern fills:
 		// known for the opacity only when the fill is painted.
 		img.innerOff = own || in.offDepth > in.patternOffDepth
 		img.innerNoPaint = img.NoPaint && !in.patternNoPaint
 	}
+	if n := len(in.images); n == cap(in.images) && n >= 256 {
+		in.images = slices.Grow(in.images, n) // twice as many: a page can have thousands of small ones
+	}
 	in.images = append(in.images, img)
 }
 
 // clip notes the clip in force on the image.
-func (img *Image) clip(g *gstate) {
-	img.Clip, img.Clipped, img.ClipShape = g.clipTo.box, g.clipTo.set, g.clipTo.shape || g.clip != 0
+func (img *Image) clip(in *interp) {
+	c := in.clipNow()
+	img.Clip, img.Clipped, img.ClipShape = c.box, c.set, c.shape || in.gs.clip != 0
 }
 
 // Unpainted reports whether what is painted with the opacity alpha, as
@@ -2037,6 +2055,7 @@ func (in *interp) drawForm(xobj syntax.Value) {
 	in.stack = in.stack[:min(len(in.stack), stackDepth)]
 	in.qOver, in.mcOver = qOver, mcOver
 	in.gs, in.tm, in.tlm = saved, savedTm, savedTlm
+	in.dropClips()
 	in.base, in.path = base, path
 	in.geomValid = false
 	in.formActive = in.formActive[:len(in.formActive)-1]
