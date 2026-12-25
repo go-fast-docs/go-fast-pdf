@@ -42,7 +42,7 @@ The last column is how far each program's words agree with pdftotext's, not how 
 The method, the versions, the time for each document, and how far each pair of programs agree, each as the reference in turn, are in [bench/comparison.md](bench/comparison.md).
 <!-- comparison:end -->
 
-Reading the 1,650 files of the public test corpus, damaged ones included, takes the command 1.5 seconds
+Reading the 1,650 files of the public test corpus, damaged ones included, takes the command 1.7 seconds
 on one thread. `go run ./bench/compare` makes the table again on your machine.
 
 A good part of the time is Go's garbage collector. The library leaves its settings alone, since they
