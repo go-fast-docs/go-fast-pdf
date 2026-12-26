@@ -43,6 +43,13 @@ type Page struct {
 	Width, Height float64
 }
 
+// Figure is a figure drawn with no image: its box on the page as displayed,
+// and what the file declares about how it is shown.
+type Figure struct {
+	Box     gofastcore.Rect
+	Display gofastcore.Display
+}
+
 // Options says what to produce besides text blocks.
 type Options struct {
 	// Worker, if set, keeps the builder for the next page of the same
@@ -53,6 +60,10 @@ type Options struct {
 	// Content.Images.
 	Images bool
 	Placed func(image int) bool
+	// Figures are boxes that a block is put at as at an image, whatever
+	// Images is: figures of the structure tree drawn with no image. In
+	// Result.Images they come after Content.Images.
+	Figures []Figure
 	// Lines returns the lines of the text blocks with their words, in
 	// Result.Lines. The words are placed exactly when the content was
 	// read with extract.Options.Words.
@@ -414,7 +425,7 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 	}
 
 	res := Result{Controls: b.controls, BigGrid: b.bigGrid, Stats: b.stats, CellText: cellText, CellBox: cellBox, CellSize: cellSize, CellHref: cellHref, Marks: b.marks()}
-	res.Blocks = make([]gofastcore.Block, 0, len(final)+len(c.Images)*btoi(opts.Images))
+	res.Blocks = make([]gofastcore.Block, 0, len(final)+len(c.Images)*btoi(opts.Images)+len(opts.Figures))
 	for _, i := range final {
 		bl := &b.blocks[i]
 		kind := gofastcore.KindParagraph
@@ -461,7 +472,7 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 		b.spansOf(&res, final)
 		res.Stats = b.stats
 	}
-	if opts.Images && len(c.Images) > 0 {
+	if opts.Images && len(c.Images) > 0 || len(opts.Figures) > 0 {
 		b.placeImages(&res)
 		// The image blocks have moved the text blocks along.
 		at := make([]int, 0, len(final))
@@ -485,6 +496,14 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 		res.Styles = styles
 	}
 	return res
+}
+
+// scaleOf is how many points a unit of the page's coordinates is.
+func scaleOf(m [6]float64) float64 {
+	if s := hypot(m[0], m[1]); s != 0 {
+		return s
+	}
+	return 1
 }
 
 // styleOf is the style of a block: that of its line with the most text.
@@ -592,10 +611,7 @@ func (b *builder) reset(page Page, c *extract.Content, opts Options) {
 	b.grids, b.gridsDone = nil, false
 	b.shaded, b.shadedDone = nil, false
 	m := page.M
-	b.scale = hypot(m[0], m[1])
-	if b.scale == 0 {
-		b.scale = 1
-	}
+	b.scale = scaleOf(m)
 	b.pieces, b.order, b.lines, b.lidx = b.pieces[:0], b.order[:0], b.lines[:0], b.lidx[:0]
 	b.text, b.cands, b.frags, b.blocks, b.bidx = b.text[:0], b.cands[:0], b.frags[:0], b.blocks[:0], b.bidx[:0]
 	b.stats = Stats{Runs: len(c.Runs)}

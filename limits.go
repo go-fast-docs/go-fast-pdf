@@ -123,9 +123,12 @@ var (
 	boundXPSImageHeaders = &file.Bound{Key: "image headers, all", Message: func(n, _ int64) string {
 		return fmt.Sprintf("the sizes of images are not read once %d bytes of the images of the document have been read to find them; these are given no size (%d images)", xps.MaxImageHeaders, n)
 	}}
-	boundAlt   = &file.Bound{Key: "figure descriptions", Message: file.CutMessage("descriptions of figures", "descriptions", maxAltBytes)}
+	boundAlt     = &file.Bound{Key: "figure descriptions", Message: file.CutMessage("descriptions of figures and formulas", "descriptions", maxAltBytes)}
+	boundPageAlt = &file.Bound{Key: "figure descriptions, all", Message: func(n, _ int64) string {
+		return fmt.Sprintf("descriptions of figures and formulas are not read once those of the page have %d bytes (%d descriptions)", maxPageAltBytes, n)
+	}}
 	boundMCIDs = &file.Bound{Key: "marked-content identifiers", Message: func(n, _ int64) string {
-		return fmt.Sprintf("marked-content identifiers of a page past %d were not looked up in the structure tree, for their roles, headings, table cells and figure descriptions; their text is read (%d identifiers)", maxPageMCIDs, n)
+		return fmt.Sprintf("marked-content identifiers of a page past %d were not looked up in the structure tree, for their roles, headings, table cells and the descriptions of figures and formulas; their text is read (%d identifiers)", maxPageMCIDs, n)
 	}}
 	boundImagePixels = &file.Bound{Key: "image pixels", Message: func(n, _ int64) string {
 		return fmt.Sprintf("images of more than %d pixels, or %d on a side, were not given their data (%d images)", maxImagePixels, 1<<20, n)

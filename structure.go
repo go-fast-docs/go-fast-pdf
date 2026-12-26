@@ -22,7 +22,8 @@ import (
 //
 // Of all this, nine things are read, for the content of each page as
 // it is read: the headings, H1 to H6 and H (whose level is the number of
-// sections, Sect, around it), the alternative description of a figure,
+// sections, Sect, around it), the alternative description of a figure
+// or a formula,
 // the cells of tables (tables.go), the items of lists (lists.go), the
 // paragraphs, P, where they end (layout.Options.ParaBreaksOnly), the
 // identifiers of elements, /ID, the order of the content in the tree
@@ -30,7 +31,9 @@ import (
 // figure (linkAnnots), and the files associated with the elements
 // reached (/AF). A block of text whose every run
 // is under one heading is that heading, with OriginNative; an image
-// drawn under a figure has its description as its text. A page that has
+// drawn under a figure has its description as its text; a figure without an
+// image has it as a note, and the text of a
+// formula is followed by its description (described.go). A page that has
 // a heading of the tree has none by type. An element with an identifier
 // gives it to the block that its content begins, as Loc.Anchor: the
 // block whose first run is the first item of the element, or of the
@@ -84,6 +87,9 @@ const (
 	maxStructHops = 64
 	maxPageMCIDs  = 1 << 16
 	maxAltBytes   = 64 << 10
+	// maxPageAltBytes bounds the descriptions read of one page: an /Alt can
+	// be one string that all its figures refer to.
+	maxPageAltBytes = 16 << 20
 )
 
 // newStructure reads the structure tree of a catalog: nil when there is
@@ -146,11 +152,12 @@ type tag struct {
 	// heading is the level of the heading the content is part of, 0 for
 	// none.
 	heading uint8
-	// alt is the description of the figure the content is part of, and
-	// figure the object number of that figure, 0 for one that is not an
-	// object of its own.
-	alt    string
-	figure int64
+	// alt is the description of the figure or the formula the content is
+	// part of, and figure the object number of that element, 0 for one
+	// that is not an object of its own; formula is set for a formula.
+	alt     string
+	figure  int64
+	formula bool
 	// id is the identifier of the innermost element that the content
 	// begins.
 	id string
@@ -202,7 +209,7 @@ func (s *structure) pageTags(p *file.Page, limits *file.Cuts) ([]tag, *treePage)
 	var out []tag
 	for mcid, ref := range elems {
 		r := w.reach(ref, 0)
-		t := tag{alt: r.alt, figure: r.figure, altControls: r.altControls}
+		t := tag{alt: r.alt, figure: r.figure, formula: r.formula, altControls: r.altControls}
 		if r.cell != 0 && r.table != 0 {
 			t.cell, t.table = r.cell, r.table
 		}
@@ -245,11 +252,13 @@ type reach struct {
 	hSections int
 	// sections is the number of sections, the element included.
 	sections int
-	// alt is the description of the nearest figure that has one, figure
-	// that figure by its object number, and altControls the number of
-	// control characters removed from alt.
+	// alt is the description of the nearest figure or formula that has
+	// one, figure that element by its object number, formula is set when
+	// it is a formula, and altControls is the number of control
+	// characters removed from alt.
 	alt         string
 	figure      int64
+	formula     bool
 	altControls int64
 	// cell is the nearest cell of a table, TD or TH, inside the nearest
 	// table, and table that table, by their object numbers.
@@ -282,6 +291,8 @@ type walker struct {
 	// counts those past maxAttachments, which are not given.
 	associated    []syntax.Value
 	associatedCut int
+	// altBytes is the length of the descriptions read (maxPageAltBytes).
+	altBytes int
 }
 
 func (w *walker) reach(ref syntax.Value, depth int) reach {
@@ -331,10 +342,15 @@ func (w *walker) reach(ref syntax.Value, depth int) reach {
 		r.para = n
 	case t == "Lbl":
 		r.label = r.item != 0
-	case t == "Figure":
+	case (t == "Figure" || t == "Formula") && el.Has("Alt"):
+		if w.altBytes >= maxPageAltBytes {
+			w.limits.Add(boundPageAlt, 1, 0)
+			break
+		}
 		var rm removed
 		if alt := strings.TrimSpace(text(f, el.Get("Alt"), &rm)); alt != "" {
-			r.alt, r.figure, r.altControls = clipText(alt, maxAltBytes), n, rm.count()
+			r.alt, r.figure, r.formula, r.altControls = clipText(alt, maxAltBytes), n, t == "Formula", rm.count()
+			w.altBytes += len(alt)
 			if len(alt) > len(r.alt) {
 				w.limits.Add(boundAlt, 1, int64(len(alt)-len(r.alt)))
 			}

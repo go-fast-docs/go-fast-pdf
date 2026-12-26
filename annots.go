@@ -64,6 +64,10 @@ type extra struct {
 	marking      bool
 	marks        []gofastcore.Rect
 	structParent int64
+	// formula is set for the description of a formula (described.go), whose
+	// text its marks are: more than one after a block are in the order of
+	// the formulas.
+	formula bool
 	// placed is set once addNotes has put it among the page's blocks.
 	placed bool
 	// controls is the number of control characters removed from the
@@ -697,7 +701,7 @@ func rectOnPage(f *file.File, v syntax.Value, m [6]float64) (r gofastcore.Rect) 
 // before it; the note of an annotation that marks text after the block
 // it marks (tagged gives, for one the structure tree places, the block
 // before it in the tree's order, -1 for none; otherwise the block its
-// boxes cover most); the other notes after everything, in the order of
+// boxes cover most), as that of a formula after the block it is in; the other notes after everything, in the order of
 // the file. It keeps what refers to blocks by their place pointing at
 // the same blocks.
 func (out *pageOut) addNotes(extras []extra, tagged func(structParent int64) int) {
@@ -727,7 +731,11 @@ func (out *pageOut) addNotes(extras []extra, tagged func(structParent int64) int
 			if work += len(blocks) * max(len(x.marks), 1); work <= maxMarkWork {
 				if at, ok := markedBlock(blocks, x, tagged); ok {
 					r := x.block.Loc.BBox
-					fields = append(fields, placed{at: at + 1, y: r.Y0, x: r.X0, block: &x.block})
+					p := placed{at: at + 1, y: r.Y0, x: r.X0, block: &x.block}
+					if x.formula {
+						p.y, p.x = math.Inf(-1), float64(i)
+					}
+					fields = append(fields, p)
 					x.placed = true
 				}
 			}

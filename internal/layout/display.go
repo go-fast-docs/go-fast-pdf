@@ -77,40 +77,10 @@ func (b *builder) prepare() {
 		}
 		var p piece
 		p.run = int32(i)
-		p.dx, p.dy = b.direction(r.Dx, r.Dy)
-		nx, ny := b.direction(r.Nx, r.Ny)
-		p.nx, p.ny = nx, ny
-		p.sx, p.sy = b.toDisplay(r.X0, r.Y0)
-		ex, ey := b.toDisplay(r.X1, r.Y1)
-		if r.Back {
-			// Drawn from right to left: from where its first string ends
-			// to where its last begins.
-			p.sx, p.sy = b.toDisplay(r.RX, r.RY)
-			ex, ey = b.toDisplay(r.LX, r.LY)
-		}
-		if r.Trail > 0 && !r.RTL && !r.Back {
-			// Spaces set wide at the end of the run are the way to the
-			// next piece of the line, and not part of this one.
-			ex, ey = ex-p.dx*r.Trail*b.scale, ey-p.dy*r.Trail*b.scale
-		}
-		p.ex, p.ey = ex, ey
-		p.size, p.em = r.Size*b.scale, r.Em()*b.scale
-
-		// The box: the baseline, moved by the rise, with the glyphs'
-		// height above it and their depth below.
-		up, down := glyphAscent*p.size, glyphDescent*p.size
+		b.place(&p, r)
 		if r.Vertical() {
-			up, down = p.size/2, p.size/2
 			b.vertical = true
 		}
-		rise := r.Rise * b.scale
-		p.up, p.down = rise+up, rise-down
-		ax, ay := nx*p.up, ny*p.up
-		bx, by := nx*p.down, ny*p.down
-		p.x0 = min(p.sx+ax, p.sx+bx, ex+ax, ex+bx)
-		p.x1 = max(p.sx+ax, p.sx+bx, ex+ax, ex+bx)
-		p.y0 = min(p.sy+ay, p.sy+by, ey+ay, ey+by)
-		p.y1 = max(p.sy+ay, p.sy+by, ey+ay, ey+by)
 
 		// The direction of writing, in steps of five degrees. Nearly all
 		// text is written along the page's x axis.
@@ -131,6 +101,61 @@ func (b *builder) prepare() {
 		b.pieces = append(b.pieces, p)
 	}
 	b.markDuplicates()
+}
+
+// place gives a piece the place of its run in displayed space: its
+// baseline, its size and its box.
+func (b *builder) place(p *piece, r *extract.Run) {
+	p.dx, p.dy = b.direction(r.Dx, r.Dy)
+	nx, ny := b.direction(r.Nx, r.Ny)
+	p.nx, p.ny = nx, ny
+	p.sx, p.sy = b.toDisplay(r.X0, r.Y0)
+	ex, ey := b.toDisplay(r.X1, r.Y1)
+	if r.Back {
+		// Drawn from right to left: from where its first string ends
+		// to where its last begins.
+		p.sx, p.sy = b.toDisplay(r.RX, r.RY)
+		ex, ey = b.toDisplay(r.LX, r.LY)
+	}
+	if r.Trail > 0 && !r.RTL && !r.Back {
+		// Spaces set wide at the end of the run are the way to the
+		// next piece of the line, and not part of this one.
+		ex, ey = ex-p.dx*r.Trail*b.scale, ey-p.dy*r.Trail*b.scale
+	}
+	p.ex, p.ey = ex, ey
+	p.size, p.em = r.Size*b.scale, r.Em()*b.scale
+
+	// The box: the baseline, moved by the rise, with the glyphs'
+	// height above it and their depth below.
+	up, down := glyphAscent*p.size, glyphDescent*p.size
+	if r.Vertical() {
+		up, down = p.size/2, p.size/2
+	}
+	rise := r.Rise * b.scale
+	p.up, p.down = rise+up, rise-down
+	ax, ay := nx*p.up, ny*p.up
+	bx, by := nx*p.down, ny*p.down
+	p.x0 = min(p.sx+ax, p.sx+bx, ex+ax, ex+bx)
+	p.x1 = max(p.sx+ax, p.sx+bx, ex+ax, ex+bx)
+	p.y0 = min(p.sy+ay, p.sy+by, ey+ay, ey+by)
+	p.y1 = max(p.sy+ay, p.sy+by, ey+ay, ey+by)
+}
+
+// PageBox is the box, on the page as displayed, of a box along the axes
+// of the page's coordinates.
+func PageBox(page Page, v [4]float64) gofastcore.Rect {
+	b := builder{page: page}
+	_, r := b.quadBox(extract.Quad{v[0], v[1], v[2], v[1], v[2], v[3], v[0], v[3]})
+	return rect(r.x0, r.y0, r.x1, r.y1)
+}
+
+// RunBox is the box of a run on the page and what the file declares about
+// how it is shown, as they are of the text laid out.
+func RunBox(page Page, r *extract.Run) (gofastcore.Rect, gofastcore.Display) {
+	var p piece
+	b := builder{page: page, scale: scaleOf(page.M)}
+	b.place(&p, r)
+	return rect(p.x0, p.y0, p.x1, p.y1), display(r)
 }
 
 // display returns what the file declares about how a run is shown.

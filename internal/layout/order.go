@@ -494,7 +494,7 @@ func (b *builder) insertByPosition(final, set []int32) []int32 {
 // the square of it.
 func (b *builder) placeImages(res *Result) {
 	c := b.c
-	n, m := len(res.Blocks), len(c.Images)
+	n, m := len(res.Blocks), len(c.Images)+len(b.opts.Figures)
 	boxes := make([]box, n)
 	for k := range res.Blocks {
 		r := res.Blocks[k].Loc.BBox
@@ -511,11 +511,17 @@ func (b *builder) placeImages(res *Result) {
 	}
 	images := make([]placed, 0, m)
 	byPosition := n*m <= maxPlacing
-	for i := range c.Images {
-		if b.opts.Placed != nil && !b.opts.Placed(i) {
+	for i := range m {
+		if i < len(c.Images) && (!b.opts.Images || b.opts.Placed != nil && !b.opts.Placed(i)) {
 			continue
 		}
-		_, bb := b.quadBox(c.Images[i].Quad)
+		var bb box
+		if i < len(c.Images) {
+			_, bb = b.quadBox(c.Images[i].Quad)
+		} else {
+			r := b.opts.Figures[i-len(c.Images)].Box
+			bb = box{r.X0, r.Y0, r.X1, r.Y1}
+		}
 		at := n
 		if byPosition {
 			at = -1
@@ -549,6 +555,12 @@ func (b *builder) placeImages(res *Result) {
 	for k := 0; k <= n; k++ {
 		for ; next < m && images[next].at == k; next++ {
 			p := &images[next]
+			if i := int(p.image) - len(c.Images); i >= 0 {
+				f := &b.opts.Figures[i]
+				res.Blocks = append(res.Blocks, gofastcore.Block{Kind: gofastcore.KindNote, Display: f.Display, Loc: gofastcore.Location{BBox: f.Box}})
+				res.Images = append(res.Images, p.image)
+				continue
+			}
 			img := &c.Images[p.image]
 			block := gofastcore.Block{
 				Kind:    gofastcore.KindImage,

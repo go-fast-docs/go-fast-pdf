@@ -296,7 +296,15 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   figure gives, once for the figure; with no image blocks (`--images none`, `ImagesNone`) the text is kept
   where that image stands, as a `note` of type `attribute` (`Alt`), with the reasons the image block would
   have (`hidden`, `no_ink`: What the file declares); an image of no figure, or of a
-  figure with no alternative text, gives no block then. For an XPS document see "XPS and OpenXPS", Images
+  figure with no alternative text, gives no block then. A figure with no image, a chart or a logo drawn with
+  lines and areas, or text alone, has its description as such a note with every `Options.Images`: where an
+  image in its place would stand, before the labels on it, with the box of what is drawn of it. A figure of
+  which the page draws nothing gives none. For an XPS document see "XPS and OpenXPS", Images
+- **Descriptions of formulas** - in a tagged PDF, the alternative text of a formula: words from Word ("cap S
+  equals square root of ..."), the LaTeX source from LaTeX. The signs drawn stay in the text as they are, and
+  the description follows the block that holds them, as a `note` of type `attribute` (`Alt`) with the box of the
+  formula, once for each formula, in the order they are drawn; it is `hidden` or `no_ink` when all the formula's
+  text is. A formula drawn without text, as an image or with lines, is described as a figure is
 - **List items** - bulleted and numbered, with their markers and how deep they are nested; in a tagged
   PDF, the items of the lists of its structure tree, with their labels as markers, also where the bullet
   is drawn and not written
@@ -816,7 +824,7 @@ file can be read from many goroutines, and the result is the same for any number
   cubic interpolation (`/Order 3`), in the function of a Separation or DeviceN colour space, is interpolated linearly, so the colours
   it gives can differ a little from those of a viewer that interpolates it as a cubic. JPEG 2000 that cannot be decoded, or
   that a limit leaves no room for, is given as the file holds it (`image/jp2`), and the warning `image.as_stored` says why (The data of an image, above)
-- **Tagged PDF** - of the structure tree, headings, tables, lists, the descriptions of figures, where its
+- **Tagged PDF** - of the structure tree, headings, tables, lists, the descriptions of figures and formulas, where its
   paragraphs (P) end and the identifiers of its elements are read, and its order where the white space of
   a page leaves the order open; where white space separates blocks it decides, so a text box that a word
   processor puts in the tree where it is anchored is still read where it stands. The tree's nesting of lists is not used: their levels are found by indent
@@ -866,7 +874,7 @@ PDF file → objects and cross-references → content interpreter → layout →
 * [x] Image data (JPEG, JPEG 2000, samples of any depth and colour space, CCITT fax, JBIG2, masks), the right way up and in the page's colours
 * [x] Page iterator, lines and words, the command-line tool
 * [x] Headings, lists, running headers and footers; bold, italic and links
-* [x] Tagged PDF: headings, tables, lists, the descriptions of figures and the order of the tree
+* [x] Tagged PDF: headings, tables, lists, the descriptions of figures and formulas, and the order of the tree
 * [x] Tables in files without tags, by how their text lines up
 * [x] Tables in files without tags, by their drawn lines
 * [x] Text from right to left in reading order
