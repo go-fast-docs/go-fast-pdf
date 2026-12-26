@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/bits"
 	"math/rand"
-	"os"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -227,42 +226,10 @@ func TestShowingAStringOfManyCodesCanBeCalledOff(t *testing.T) {
 	}
 }
 
-// AppendUntil repeats the loop of Append over the codes of a composite
-// font (its comment says why), and the two must stay the same: the
-// lines of the loop are compared, and what the two give for strings of
-// random codes, in fonts that take each way to the text of a code.
+// AppendUntil gives what Append does, the sum of the advances to the last
+// bit, for strings of random codes in fonts that take each way to the
+// text of a code.
 func TestAppendUntilIsAppend(t *testing.T) {
-	src, err := os.ReadFile("font.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A checkout may end its lines with CR LF.
-	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
-	// The loop of a function: from the line that takes the next code to
-	// the line that adds the advance of a CID, without the indentation.
-	loop := func(fn string) string {
-		_, body, ok := strings.Cut(string(src), "\nfunc (f *Font) "+fn+"(")
-		if !ok {
-			t.Fatalf("no %s in font.go", fn)
-		}
-		body, _, _ = strings.Cut(body, "\n}\n")
-		_, body, ok = strings.Cut(body, "code, n := f.space.next(s)\n")
-		last := "sh.Advance += float64(f.cidWidth(cid))\n"
-		at := strings.Index(body, last)
-		if !ok || at < 0 {
-			t.Fatalf("the loop of %s is not found", fn)
-		}
-		var b strings.Builder
-		for line := range strings.SplitSeq(body[:at+len(last)], "\n") {
-			b.WriteString(strings.TrimSpace(line))
-			b.WriteByte('\n')
-		}
-		return b.String()
-	}
-	if a, b := loop("Append"), loop("AppendUntil"); a != b || strings.Count(a, "\n") < 40 {
-		t.Errorf("the loop of AppendUntil is not that of Append:\n%s\n---\n%s", a, b)
-	}
-
 	rng := rand.New(rand.NewSource(11))
 	var stop atomic.Bool
 	for round := range 60 {

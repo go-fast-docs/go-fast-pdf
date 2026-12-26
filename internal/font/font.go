@@ -249,20 +249,17 @@ const StopEvery = 8192
 // One string can hold millions of codes. For any other string, or with a
 // nil stop, it is Append.
 //
-// It repeats the loop of Append over the codes, and must be kept the
-// same (TestAppendUntilIsAppend): Append is called for every code of
-// every string where the codes are gone through one by one, and what it
-// is handed and hands back is counted in registers. A field more in
-// Shown to say that the string was called off cost 0.8 percent of the
-// instructions of reading a PDF file, and two parameters more 0.5
-// percent; called as one function from Append, the loop would cost a
-// call more for each code.
+// It calls Append for each code, and adds the advances in the order that
+// Append does. Append has no stop of its own because it is called for
+// every code of every string where the codes are gone through one by one,
+// and what it is handed and hands back is counted in registers: a field
+// more in Shown cost 0.8 percent of the instructions of reading a PDF
+// file, and two parameters more 0.5 percent.
 func (f *Font) AppendUntil(dst, s []byte, stop *atomic.Bool, stopped *bool) ([]byte, Shown) {
 	if stop == nil || !f.Composite || f.placed || len(s) <= StopEvery {
 		return f.Append(dst, s)
 	}
 	var sh Shown
-	start := len(dst)
 	for len(s) > 0 {
 		if stop.Load() {
 			*stopped = true
@@ -271,61 +268,20 @@ func (f *Font) AppendUntil(dst, s []byte, stop *atomic.Bool, stopped *bool) ([]b
 		// The stretch read before stop is looked at again.
 		until := max(len(s)-StopEvery, 0)
 		for len(s) > until {
-			code, n := f.space.next(s)
+			_, n := f.space.next(s)
+			var one Shown
+			dst, one = f.Append(dst, s[:n])
 			s = s[n:]
-			sh.Glyphs++
-			if n == 1 && code == ' ' {
-				sh.Spaces++
-			}
-			cid, cidOK := code, f.cidsOK
-			if f.cids != nil {
-				cid, cidOK = f.cids.cidOf(code, n)
-			}
-			// The text: by the ToUnicode CMap, the code itself where it is
-			// Unicode, the CID's character in its collection, the glyph's in
-			// the TrueType program.
-			ok := false
-			if f.toUni != nil {
-				if f.tt == nil {
-					dst, ok = f.toUni.appendText(dst, code, n)
-				} else {
-					before := len(dst)
-					dst, ok = f.toUni.appendText(dst, code, n)
-					if ok && len(dst) == before+1 && dst[before] == 0 {
-						// U+0000, which Firefox writes for a glyph it has no
-						// text for: the program's glyph may have some.
-						dst, ok = dst[:before], false
-					}
-				}
-			}
-			if !ok && f.unicode != 0 {
-				dst, ok = appendUnicode(dst, code, n, f.unicode)
-			}
-			if !ok && cidOK && f.coll != nil && cid > 0 {
-				before := len(dst)
-				if dst, ok = f.coll.appendText(dst, cid, 2); ok && string(dst[before:]) == replacement {
-					dst, ok = dst[:before], false
-				}
-			}
-			if !ok && cidOK && f.tt != nil {
-				sh.Program = true
-				var outline bool
-				if dst, ok, outline = f.tt.appendText(dst, cid); outline {
-					sh.ByOutline++
-				}
-			}
-			if !ok {
-				dst = append(dst, replacement...)
-				sh.Unmapped++
-			}
-			if f.noCIDs {
-				sh.Advance += float64(f.dw)
-			} else {
-				sh.Advance += float64(f.cidWidth(cid))
-			}
+			sh.Advance += one.Advance
+			sh.Glyphs += one.Glyphs
+			sh.Spaces += one.Spaces
+			sh.Unmapped += one.Unmapped
+			sh.Assumed += one.Assumed
+			sh.ByOutline += one.ByOutline
+			sh.Program = sh.Program || one.Program
 		}
 	}
-	return charset.LettersIn(dst, start), sh
+	return dst, sh
 }
 
 // HasPieces reports whether a code of the font may stand for a piece of
