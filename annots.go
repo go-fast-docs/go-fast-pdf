@@ -64,7 +64,7 @@ type extra struct {
 	marking      bool
 	marks        []gofastcore.Rect
 	structParent int64
-	// formula is set for the description of a formula (formula.go), whose
+	// formula is set for the description of a formula (described.go), whose
 	// text its marks are: more than one after a block are in the order of
 	// the formulas.
 	formula bool

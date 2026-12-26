@@ -141,6 +141,14 @@ func (b *builder) place(p *piece, r *extract.Run) {
 	p.y1 = max(p.sy+ay, p.sy+by, ey+ay, ey+by)
 }
 
+// PageBox is the box, on the page as displayed, of a box along the axes
+// of the page's coordinates.
+func PageBox(page Page, v [4]float64) gofastcore.Rect {
+	b := builder{page: page}
+	_, r := b.quadBox(extract.Quad{v[0], v[1], v[2], v[1], v[2], v[3], v[0], v[3]})
+	return rect(r.x0, r.y0, r.x1, r.y1)
+}
+
 // RunBox is the box of a run on the page and what the file declares about
 // how it is shown, as they are of the text laid out.
 func RunBox(page Page, r *extract.Run) (gofastcore.Rect, gofastcore.Display) {

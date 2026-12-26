@@ -51,6 +51,9 @@ func FuzzOpen(f *testing.F) {
 	f.Add(anchorsDoc().bytes())
 	f.Add(taggedDoc().bytes())
 	f.Add(formulaDoc(" /Alt (x squared)").bytes())
+	figure := taggedDoc()
+	figure.Pages[0].Content = strings.Replace(figure.Pages[0].Content, "BI /W 1 /H 1 /CS /G /BPC 8 ID x EI", "0 0 1 1 re W n 0 0 m 1 0 2 1 3 3 c b* /S sh", 1)
+	f.Add(figure.bytes())
 	// A tagged table, a tagged list, and a page read in the tree's order.
 	f.Add(tableDoc().bytes())
 	f.Add(listDoc().bytes())

@@ -296,14 +296,15 @@ Settings that only PDF has are fields of `gofastpdf.Extractor`. The
   figure gives, once for the figure; with no image blocks (`--images none`, `ImagesNone`) the text is kept
   where that image stands, as a `note` of type `attribute` (`Alt`), with the reasons the image block would
   have (`hidden`, `no_ink`: What the file declares); an image of no figure, or of a
-  figure with no alternative text, gives no block then. For an XPS document see "XPS and OpenXPS", Images
+  figure with no alternative text, gives no block then. A figure with no image, a chart or a logo drawn with
+  lines and areas, or text alone, has its description as such a note with every `Options.Images`: where an
+  image in its place would stand, before the labels on it, with the box of what is drawn of it. A figure of
+  which the page draws nothing gives none. For an XPS document see "XPS and OpenXPS", Images
 - **Descriptions of formulas** - in a tagged PDF, the alternative text of a formula: words from Word ("cap S
   equals square root of ..."), the LaTeX source from LaTeX. The signs drawn stay in the text as they are, and
   the description follows the block that holds them, as a `note` of type `attribute` (`Alt`) with the box of the
   formula, once for each formula, in the order they are drawn; it is `hidden` or `no_ink` when all the formula's
-  text is. A formula drawn as an image gives its description to the image, as a figure does. One drawn with
-  lines and curves alone, without text or an image, gives none. A figure without an image gives none either,
-  with or without text in it
+  text is. A formula drawn without text, as an image or with lines, is described as a figure is
 - **List items** - bulleted and numbered, with their markers and how deep they are nested; in a tagged
   PDF, the items of the lists of its structure tree, with their labels as markers, also where the bullet
   is drawn and not written

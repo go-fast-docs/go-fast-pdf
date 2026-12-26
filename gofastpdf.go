@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -229,7 +230,7 @@ const (
 // pageOut is what one page worker hands to the merge.
 type pageOut struct {
 	// formulas are the descriptions of the formulas drawn as text, until
-	// they are put among the blocks (formula.go).
+	// they are put among the blocks (described.go).
 	formulas []extra
 	part     gofastcore.Part
 	done     bool
@@ -524,7 +525,11 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	// The function that lays the page out takes of w only what it uses:
 	// it is held with what it takes, for each page.
 	lines, structure, stop := w.lines, w.structure, w.stop
-	res := extract.Page(f, p, extract.Options{Words: w.lines, Rules: !e.NoRuledTables, Stop: w.stop, Annot: annot, Worker: exWorker,
+	var drawn func(int32) bool
+	if slices.ContainsFunc(tags, func(t tag) bool { return t.alt != "" }) {
+		drawn = func(mcid int32) bool { return int(mcid) < len(tags) && tags[mcid].alt != "" }
+	}
+	res := extract.Page(f, p, extract.Options{Drawn: drawn, Words: w.lines, Rules: !e.NoRuledTables, Stop: w.stop, Annot: annot, Worker: exWorker,
 		MaxDecodedBytes: w.limit, Ticket: w.ticket, MaxTextBytes: w.textLimit, TextTicket: w.textTicket, TextEnd: w.textEnd,
 		InlineDicts: opts.Images != gofastcore.ImagesNone, InlineData: opts.Images == gofastcore.ImagesData,
 		Use: func(c *extract.Content) {
@@ -538,6 +543,8 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 			// each figure, the first drawn under it. With no image blocks,
 			// only those have a block, which holds the description as text.
 			gives := figureImages(c.Images, tags)
+			page := layout.Page{M: m, Width: width, Height: height}
+			says := describedNotes(page, c, tags, gives)
 			var placed func(int) bool
 			noImages := opts.Images == gofastcore.ImagesNone
 			if noImages && gives != nil {
@@ -548,7 +555,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				Worker: layWorker, Images: !noImages || placed != nil, Placed: placed, Lines: lines,
 				Spans: opts.Spans, Links: links, Stop: stop, Heading: headingOf, Item: itemOf, Rank: rankOf,
 				Para: paraOf, ParaBreaksOnly: true,
-				OnPage: e.NoOffPageText,
+				OnPage: e.NoOffPageText, Figures: says.figures,
 			}
 			tables.options(tags, &lopts)
 			if panicHook != nil {
@@ -563,7 +570,16 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				limits.Add(boundTableCells, 1, 0)
 			}
 			images = len(c.Images)
-			out.formulas = formulaNotes(&layout.Page{M: m, Width: width, Height: height}, c, tags, gives)
+			out.formulas = says.formulas
+			for k, i := range lay.Images {
+				if i := int(i) - len(c.Images); i >= 0 {
+					mc := says.mcids[i]
+					b := &lay.Blocks[k]
+					b.Text, b.Origin, b.Attrs = tags[mc].alt, gofastcore.OriginNative, attributeAlt()
+					lay.Styles[k].Marked = mc + 1
+					controls.add(int(tags[mc].altControls))
+				}
+			}
 			e.noteScan(out, c, &layout.Page{M: m, Width: width, Height: height}, &lay, opts, &limits)
 			// The layers of a scanned page, which are given as one picture
 			// (merged.go): by the blocks of their images, the paper first.
@@ -590,7 +606,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				}
 			}
 			for k, i := range lay.Images {
-				if i >= 0 {
+				if i >= 0 && int(i) < len(c.Images) {
 					// The description of the figure the image is part of,
 					// once for the figure.
 					if gives != nil && gives[i] {
@@ -610,7 +626,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 						// text of the page (part.image_only, below).
 						b := &lay.Blocks[k]
 						b.Kind, b.Image, b.Origin = gofastcore.KindNote, nil, gofastcore.OriginNative
-						b.Attrs = map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, attrAttribute: "Alt"}
+						b.Attrs = attributeAlt()
 						continue
 					}
 					// An image that is a link (Image.Href).

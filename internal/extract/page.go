@@ -145,6 +145,10 @@ type Content struct {
 	// character (a ligature of lam and alef), in the order of the text.
 	// Put in the order of reading, such a stretch moves whole.
 	Clusters []Cluster
+	// Drawn is what is painted with paths and shadings under the
+	// identifiers that Options.Drawn asks for, in the order of drawing;
+	// one that is left and taken up again is there again.
+	Drawn []Drawn
 	// Inked is set when no run is without ink (Run.NoInk), so that none has
 	// to be looked at for it.
 	Inked bool
@@ -169,6 +173,10 @@ type Options struct {
 	// Rules records the rules the page paints, in Content.Rules: the
 	// borders of tables (rules.go).
 	Rules bool
+	// Drawn, when set, says of a marked-content identifier whether what is
+	// painted under it with paths is recorded, in Content.Drawn: that of a
+	// figure the structure tree describes.
+	Drawn func(mcid int32) bool
 	// Stop, when set, is looked at as the content is read. Once it holds
 	// true the page is abandoned and its result has ErrStopped.
 	Stop *atomic.Bool
@@ -481,6 +489,8 @@ type interp struct {
 	mcid int32 // that of the innermost sequence that has one, -1 for none
 	// pagination counts the open artifacts of pagination (Run.Pagination).
 	pagination int32
+	drawn      []Drawn
+	outline    outline
 	offDepth   int    // marked sequences and forms that are switched off
 	actual     []byte // the /ActualText of the open sequences
 	inActual   int    // open sequences with /ActualText
@@ -681,7 +691,7 @@ func (in *interp) finish() {
 			}
 			in.unmapped++
 		}
-		in.opts.Use(&Content{Runs: in.runs, Text: in.text, Gaps: in.gaps, Joins: in.joins, Images: in.images, Breaks: in.breaks, Rules: in.rules, Fills: in.fills, Clusters: in.clusters, Inked: !in.unseen})
+		in.opts.Use(&Content{Runs: in.runs, Text: in.text, Gaps: in.gaps, Joins: in.joins, Images: in.images, Breaks: in.breaks, Rules: in.rules, Fills: in.fills, Clusters: in.clusters, Drawn: in.drawn, Inked: !in.unseen})
 		if in.opts.Stop != nil && in.opts.Stop.Load() {
 			// Use looks at Stop too: what it made may not be whole.
 			res.Err = ErrStopped
@@ -762,6 +772,9 @@ func (in *interp) trim() {
 	}
 	if cap(in.clusters) > keep/8 {
 		in.clusters = nil
+	}
+	if cap(in.drawn) > 4096 {
+		in.drawn = nil
 	}
 	if cap(in.images) > 4096 {
 		in.images = nil
@@ -860,6 +873,7 @@ func (in *interp) reset(f *file.File, p *file.Page, opts Options, res *Result) {
 	in.formActive, in.formCalls = in.formActive[:0], 0
 	in.clips, in.textClip, in.clipPainted = 0, 0, in.clipPainted[:0]
 	in.paints = 0
+	in.drawn, in.outline = in.drawn[:0], outline{}
 	in.breaks, in.marks, in.stopped = in.breaks[:0], in.marks[:0], false
 	in.rp.reset()
 	in.rules, in.ruleSegs, in.ruleOps, in.followPaths = in.rules[:0], 0, 0, opts.Rules
@@ -1436,6 +1450,13 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 		if in.followPaths {
 			in.pathOperator(scan, string(op), args)
 		}
+		if in.outline.on {
+			if op[0] == 'n' {
+				in.outline.have = false
+			} else {
+				in.outlinePath(scan, op[0], args)
+			}
+		}
 		if in.gs.fillPattern != "" {
 			if op[0] == 'n' {
 				in.pathHave = false
@@ -1449,6 +1470,10 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 		}
 		in.paints++
 		in.painted()
+		if in.outline.on {
+			stroke, fill := op[0] != 'f' && op[0] != 'F', op[0] != 'S' && op[0] != 's'
+			in.outlined(false, (!fill || Unpainted(g.fillAlpha)) && (!stroke || Unpainted(g.strokeAlpha)))
+		}
 		if in.gs.fillPattern != "" {
 			if op[0] == 'S' || op[0] == 's' {
 				in.pathHave = false // a stroke fills no area
@@ -1480,6 +1505,9 @@ func (in *interp) operator(scan *content.Scanner, op []byte, args []content.Oper
 	case "sh":
 		in.paints++
 		in.painted()
+		if in.outline.on {
+			in.outlined(true, Unpainted(g.fillAlpha))
+		}
 	case "BI":
 		in.inlineImage(scan, args)
 		in.painted()
@@ -1664,7 +1692,7 @@ func (in *interp) beginMarked(scan *content.Scanner, tag []byte, props content.O
 		in.offDepth++
 	}
 	if m.mcid >= 0 {
-		in.mcid = m.mcid
+		in.setMCID(m.mcid)
 	}
 	if string(tag) == "Artifact" {
 		switch props.Kind {
@@ -1743,13 +1771,11 @@ func (in *interp) popMarked() {
 		in.pagination--
 	}
 	if m.mcid >= 0 {
-		in.mcid = -1
-		for k := len(in.mc) - 1; k >= 0; k-- {
-			if in.mc[k].mcid >= 0 {
-				in.mcid = in.mc[k].mcid
-				break
-			}
+		under := int32(-1)
+		for k := len(in.mc) - 1; k >= 0 && under < 0; k-- {
+			under = in.mc[k].mcid
 		}
+		in.setMCID(under)
 	}
 	if m.actual {
 		in.inActual--

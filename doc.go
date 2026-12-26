@@ -705,10 +705,13 @@
 //     note, of type attribute, with "Alt" in Attrs["attribute"] (text the
 //     file keeps for a reader who cannot see the figure, as it is for an
 //     annotation's /Contents); an image of no figure, or of a figure
-//     with no description, gives no block. A formula drawn as an image
-//     is described as a figure is; the description of one drawn as text
-//     is a note of the same type after the block that holds the text,
-//     with the box of the formula. The description of an image is the
+//     with no description, gives no block. A figure drawn with no image
+//     has its description as such a note with every value of Images,
+//     where an image in its place would stand, with the box of what is
+//     drawn of it. A formula drawn without text is described as a figure
+//     is; the description of one drawn as text is a note of the same
+//     type after the block that holds the text, with the box of the
+//     formula. The description of an image is the
 //     image's, not text of the page: a page of images alone has
 //     part.image_only whether its figures are described or not, the
 //     same with every value of Images, ImagesNone too. A page is one of

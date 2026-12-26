@@ -31,8 +31,9 @@ import (
 // figure (linkAnnots), and the files associated with the elements
 // reached (/AF). A block of text whose every run
 // is under one heading is that heading, with OriginNative; an image
-// drawn under a figure has its description as its text, and the text of a
-// formula is followed by its description (formula.go). A page that has
+// drawn under a figure has its description as its text; a figure without an
+// image has it as a note, and the text of a
+// formula is followed by its description (described.go). A page that has
 // a heading of the tree has none by type. An element with an identifier
 // gives it to the block that its content begins, as Loc.Anchor: the
 // block whose first run is the first item of the element, or of the
