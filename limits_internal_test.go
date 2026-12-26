@@ -265,8 +265,8 @@ func TestLimitHref(t *testing.T) {
 	noLimits(t, limitsDoc(t, &Extractor{}, build(50), opts))
 }
 
-// Bounds of the structure tree: a figure's alternate description, and the
-// identifiers of a page.
+// Bounds of the structure tree: a figure's alternate description, those
+// of a page, and the identifiers of a page.
 func TestLimitStructure(t *testing.T) {
 	build := func(alt, mcids int) []byte {
 		b := pdftest.New()
@@ -280,7 +280,7 @@ func TestLimitStructure(t *testing.T) {
 		return d.Bytes()
 	}
 	doc := limitsDoc(t, &Extractor{}, build(70000, 1), nil)
-	if !limitIn(doc.Parts[0].Warnings, "descriptions of figures longer than 65536 bytes were cut there (1 descriptions, 4464 bytes left out)") {
+	if !limitIn(doc.Parts[0].Warnings, "descriptions of figures and formulas longer than 65536 bytes were cut there (1 descriptions, 4464 bytes left out)") {
 		t.Errorf("Alt: %v", doc.Parts[0].Warnings)
 	}
 	doc = limitsDoc(t, &Extractor{}, build(10, maxPageMCIDs+1), nil)
@@ -288,6 +288,29 @@ func TestLimitStructure(t *testing.T) {
 		t.Errorf("identifiers: %v", doc.Parts[0].Warnings)
 	}
 	noLimits(t, limitsDoc(t, &Extractor{}, build(10, 1), nil))
+
+	// One description that every formula of the page refers to.
+	shared := func(formulas int) []byte {
+		b := pdftest.New()
+		root := b.Reserve()
+		alt := b.Add("(" + strings.Repeat("d", maxAltBytes) + ")")
+		var parents, page strings.Builder
+		for i := range formulas {
+			n := b.Add(fmt.Sprintf("<< /Type /StructElem /S /Formula /P %d 0 R /Alt %d 0 R /K %d >>", root, alt, i))
+			fmt.Fprintf(&parents, "%d 0 R ", n)
+			fmt.Fprintf(&page, "/P <</MCID %d>> BDC BT /F1 8 Tf 72 %d Td (x) Tj ET EMC\n", i, 20+2*i)
+		}
+		b.Set(root, fmt.Sprintf("<< /Type /StructTreeRoot /ParentTree << /Nums [0 [%s]] >> >>", parents.String()))
+		d := pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{Content: page.String(), Extra: "/StructParents 0"})
+		catalog(d, fmt.Sprintf("/StructTreeRoot %d 0 R /MarkInfo << /Marked true >>", root))
+		return d.Bytes()
+	}
+	most := maxPageAltBytes / maxAltBytes
+	doc = limitsDoc(t, &Extractor{}, shared(most+3), nil)
+	if !limitIn(doc.Parts[0].Warnings, "descriptions of figures and formulas are not read once those of the page have 16777216 bytes (3 descriptions)") {
+		t.Errorf("descriptions of a page: %v", doc.Parts[0].Warnings)
+	}
+	noLimits(t, limitsDoc(t, &Extractor{}, shared(most), nil))
 }
 
 // An image larger than the images whose data is made: limit.exceeded, not

@@ -487,6 +487,14 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 	return res
 }
 
+// scaleOf is how many points a unit of the page's coordinates is.
+func scaleOf(m [6]float64) float64 {
+	if s := hypot(m[0], m[1]); s != 0 {
+		return s
+	}
+	return 1
+}
+
 // styleOf is the style of a block: that of its line with the most text.
 func (b *builder) styleOf(i int32) Style {
 	var s Style
@@ -592,10 +600,7 @@ func (b *builder) reset(page Page, c *extract.Content, opts Options) {
 	b.grids, b.gridsDone = nil, false
 	b.shaded, b.shadedDone = nil, false
 	m := page.M
-	b.scale = hypot(m[0], m[1])
-	if b.scale == 0 {
-		b.scale = 1
-	}
+	b.scale = scaleOf(m)
 	b.pieces, b.order, b.lines, b.lidx = b.pieces[:0], b.order[:0], b.lines[:0], b.lidx[:0]
 	b.text, b.cands, b.frags, b.blocks, b.bidx = b.text[:0], b.cands[:0], b.frags[:0], b.blocks[:0], b.bidx[:0]
 	b.stats = Stats{Runs: len(c.Runs)}

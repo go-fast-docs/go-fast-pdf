@@ -50,6 +50,7 @@ func FuzzOpen(f *testing.F) {
 	// Named destinations, and a structure tree with identifiers.
 	f.Add(anchorsDoc().bytes())
 	f.Add(taggedDoc().bytes())
+	f.Add(formulaDoc(" /Alt (x squared)").bytes())
 	// A tagged table, a tagged list, and a page read in the tree's order.
 	f.Add(tableDoc().bytes())
 	f.Add(listDoc().bytes())

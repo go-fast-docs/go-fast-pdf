@@ -228,8 +228,11 @@ const (
 
 // pageOut is what one page worker hands to the merge.
 type pageOut struct {
-	part gofastcore.Part
-	done bool
+	// formulas are the descriptions of the formulas drawn as text, until
+	// they are put among the blocks (formula.go).
+	formulas []extra
+	part     gofastcore.Part
+	done     bool
 	// textCut is set when the limit on text cut the page before it was
 	// laid out (extract.Result.TextCut). It stands beside done, where it
 	// takes no room: the furniture window holds ten pageOut.
@@ -560,6 +563,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 				limits.Add(boundTableCells, 1, 0)
 			}
 			images = len(c.Images)
+			out.formulas = formulaNotes(&layout.Page{M: m, Width: width, Height: height}, c, tags, gives)
 			e.noteScan(out, c, &layout.Page{M: m, Width: width, Height: height}, &lay, opts, &limits)
 			// The layers of a scanned page, which are given as one picture
 			// (merged.go): by the blocks of their images, the paper first.
@@ -627,7 +631,7 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 			}
 		}})
 	if res.Err == extract.ErrStopped {
-		lay, out.images, out.scan = layout.Result{}, nil, pageScan{} // not whole
+		lay, out.images, out.scan, out.formulas = layout.Result{}, nil, pageScan{}, nil // not whole
 	}
 	out.lines, out.styles, out.marks = lay.Lines, lay.Styles, lay.Marks
 	out.decoded, out.pdfFonts, out.textCut = res.Decoded, res.Fonts, res.TextCut
@@ -685,6 +689,11 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 	// What the page says outside its content: the text of its
 	// annotations and the values of its form fields.
 	extras, notesCut := pa.extrasOf()
+	for i := range out.formulas {
+		controls.add(int(out.formulas[i].controls))
+	}
+	extras = append(extras, out.formulas...)
+	out.formulas = nil
 	pa.merge(out, &limits, &notes)
 	// A note of an annotation that marks text goes after the block that
 	// comes before the annotation in the order of the structure tree,
@@ -756,7 +765,8 @@ func (e *Extractor) page(out *pageOut, f *file.File, p *file.Page, opts *gofastc
 }
 
 // figureImages tells, for each image of a page, whether it gives the
-// description (/Alt) of the figure of the structure tree it is part of:
+// description (/Alt) of the figure, or of the formula drawn as a picture,
+// of the structure tree it is part of:
 // the first image drawn under each figure that has one does, so that a
 // figure of several images is described once. nil when none does.
 func figureImages(images []extract.Image, tags []tag) []bool {
@@ -767,11 +777,7 @@ func figureImages(images []extract.Image, tags []tag) []bool {
 		if mc < 0 || int(mc) >= len(tags) || tags[mc].alt == "" {
 			continue
 		}
-		// A figure that is no object of its own is told by its content.
-		key := tags[mc].figure
-		if key == 0 {
-			key = -1 - int64(mc)
-		}
+		key := describedKey(tags, mc)
 		if seen[key] {
 			continue
 		}
