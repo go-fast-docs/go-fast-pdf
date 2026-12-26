@@ -562,8 +562,8 @@ func newTree(w, h int, values []int) *tree {
 // is then.
 func (t *tree) write(w *bitWriter, x, y, limit int) {
 	low := 0
-	for l := len(t.w) - 1; l >= 0; l-- {
-		i := y>>l*t.w[l] + x>>l
+	for l, v := range slices.Backward(t.w) {
+		i := y>>l*v + x>>l
 		low = max(low, t.low[l][i])
 		for low < limit && !t.known[l][i] {
 			if t.values[l][i] == low {

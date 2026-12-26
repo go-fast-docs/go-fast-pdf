@@ -1,0 +1,5 @@
+- **The README lists the warning codes of this library** and what each states.
+- **Old records of speed are removed** (`bench/*.txt`, one for each phase and release); `bench/compare.sh` measures against a commit.
+- **Comments and names say what is so now.** Comments that named phases of the work, tests that no longer exist or people are corrected, and parameters, results and functions nothing used are gone.
+- **The code is written as Go 1.26 has it.** `go fix` was run over it (`min` and `max`, ranges over numbers and the like). Nothing it gives changes.
+- **The workflow that fuzzes is named Weekly.** It was still named Nightly, and has run once a week since 2026-12-24.

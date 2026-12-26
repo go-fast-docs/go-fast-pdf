@@ -400,9 +400,7 @@ func TestConcurrentPagesAreDeterministic(t *testing.T) {
 		var mu sync.Mutex
 		var diffs []string
 		for g := range 32 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for k := range pages {
 					i := (k*7 + g*13) % len(pages)
 					got := Page(f, &pages[i], Options{Images: true})
@@ -412,7 +410,7 @@ func TestConcurrentPagesAreDeterministic(t *testing.T) {
 						mu.Unlock()
 					}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		if len(diffs) > 0 {

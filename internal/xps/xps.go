@@ -1200,7 +1200,7 @@ func clearHead(data []byte, name string) (head [32]byte, ok bool) {
 		return head, false
 	}
 	copy(head[:], data)
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		head[i] ^= key[15-i]
 		head[i+16] ^= key[15-i]
 	}

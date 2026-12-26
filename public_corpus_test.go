@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -234,14 +235,12 @@ func TestPublicCorpus(t *testing.T) {
 				continue
 			}
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			ensureReference(cache, path, f.SHA256)
 			results[i] = runPublicFile(t, f)
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -528,7 +527,7 @@ func linesAgainstPart(lines []gofastpdf.Line, part *gofastcore.Part) string {
 // text of its second line before the next cell's.
 func sortedLetters(s string) string {
 	r := []rune(s)
-	sort.Slice(r, func(i, j int) bool { return r[i] < r[j] })
+	slices.Sort(r)
 	return string(r)
 }
 
@@ -576,13 +575,11 @@ func buildPublicManifest(t *testing.T, cache string) []publicFile {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, runtime.NumCPU())
 	for i, path := range paths {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			out[i] = labelPublicFile(cache, filepath.Join(cache, trees[i]), path)
-		}()
+		})
 	}
 	wg.Wait()
 	// A file is in the tree of the set its hash gives (testdata/fetch.sh
@@ -682,7 +679,7 @@ func labelPublicFile(cache, tree, path string) publicFile {
 	txt, info := refPath(cache, f.SHA256, ".txt"), refPath(cache, f.SHA256, ".info")
 	meta, _ := os.ReadFile(info)
 	fields := map[string]string{}
-	for _, line := range strings.Split(string(meta), "\n") {
+	for line := range strings.SplitSeq(string(meta), "\n") {
 		if k, v, ok := strings.Cut(line, ":"); ok {
 			fields[k] = strings.TrimSpace(v)
 		}

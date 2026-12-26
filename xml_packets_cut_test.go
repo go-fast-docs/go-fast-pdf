@@ -159,8 +159,8 @@ func TestXMLPacketTooLarge(t *testing.T) {
 // its end is said, as input.stream_damaged, a warning; what was decoded
 // is read. Before, the stream's error was not looked at, and what was
 // decoded was read with nothing said. (Where the scanner stops before
-// the end of a packet, the same code says where and why:
-// TestXMLScanStopped. A document type declaration with an internal
+// the end of a packet, the same code says where and why.
+// A document type declaration with an internal
 // subset, which stopped it, is now passed over: TestXMLPacketDoctype.)
 func TestXMLPacketDamaged(t *testing.T) {
 	check := func(t *testing.T, doc *gofastcore.Document, want []string) {

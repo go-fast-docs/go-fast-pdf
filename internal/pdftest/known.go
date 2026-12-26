@@ -230,7 +230,7 @@ func spawn(t *testing.T, id string, timeout time.Duration, enforce bool) (string
 		return "", errors.New(childFailure(out, err))
 	}
 	result := ""
-	for _, l := range strings.Split(string(out), "\n") {
+	for l := range strings.SplitSeq(string(out), "\n") {
 		if rest, ok := strings.CutPrefix(l, resultMarker); ok {
 			result = rest
 		}

@@ -38,7 +38,7 @@ func manyPictures(pages int) []byte {
 	for p := range pages {
 		w, h := 40+16*(p%7), 30+8*(p%5)
 		dims := fmt.Sprintf("/Width %d /Height %d ", w, h)
-		cmyk := flatJPEG(pdftest.JPEG{Width: w, Height: h, Components: 4, Adobe: pdftest.Adobe(byte(2 * (p % 2)))})
+		cmyk := flatJPEG(pdftest.JPEG{Width: w, Height: h, Components: 4, Adobe: new(byte(2 * (p % 2)))})
 		rgb := flatJPEG(pdftest.JPEG{Width: w, Height: h, Components: 3, Progressive: p%3 == 0, Scans: p % 4})
 		list := []string{
 			shared,

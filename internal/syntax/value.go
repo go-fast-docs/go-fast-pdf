@@ -75,9 +75,6 @@ func (v Value) WrittenNull() bool { return v.Kind == Null && v.N == 1 }
 // IsDict reports whether v has dictionary entries: a Dict or a Stream.
 func (v Value) IsDict() bool { return v.Kind == Dict || v.Kind == Stream }
 
-// RealValue returns a Real of value f.
-func RealValue(f float64) Value { return Value{Kind: Real, N: int64(math.Float64bits(f))} }
-
 // Float returns the value of a number.
 func (v Value) Float() (float64, bool) {
 	switch v.Kind {

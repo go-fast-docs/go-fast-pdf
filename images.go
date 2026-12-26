@@ -452,7 +452,7 @@ func imageData(f *file.File, fr *function.Reader, src imageSrc, kind imageKind, 
 	draw := func(layer bool, work *int, stop *atomic.Bool) (image.Image, error) {
 		if ink {
 			one := samples{width: 1, height: 1, bpc: s.bpc, n: s.n, data: s.data}
-			img, _, err := raster(dec, &one, &cs, false, []byte{255}, 0, work, stop)
+			img, err := raster(dec, &one, &cs, false, []byte{255}, 0, work, stop)
 			if err != nil {
 				return nil, err
 			}
@@ -511,12 +511,12 @@ func drawn(layer bool, dec [][2]float64, s *samples, cs *colourSpace, stencil bo
 		if err != nil {
 			return nil, err
 		}
-		img, _, err := raster(dec, s, cs, stencil, alpha, t, work, stop)
+		img, err := raster(dec, s, cs, stencil, alpha, t, work, stop)
 		return img, err
 	}
 	// Opaque, so that it is of the one kind that has an alpha.
 	alpha := bytes.Repeat([]byte{255}, s.width*s.height)
-	img, _, err := raster(dec, s, cs, false, alpha, 0, work, stop)
+	img, err := raster(dec, s, cs, false, alpha, 0, work, stop)
 	if err != nil {
 		return nil, err
 	}

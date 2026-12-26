@@ -144,7 +144,7 @@ func flowText(b *gofastcore.Block) bool {
 // with its spaces made one.
 func comparable(text string) string {
 	var sb strings.Builder
-	for _, word := range strings.Fields(strings.ToLower(text)) {
+	for word := range strings.FieldsSeq(strings.ToLower(text)) {
 		if sb.Len() > 0 {
 			sb.WriteByte(' ')
 		}

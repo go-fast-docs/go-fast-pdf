@@ -69,7 +69,7 @@ var known = sync.OnceValue(func() *knownGlyphs {
 	}
 	n := int(binary.BigEndian.Uint16(b[p:]))
 	p += 2
-	for i := 0; i < n; i++ {
+	for range n {
 		k.texts = append(k.texts, short())
 	}
 	if p+4 > len(b) {
@@ -84,7 +84,7 @@ var known = sync.OnceValue(func() *knownGlyphs {
 	p += 11 * m
 	c := int(binary.BigEndian.Uint16(b[p:]))
 	p += 2
-	for i := 0; i < c; i++ {
+	for range c {
 		key, val := short(), short()
 		k.comps[key] = val
 		k.longest = max(k.longest, len(key))

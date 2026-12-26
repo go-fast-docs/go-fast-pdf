@@ -10,7 +10,7 @@ import (
 
 // TestEveryFuzzTargetIsRun: every fuzz target of the module is in
 // .github/fuzz-targets.txt, which CI fuzzes on each pull request and
-// on the days the Nightly workflow is due, and the list names no target
+// on the days the Weekly workflow is due, and the list names no target
 // that does not exist.
 func TestEveryFuzzTargetIsRun(t *testing.T) {
 	data, err := os.ReadFile(".github/fuzz-targets.txt")
@@ -18,7 +18,7 @@ func TestEveryFuzzTargetIsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if f := strings.Fields(line); len(f) == 2 && !strings.HasPrefix(f[0], "#") {
 			listed[filepath.Clean(f[0])+" "+f[1]] = true
 		}

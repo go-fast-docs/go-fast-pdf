@@ -110,7 +110,7 @@ func TestSameAsBefore(t *testing.T) {
 		sameAsBefore(t, []byte(data))
 	}
 	// Every byte, alone and between others.
-	for c := 0; c < 256; c++ {
+	for c := range 256 {
 		sameAsBefore(t, []byte{byte(c)})
 		sameAsBefore(t, []byte{'1', byte(c), '2', ' ', 'T', 'j', byte(c), 'x'})
 	}

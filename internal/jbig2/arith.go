@@ -44,7 +44,7 @@ var estimates = func() (t [128]estimate) {
 		{0x0005, 45, 42, 0}, {0x0001, 45, 43, 0}, {0x5601, 46, 46, 0},
 	}
 	for i, r := range rows {
-		for mps := byte(0); mps < 2; mps++ {
+		for mps := range byte(2) {
 			t[2*i+int(mps)] = estimate{
 				qe:  uint64(r.qe) << registerShift,
 				mps: r.nmps<<1 | mps,
@@ -262,7 +262,7 @@ func (d *arith) integer(cx *intContext) (v int64, ok bool) {
 func (d *arith) id(cx []byte, n uint) int {
 	d.steps += int64(n)
 	prev := 1
-	for i := uint(0); i < n; i++ {
+	for range n {
 		prev = prev<<1 | int(d.bit(&cx[prev]))
 	}
 	return prev - 1<<n

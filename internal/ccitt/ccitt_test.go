@@ -66,7 +66,7 @@ func TestDecode(t *testing.T) {
 				got[i] ^= 0xFF
 			}
 			stride := (w + 7) / 8
-			for y := 0; y < h; y++ {
+			for y := range h {
 				g, e := got[y*stride:(y+1)*stride], want[y*stride:(y+1)*stride]
 				// The bits past the width are not part of the image.
 				last := byte(0xFF) << (stride*8 - w)

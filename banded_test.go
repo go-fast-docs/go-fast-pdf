@@ -60,7 +60,7 @@ func TestTableBetweenThreeRules(t *testing.T) {
 		sb.WriteString(set("F1", 10, 76, y, r[0]) + set("F1", 10, 160, y, r[1]) + set("F1", 10, 240, y, r[2]))
 	}
 	// The column beside it, its lines on other baselines.
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		sb.WriteString(set("F1", 10, 330, 705-12*i, "prose that runs down the page beside"))
 	}
 	got := tableBlocks(t, synthDoc{Font: fontCourier, Pages: []synthPage{{Content: sb.String()}}})

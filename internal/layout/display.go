@@ -37,14 +37,13 @@ func (b *builder) direction(x, y float64) (float64, float64) {
 	return 1, 0
 }
 
-func (b *builder) quadBox(q extract.Quad) (out [8]float64, bb box) {
-	bb = box{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+func (b *builder) quadBox(q extract.Quad) box {
+	bb := box{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
 	for i := 0; i < 8; i += 2 {
 		x, y := b.toDisplay(q[i], q[i+1])
-		out[i], out[i+1] = x, y
 		bb.x0, bb.y0, bb.x1, bb.y1 = min(bb.x0, x), min(bb.y0, y), max(bb.x1, x), max(bb.y1, y)
 	}
-	return out, bb
+	return bb
 }
 
 // inside reports whether the point lies in the convex quadrilateral q.
@@ -145,7 +144,7 @@ func (b *builder) place(p *piece, r *extract.Run) {
 // of the page's coordinates.
 func PageBox(page Page, v [4]float64) gofastcore.Rect {
 	b := builder{page: page}
-	_, r := b.quadBox(extract.Quad{v[0], v[1], v[2], v[1], v[2], v[3], v[0], v[3]})
+	r := b.quadBox(extract.Quad{v[0], v[1], v[2], v[1], v[2], v[3], v[0], v[3]})
 	return rect(r.x0, r.y0, r.x1, r.y1)
 }
 

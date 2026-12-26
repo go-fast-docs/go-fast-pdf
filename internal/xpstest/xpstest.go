@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf16"
@@ -115,9 +117,7 @@ func (p *Package) contentTypes() string {
 		"struct": "application/vnd.ms-package.xps-documentstructure+xml",
 		"frag":   "application/vnd.ms-package.xps-storyfragments+xml",
 	}
-	for k, v := range p.Types {
-		types[k] = v
-	}
+	maps.Copy(types, p.Types)
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`)
 	for _, k := range sorted(types) {
@@ -271,14 +271,12 @@ func Font(opts *FontOptions) []byte {
 	for _, r := range []rune{0x0627, 0x0628, 0x0644, 0x0645} {
 		adv[r] = 500
 	}
-	for r, a := range opts.Advances {
-		adv[r] = a
-	}
+	maps.Copy(adv, opts.Advances)
 	runes := make([]rune, 0, len(adv))
 	for r := range adv {
 		runes = append(runes, r)
 	}
-	sort.Slice(runes, func(i, j int) bool { return runes[i] < runes[j] })
+	slices.Sort(runes)
 
 	be16 := func(b []byte, v int) []byte { return binary.BigEndian.AppendUint16(b, uint16(v)) }
 	n := len(runes) + 1 // with .notdef
@@ -434,7 +432,7 @@ func Collection(programs ...[]byte) []byte {
 		// file: those of a program in a collection are moved with it.
 		q := append([]byte(nil), p...)
 		n := int(binary.BigEndian.Uint16(q[4:]))
-		for i := 0; i < n; i++ {
+		for i := range n {
 			rec := 12 + 16*i
 			binary.BigEndian.PutUint32(q[rec+8:], binary.BigEndian.Uint32(q[rec+8:])+uint32(at))
 		}

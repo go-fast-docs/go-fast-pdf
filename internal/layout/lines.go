@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/bits"
+	"slices"
 	"sort"
 	"unicode"
 	"unicode/utf8"
@@ -740,7 +741,7 @@ func (b *builder) closeLetters(start int) bool {
 	if len(widths) < 3 {
 		return false
 	}
-	sort.Slice(widths, func(i, j int) bool { return widths[i] < widths[j] })
+	slices.Sort(widths)
 	limit := 1.3*widths[len(widths)/2] + 0.05
 	n := 0
 	for i := range cs {

@@ -530,7 +530,7 @@ func (b *builder) ruledTable(first int, g grid) (blk, []int32, bool) {
 			}
 		}
 	}
-	for c := 0; c < cols; c++ {
+	for c := range cols {
 		m := (xs[c] + xs[c+1]) / 2
 		for r := 0; r+1 < rows; r++ {
 			if !yOpen[r+1] && !covers(g.hs, ys[r+1], m) {
@@ -542,7 +542,7 @@ func (b *builder) ruledTable(first int, g grid) (blk, []int32, bool) {
 	var cells []ruledCell
 	of := make([]int, rows*cols)
 	for r := 0; r < rows; r++ {
-		for c := 0; c < cols; c++ {
+		for c := range cols {
 			root := find(int32(r*cols + c))
 			k := int(at[root]) - 1
 			if k < 0 {

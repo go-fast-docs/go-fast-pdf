@@ -287,7 +287,7 @@ func TestTIFFPredictor(t *testing.T) {
 		}
 		enc := append([]byte{}, plain...)
 		stride := c.colors * c.bpc / 8
-		for r := 0; r < 4; r++ {
+		for r := range 4 {
 			row := enc[r*rowLen : (r+1)*rowLen]
 			if c.bpc == 8 {
 				for i := len(row) - 1; i >= stride; i-- {

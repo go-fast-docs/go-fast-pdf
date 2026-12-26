@@ -29,7 +29,7 @@ func TestFixtureManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(manifest)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(manifest)), "\n") {
 		sum, name, ok := strings.Cut(strings.TrimSpace(line), "  ")
 		if !ok {
 			t.Fatalf("malformed manifest line %q", line)
@@ -122,8 +122,7 @@ func TestEncryptedFixtures(t *testing.T) {
 	}
 
 	// Files with a user password: without it the answer is an error, never
-	// text (E1); with it, the original text (E4, which needs a password
-	// parameter in the public API and stays open until Phase 5).
+	// text (E1); with it, the original text (E4).
 	locked := []struct{ name, password string }{
 		{"enc-rc4-40-userpw", "user"},
 		{"enc-rc4-128-userpw", "user"},

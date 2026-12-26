@@ -163,8 +163,8 @@ func btoi(v bool) int {
 func TestImages(t *testing.T) {
 	// A JPEG and the samples of two small images.
 	picture := image.NewRGBA(image.Rect(0, 0, 8, 8))
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
+	for y := range 8 {
+		for x := range 8 {
 			picture.Set(x, y, color.RGBA{uint8(x * 30), uint8(y * 30), 128, 255})
 		}
 	}
@@ -272,7 +272,7 @@ func TestImages(t *testing.T) {
 		} else if got, err := png.Decode(bytes.NewReader(img.Data)); err != nil {
 			t.Errorf("RGB samples: %v", err)
 		} else {
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				r, g, b, a := got.At(i%2, i/2).RGBA()
 				if want := rgb[i*3:]; uint8(r>>8) != want[0] || uint8(g>>8) != want[1] || uint8(b>>8) != want[2] || a != 0xFFFF {
 					t.Errorf("pixel %d is %d %d %d, want %v", i, r>>8, g>>8, b>>8, want[:3])
@@ -282,7 +282,7 @@ func TestImages(t *testing.T) {
 		if got, err := png.Decode(bytes.NewReader(byID["obj-3"][0].Data)); err != nil {
 			t.Errorf("gray samples: %v", err)
 		} else {
-			for i := 0; i < 6; i++ {
+			for i := range 6 {
 				if g, _, _, _ := got.At(i%3, i/3).RGBA(); uint8(g>>8) != gray[i] {
 					t.Errorf("gray pixel %d is %d, want %d", i, g>>8, gray[i])
 				}
@@ -293,7 +293,7 @@ func TestImages(t *testing.T) {
 		if got, err := png.Decode(bytes.NewReader(byID["obj-4"][0].Data)); err != nil {
 			t.Errorf("1-bit samples: %v", err)
 		} else {
-			for x := 0; x < 8; x++ {
+			for x := range 8 {
 				if g, _, _, _ := got.At(x, 0).RGBA(); uint8(g>>8) != uint8(255*(1-x%2)) {
 					t.Errorf("1-bit pixel %d is %d", x, g>>8)
 				}

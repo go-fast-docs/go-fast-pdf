@@ -192,8 +192,8 @@ func TestFaxImages(t *testing.T) {
 			t.Fatal(err)
 		}
 		bad := 0
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
+		for y := range h {
+			for x := range w {
 				r, _, _, _ := got.At(x, y).RGBA()
 				if (r == 0) != black(x, y) {
 					bad++

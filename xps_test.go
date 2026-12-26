@@ -854,7 +854,7 @@ func TestXPSLimits(t *testing.T) {
 		if cut {
 			cuts++
 		}
-		for try := 0; try < 3; try++ {
+		for range 3 {
 			if many, cutMany := read(limit, 8); many != one || cutMany != cut {
 				t.Fatalf("limit %d: %d parts with 1 worker and %d with 8", limit, one, many)
 			}
@@ -1789,9 +1789,9 @@ func TestXPSDamagedCorpus(t *testing.T) {
 			state ^= state << 5
 			return state
 		}
-		for i := 0; i < 120; i++ {
+		for i := range 120 {
 			copy := append([]byte(nil), data...)
-			for k := 0; k < 8; k++ {
+			for range 8 {
 				copy[next()%uint32(len(copy))] ^= byte(1 << (next() % 8))
 			}
 			try(fmt.Sprintf("changed copy %d", i), copy)
@@ -1826,7 +1826,7 @@ func TestXPSDocumentsCutOrMissing(t *testing.T) {
 	seq := func(missing int) []byte {
 		var b strings.Builder
 		fmt.Fprintf(&b, `<FixedDocumentSequence xmlns="%s"><DocumentReference Source="/Documents/1/FixedDoc.fdoc"/>`, xpstest.XPS)
-		for i := 0; i < missing; i++ {
+		for i := range missing {
 			fmt.Fprintf(&b, `<DocumentReference Source="/Documents/gone/%d.fdoc"/>`, i)
 		}
 		b.WriteString(`</FixedDocumentSequence>`)
@@ -1928,7 +1928,7 @@ func TestXPSDocumentListMissing(t *testing.T) {
 			t.Skip("one list of 65,538 documents, which one worker reads")
 		}
 		pkg := build(false).Remove("FixedDocSeq.fdseq")
-		for i := 0; i < 1<<16; i++ {
+		for i := range 1 << 16 {
 			pkg.Add(fmt.Sprintf("Documents/more/%d.fdoc", i), []byte(`<FixedDocument xmlns="`+xpstest.XPS+`"/>`))
 		}
 		doc := xpsExtract(t, nil, pkg.Bytes())

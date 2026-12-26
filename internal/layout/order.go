@@ -517,7 +517,7 @@ func (b *builder) placeImages(res *Result) {
 		}
 		var bb box
 		if i < len(c.Images) {
-			_, bb = b.quadBox(c.Images[i].Quad)
+			bb = b.quadBox(c.Images[i].Quad)
 		} else {
 			r := b.opts.Figures[i-len(c.Images)].Box
 			bb = box{r.X0, r.Y0, r.X1, r.Y1}

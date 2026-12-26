@@ -151,7 +151,7 @@ type spot struct {
 // or a name to look up.
 func (d *destinations) place(dest syntax.Value) spot {
 	f, pages := d.f, d.pages
-	for hops := 0; hops < 4; hops++ {
+	for range 4 {
 		switch dest.Kind {
 		case syntax.Name, syntax.String:
 			dest = f.Resolve(d.lookup(string(dest.Data)))

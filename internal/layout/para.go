@@ -1083,7 +1083,7 @@ func endsSentence(t []byte) bool {
 	return false
 }
 
-// Judge, set by a test only, is given each pair of lines, one under the
+// Judge is set by a test only. It is given each pair of lines, one under the
 // other, that a tagged PDF declares to be in paragraphs (P), with what the
 // layout decides for them when it does not look at that.
 var Judge func(Judged)

@@ -96,7 +96,7 @@ func (d *decoder) refine(dst *bitmap, p *refinement, ar *arith, cx []byte) (int,
 			if there != nil {
 				thereBits = at(p.ref.row(y-dy+int(there.y)), x-dx+int(there.x))
 			}
-			for i := 0; i < n; i++ {
+			for range n {
 				t0, t1, t2 := uint32(r0>>61), uint32(r1>>61), uint32(r2>>61)
 				r0, r1, r2 = r0<<1, r1<<1, r2<<1
 				above := uint32(w >> 61)

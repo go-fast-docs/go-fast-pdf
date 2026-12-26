@@ -2,12 +2,9 @@
 # Runs the Go benchmarks and writes the result, with the machine and
 # toolchain it was measured on, to the file given (default: stdout).
 #
-#   bench/run.sh bench/baseline.txt     record a baseline
+#   bench/run.sh /tmp/old.txt           measure the code as it is
 #   bench/run.sh /tmp/new.txt           measure a change, then compare with
 #                                       benchstat or by eye
-#
-# bench/baseline.txt holds the numbers of v0.1.1. Each phase that changes
-# performance records its own file beside it (bench/phase1.txt, ...).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-/dev/stdout}

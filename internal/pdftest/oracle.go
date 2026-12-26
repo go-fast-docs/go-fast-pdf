@@ -33,20 +33,6 @@ func Pdftotext(path string, options ...string) ([]string, error) {
 	return pages, nil
 }
 
-// PdftotextBytes runs Pdftotext on in-memory data. The test is skipped if
-// pdftotext is not installed.
-func PdftotextBytes(t testing.TB, data []byte, options ...string) []string {
-	t.Helper()
-	if !HavePdftotext() {
-		t.Skip("pdftotext not installed")
-	}
-	pages, err := Pdftotext(TempFile(t, data), options...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pages
-}
-
 // TempFile writes data to a file in the test's temporary directory and
 // returns its path.
 func TempFile(t testing.TB, data []byte) string {

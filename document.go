@@ -402,7 +402,7 @@ func parseDate(v syntax.Value) time.Time {
 			return 0, false
 		}
 		v := 0
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if s[i] < '0' || s[i] > '9' {
 				return 0, false
 			}

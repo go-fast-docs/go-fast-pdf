@@ -737,7 +737,7 @@ func TestTextLimits(t *testing.T) {
 		maxRunsPerPage = 10
 		var sb strings.Builder
 		sb.WriteString("BT /F1 12 Tf ")
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			fmt.Fprintf(&sb, "1 0 0 1 72 %d Tm (line%d) Tj ", 780-15*i, i)
 		}
 		res := runs(t, sb.String()+"ET")

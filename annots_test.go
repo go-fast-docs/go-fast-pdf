@@ -269,7 +269,7 @@ func TestAnnotationTextIsBounded(t *testing.T) {
 	}
 	const n = 4000
 	var annots strings.Builder
-	for i := 0; i < n; i++ {
+	for range n {
 		fmt.Fprintf(&annots, "<< /Type /Annot /Subtype /Text /Rect [10 10 20 20] /Contents 1 0 R >>\n")
 	}
 	data := synthDoc{Font: fontCourier, Objects: []string{"(" + strings.Repeat("x", 10000) + ")"},

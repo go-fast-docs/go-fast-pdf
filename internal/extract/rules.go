@@ -82,18 +82,18 @@ func (p *rulePath) reset() {
 }
 
 // pathOperator follows the operators that build a path, and those that
-// paint or end it. It reports whether op was one of them.
-func (in *interp) pathOperator(scan *content.Scanner, op string, args []content.Operand) bool {
+// paint or end it. Other operators change nothing.
+func (in *interp) pathOperator(scan *content.Scanner, op string, args []content.Operand) {
 	p := &in.rp
 	if in.ruleOps++; in.ruleSegs > maxRuleSegs || in.ruleOps > maxRuleOps {
 		in.followPaths = false
 		p.reset()
-		return true
+		return
 	}
 	if p.skip {
 		switch op {
 		case "m", "l", "h", "c", "v", "y":
-			return true // the rest of a path that is not looked at
+			return // the rest of a path that is not looked at
 		}
 	}
 	switch op {
@@ -150,10 +150,7 @@ func (in *interp) pathOperator(scan *content.Scanner, op string, args []content.
 		if a := last(args, 1); a != nil {
 			in.gs.lineWidth = max(finite(rawNumber(scan.Raw(a[0]))), 0)
 		}
-	default:
-		return false
 	}
-	return true
 }
 
 // lineTo adds a straight segment from the current point. Only one that

@@ -14,7 +14,7 @@ import (
 // counted again.
 func TestWarnKeepsAndCounts(t *testing.T) {
 	var want []gofastcore.Warning
-	for round := 0; round < 20; round++ {
+	for round := range 20 {
 		f := &File{core: &core{}}
 		r := rand.New(rand.NewPCG(uint64(round), 1))
 		msgs := make([]string, 30)
@@ -43,7 +43,7 @@ func TestWarnKeepsAndCounts(t *testing.T) {
 	if len(want) != 1+maxPerCode+1 || want[0].Code != "input.repaired" {
 		t.Fatalf("%d warnings: %v", len(want), want)
 	}
-	for i := 0; i < maxPerCode; i++ {
+	for i := range maxPerCode {
 		if w := want[1+i]; w.Message != fmt.Sprintf("object %03d: damaged", i) {
 			t.Errorf("kept %d: %q", i, w.Message)
 		}

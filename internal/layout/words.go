@@ -84,7 +84,7 @@ func untagged(name string) string {
 	if len(name) <= 7 || name[6] != '+' {
 		return name
 	}
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		if name[i] < 'A' || name[i] > 'Z' {
 			return name
 		}
@@ -143,7 +143,7 @@ func (b *builder) atoms(dst []atom, ln *line) []atom {
 			}
 		}
 		cur := atom{x0: p.sx, y0: p.sy, style: style}
-		for i := 0; i < len(t); i++ {
+		for i := range t {
 			if !isLineSpace(t[i]) {
 				cur.n++
 				continue

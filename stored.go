@@ -1181,15 +1181,15 @@ func packetProperties(src string, cutf cutFunc, note xmlNote) (out []property) {
 }
 
 func local(name string) string {
-	if i := strings.IndexByte(name, ':'); i >= 0 {
-		return name[i+1:]
+	if _, after, ok := strings.Cut(name, ":"); ok {
+		return after
 	}
 	return name
 }
 
 func prefix(name string) string {
-	if i := strings.IndexByte(name, ':'); i >= 0 {
-		return name[:i]
+	if before, _, ok := strings.Cut(name, ":"); ok {
+		return before
 	}
 	return ""
 }

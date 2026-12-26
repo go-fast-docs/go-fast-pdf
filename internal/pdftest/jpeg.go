@@ -25,7 +25,9 @@ type JPEG struct {
 }
 
 // Adobe returns what JPEG.Adobe takes.
-func Adobe(transform byte) *byte { return &transform }
+//
+//go:fix inline
+func Adobe(transform byte) *byte { return new(transform) }
 
 // Bytes returns the JPEG.
 func (j JPEG) Bytes() []byte {

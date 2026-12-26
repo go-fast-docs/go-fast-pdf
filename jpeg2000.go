@@ -235,7 +235,7 @@ func jpxPicture(f *file.File, fr *function.Reader, src imageSrc, kind imageKind,
 			divide(s.data, alpha, n)
 		}
 		if alpha != nil {
-			rastered, _, err = raster(dec, &s, &cs, false, alpha, t, work, stop)
+			rastered, err = raster(dec, &s, &cs, false, alpha, t, work, stop)
 		} else {
 			rastered, err = drawn(layer, dec, &s, &cs, stencil, &m, ow, oh, t, work, stop)
 		}

@@ -43,7 +43,7 @@ func TestToUnicodeStreamNotReadWholeIsSaid(t *testing.T) {
 	// The alphabet backwards: A shows Z, B shows Y.
 	var cm bytes.Buffer
 	cm.WriteString("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange <00> <FF> endcodespacerange\n26 beginbfchar\n")
-	for i := 0; i < 26; i++ {
+	for i := range 26 {
 		fmt.Fprintf(&cm, "<%02X> <%04X>\n", 0x41+i, 'Z'-i)
 	}
 	cm.WriteString("endbfchar\nendcmap\n")

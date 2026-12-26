@@ -126,7 +126,7 @@ func TestMarkers(t *testing.T) {
 		{"1.", "1.", "", false, false},
 	} {
 		var m Markers
-		for _, s := range strings.Fields(c.on) {
+		for s := range strings.FieldsSeq(c.on) {
 			m.Add(s)
 		}
 		if counts, item := m.Counts(c.marker), m.Item(c.marker, c.rest); counts != c.counts || item != c.item {

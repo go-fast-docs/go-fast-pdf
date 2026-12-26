@@ -13,7 +13,7 @@ func fanProgram(tops, levels, fan int) []byte {
 	glyphs := [][]byte{nil}
 	comp := func(target int) []byte {
 		g := u16s(0xFFFF, 0, 0, 0, 0)
-		for k := 0; k < fan; k++ {
+		for k := range fan {
 			flags := 0x0001 | 0x0002
 			if k < fan-1 {
 				flags |= 0x0020
@@ -22,7 +22,7 @@ func fanProgram(tops, levels, fan int) []byte {
 		}
 		return g
 	}
-	for i := 0; i < tops; i++ {
+	for range tops {
 		glyphs = append(glyphs, comp(tops+1))
 	}
 	for l := 2; l <= levels; l++ {
@@ -154,7 +154,7 @@ func TestGlyphHashesAreWhatTheyWere(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	simple := [][]byte{nil, triangleLong, triangleShort, triangleOther, triangleLong[:13]}
 	nonzero, zero := 0, 0
-	for round := 0; round < 400; round++ {
+	for round := range 400 {
 		n := 2 + rng.Intn(40)
 		glyphs := make([][]byte, n)
 		for i := range glyphs {
@@ -164,7 +164,7 @@ func TestGlyphHashesAreWhatTheyWere(t *testing.T) {
 			}
 			g := u16s(0xFFFF, 0, 0, 0, 0)
 			parts := 1 + rng.Intn(3)
-			for k := 0; k < parts; k++ {
+			for k := range parts {
 				flags := 0x0001 | 0x0002
 				if k < parts-1 {
 					flags |= 0x0020
@@ -203,7 +203,7 @@ func TestGlyphHashesAreWhatTheyWere(t *testing.T) {
 		down, _ := newGlyfTables(sfntTables(p))
 		any, _ := newGlyfTables(sfntTables(p))
 		order := rng.Perm(n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if got[i] != want[i] {
 				t.Fatalf("round %d, glyph %d of %d: %x, was %x", round, i, n, got[i], want[i])
 			}
@@ -224,7 +224,7 @@ func TestGlyphHashesAreWhatTheyWere(t *testing.T) {
 // down to the last, which is end: glyph 0 is the top of the chain.
 func chainProgram(n int, end []byte) []byte {
 	glyphs := make([][]byte, 0, n+1)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		glyphs = append(glyphs, append(u16s(0xFFFF, 0, 0, 0, 0), u16s(0x0001|0x0002, i+1, 0, 0)...))
 	}
 	return glyfProgram(append(glyphs, end), true)

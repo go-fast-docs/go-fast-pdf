@@ -333,7 +333,7 @@ func (r *reader) peek(n int) uint32 {
 	var v uint32
 	i, shift := int(r.pos/8), uint(r.pos%8)
 	// Four bytes from where the bits start hold any n up to 25.
-	for k := 0; k < 4; k++ {
+	for k := range 4 {
 		v <<= 8
 		if i+k < len(r.data) {
 			v |= uint32(r.data[i+k])

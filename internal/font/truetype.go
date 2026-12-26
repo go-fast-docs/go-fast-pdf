@@ -353,7 +353,7 @@ func eachMapping(sub []byte, fn func(code, gid int)) {
 		if !ok1 || !ok2 {
 			return
 		}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if g, ok := u16(10 + 2*i); ok {
 				fn(first+i, g)
 			}

@@ -54,11 +54,11 @@ func gridsBefore(m *Marks, cellRow []int32) (looked int) {
 // span rows and columns, tables without cells among them.
 func TestCellsOfFragmentsArePlacedInOnePass(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
-	for round := 0; round < 300; round++ {
+	for round := range 300 {
 		var cells []Cell
 		var cellRow []int32
 		tables := 1 + rng.Intn(12)
-		for tb := 0; tb < tables; tb++ {
+		for tb := range tables {
 			if rng.Intn(4) == 0 {
 				continue // a table with no cell
 			}

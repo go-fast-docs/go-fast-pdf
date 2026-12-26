@@ -101,7 +101,7 @@ func noteMark(text string) (end, at int) {
 		end++
 	}
 	if end == 0 {
-		for n := 0; n < 3; n++ {
+		for range 3 {
 			r, size := utf8.DecodeRuneInString(text[end:])
 			if size == 0 || !strings.ContainsRune(noteSigns, r) {
 				break

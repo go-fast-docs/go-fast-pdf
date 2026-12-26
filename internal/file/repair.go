@@ -711,14 +711,14 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 		}
 	}
 	if values[0].IsNull() {
-		for i := len(objects) - 1; i >= 0; i-- {
+		for i, o := range slices.Backward(objects) {
 			if err := f.stopped(i); err != nil {
 				return syntax.Value{}, err
 			}
 			if f.spent() {
 				break
 			}
-			o := objects[i]
+
 			if !f.mentions(o.off, nextOff(objects, i), "/Catalog") {
 				continue
 			}
@@ -732,14 +732,14 @@ func (f *File) recoverTrailer(objects []found) (syntax.Value, error) {
 		// No trailer says the file is encrypted. If it holds an
 		// encryption dictionary all the same, it is: reading it as if
 		// it were not would pass ciphertext on as text.
-		for i := len(objects) - 1; i >= 0; i-- {
+		for i, o := range slices.Backward(objects) {
 			if err := f.stopped(i); err != nil {
 				return syntax.Value{}, err
 			}
 			if f.spent() {
 				break
 			}
-			o := objects[i]
+
 			if !f.mentions(o.off, nextOff(objects, i), "/Standard") {
 				continue
 			}

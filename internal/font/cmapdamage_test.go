@@ -213,7 +213,7 @@ func TestUTF8CMaps(t *testing.T) {
 		twin := predefinedCMap(strings.Replace(name, "UTF8", "UTF16", 1))
 		for _, r := range []rune{'A', 'é', '日', '中', '한', '😀'} {
 			b := []byte(string(r))
-			code, _ := codeValue(b)
+			code := codeValue(b)
 			c16, n16 := utf16Code(code, len(b))
 			want, wantOK := twin.cidOf(c16, n16)
 			if got, ok := m.cidOf(code, len(b)); got != want || ok != wantOK {
@@ -335,7 +335,7 @@ func TestCIDWidthsAnyOrder(t *testing.T) {
 		}
 		dict, extra := type0("/Identity-H", "/DW 50 /W ["+sb.String()+"]", "")
 		f := load(t, dict, extra...)
-		for cid := uint32(0); cid < 100; cid++ {
+		for cid := range uint32(100) {
 			want, best := float32(0.05), -1
 			for i, it := range items {
 				if cid < it.first || cid > it.last {

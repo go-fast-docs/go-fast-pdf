@@ -28,6 +28,7 @@
 package layout
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -485,8 +486,8 @@ func Build(page Page, c *extract.Content, opts Options) Result {
 			res.Lines[i].Block = at[res.Lines[i].Block]
 		}
 		styles := res.Styles[:len(res.Blocks)]
-		for k := len(at) - 1; k >= 0; k-- {
-			styles[at[k]] = res.Styles[k]
+		for k, a := range slices.Backward(at) {
+			styles[a] = res.Styles[k]
 		}
 		for k, img := range res.Images {
 			if img >= 0 {

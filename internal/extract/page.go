@@ -370,8 +370,6 @@ type marked struct {
 	pagination bool
 }
 
-// interp holds the state of one page's interpretation. Its buffers are
-// reused from page to page through a pool.
 // ExternalStream is a stream through which a page draws from outside the
 // file: its object number (0 for one that is no object of its own), and
 // whether it is a reference XObject, a page of another document, rather
@@ -381,6 +379,8 @@ type ExternalStream struct {
 	Ref bool
 }
 
+// interp holds the state of one page's interpretation. Its buffers are
+// reused from page to page through a pool.
 type interp struct {
 	// What fills with a tiling pattern (pattern.go): the box of the path
 	// being built while a pattern is the colour of a fill, the box an
@@ -1549,13 +1549,11 @@ func (in *interp) advance(tx, ty float64) {
 
 // decodeName returns a name operand with its #xx escapes resolved.
 func (in *interp) decodeName(raw []byte) []byte {
-	for _, c := range raw {
-		if c == '#' {
-			p := syntax.NewParser(append(append(in.name[:0], '/'), raw...), 0, 0)
-			v, _ := p.Object()
-			in.name = append(in.name[:0], v.Data...)
-			return in.name
-		}
+	if slices.Contains(raw, '#') {
+		p := syntax.NewParser(append(append(in.name[:0], '/'), raw...), 0, 0)
+		v, _ := p.Object()
+		in.name = append(in.name[:0], v.Data...)
+		return in.name
 	}
 	return raw
 }
@@ -2003,10 +2001,8 @@ func (in *interp) drawForm(xobj syntax.Value) {
 		in.cut(boundForms, 1, 0)
 		return
 	}
-	for _, open := range in.formActive {
-		if open == xobj.Obj {
-			return // the form draws itself
-		}
+	if slices.Contains(in.formActive, xobj.Obj) {
+		return // the form draws itself
 	}
 	in.formCalls++
 	in.formActive = append(in.formActive, xobj.Obj)

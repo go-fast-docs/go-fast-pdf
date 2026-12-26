@@ -74,10 +74,8 @@ func (b *builder) eachBand(rows []trow, yield func(ruleBand) bool) {
 	// and has its text, or it was found to be none (ruledTable).
 	inGrid := func(h arule) bool {
 		for _, g := range b.grids {
-			for _, x := range g.hs {
-				if x == h {
-					return true
-				}
+			if slices.Contains(g.hs, h) {
+				return true
 			}
 		}
 		return false
@@ -245,7 +243,7 @@ func (b *builder) slabsAreRows(rows []trow, ends []int, g []gutter) bool {
 		// the other from the top of the slab.
 		same, fromTop := true, true
 		pairs, running := 0, 0
-		for c := 0; c < cols; c++ {
+		for c := range cols {
 			n, last, lastText := 0, -1, ""
 			for i, r := range slab {
 				text := ""
