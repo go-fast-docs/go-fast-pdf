@@ -18,7 +18,7 @@ import (
 // several, by the iterator and by Extract.
 func TestWorkersKeepNothingAfter(t *testing.T) {
 	var pages []pdftest.PageSpec
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		pages = append(pages, pdftest.PageSpec{Content: "BT /F1 12 Tf 72 700 Td [(page) -200 (text)] TJ ET"})
 	}
 	plain := pdftest.Doc(pdftest.DocOptions{}, pages...).Bytes()

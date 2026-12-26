@@ -126,7 +126,7 @@ func newStructure(f *file.File, catalog syntax.Value) *structure {
 // role returns the standard type of a structure type, through the role
 // map.
 func (s *structure) role(t string) string {
-	for hops := 0; hops < 8; hops++ {
+	for range 8 {
 		if standardType(t) {
 			return t
 		}
@@ -371,7 +371,7 @@ func (w *walker) reach(ref syntax.Value, depth int) reach {
 func (w *walker) firstID(ref syntax.Value, mcid int, page int64) (id string, controls int64) {
 	f := w.s.f
 	var child int64 // the element below, 0 at the content
-	for hops := 0; hops < maxStructHops; hops++ {
+	for range maxStructHops {
 		el := f.Resolve(ref)
 		if !el.IsDict() || f.Resolve(el.Get("Type")).IsName("StructTreeRoot") || !w.begins(el, child, mcid, page) {
 			return "", 0
@@ -439,7 +439,7 @@ func (s *structure) linkAnnots(el syntax.Value) []int64 {
 		return nil
 	}
 	f := s.f
-	for hops := 0; hops < maxStructHops; hops++ {
+	for range maxStructHops {
 		e := f.Resolve(el)
 		if !e.IsDict() || f.Resolve(e.Get("Type")).IsName("StructTreeRoot") {
 			return nil

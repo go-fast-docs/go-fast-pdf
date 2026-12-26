@@ -267,7 +267,7 @@ func glyphText(name string, dingbats bool) (text string, ok bool) {
 		return component(name, dingbats)
 	}
 	var sb strings.Builder
-	for _, part := range strings.Split(name, "_") {
+	for part := range strings.SplitSeq(name, "_") {
 		t, ok := component(part, dingbats)
 		if !ok {
 			return "", false

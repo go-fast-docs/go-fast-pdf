@@ -290,9 +290,7 @@ func TestHexCutKeepsNothingOfAnotherDocumentConcurrent(t *testing.T) {
 	runtime.GC()
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for g := range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range rounds {
 				if g%2 == 0 {
 					if _, err := gofastpdf.Extract(context.Background(), bytes.NewReader(ordinary), int64(len(ordinary)), &gofastcore.Options{Workers: 1}); err != nil {
@@ -315,7 +313,7 @@ func TestHexCutKeepsNothingOfAnotherDocumentConcurrent(t *testing.T) {
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if leaks != 0 || wrong != 0 || failed != 0 {
@@ -413,9 +411,7 @@ func heapWatchdog(t *testing.T, most uint64) (stop func()) {
 	base := m.HeapInuse
 	done := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		var m runtime.MemStats
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
@@ -431,7 +427,7 @@ func heapWatchdog(t *testing.T, most uint64) (stop func()) {
 				os.Exit(3)
 			}
 		}
-	}()
+	})
 	return func() { close(done); wg.Wait() }
 }
 

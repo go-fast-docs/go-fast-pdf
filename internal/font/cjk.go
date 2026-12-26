@@ -64,7 +64,7 @@ var cjkIndex = func() map[string]*cjkEntry {
 	}
 	entries := make([]*cjkEntry, 0, n)
 	names := make([]string, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		name, ok1 := str()
 		collection, ok2 := str()
 		if !ok1 || !ok2 || p+8 > len(d) {

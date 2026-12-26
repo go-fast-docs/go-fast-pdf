@@ -20,7 +20,7 @@ func TestTablesOfContents(t *testing.T) {
 				t.Fatal(err)
 			}
 			var want []string
-			for _, s := range strings.Split(strings.TrimSpace(strings.ReplaceAll(string(src), "\r\n", "\n")), "\n") {
+			for s := range strings.SplitSeq(strings.TrimSpace(strings.ReplaceAll(string(src), "\r\n", "\n")), "\n") {
 				if s != "" {
 					want = append(want, s)
 				}

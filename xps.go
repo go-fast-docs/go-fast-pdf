@@ -39,7 +39,7 @@ import (
 // fonts. The package itself, its XML and the limits on what it may
 // decompress to are go-fast-core's (opc, xmlscan).
 
-// WarnFontUnreadable: text of a page of an XPS document is set in a
+// WarnFontUnreadable says that text of a page of an XPS document is set in a
 // font that the package does not have or that cannot be read. The text
 // is what the page says it is; it is placed by the advances the page
 // states, and by half the font size for a glyph without one.

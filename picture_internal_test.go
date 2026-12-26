@@ -149,7 +149,7 @@ func TestJPEGCost(t *testing.T) {
 		j    pdftest.JPEG
 	}{
 		{"CMYK", "/ColorSpace /DeviceCMYK", pdftest.JPEG{Components: 4}},
-		{"YCCK", "/ColorSpace /DeviceCMYK", pdftest.JPEG{Components: 4, Adobe: pdftest.Adobe(2)}},
+		{"YCCK", "/ColorSpace /DeviceCMYK", pdftest.JPEG{Components: 4, Adobe: new(byte(2))}},
 		{"progressive CMYK", "/ColorSpace /DeviceCMYK", pdftest.JPEG{Components: 4, Progressive: true, Scans: 3}},
 		{"RGB turned round", "/ColorSpace /DeviceRGB /Decode [1 0 1 0 1 0]", pdftest.JPEG{Components: 3}},
 		{"progressive RGB turned round", "/ColorSpace /DeviceRGB /Decode [1 0 1 0 1 0]", pdftest.JPEG{Components: 3, Progressive: true, Scans: 20}},
@@ -276,8 +276,8 @@ func TestPicturesCancelled(t *testing.T) {
 // was room for.
 func FuzzJPEGPicture(f *testing.F) {
 	for i, j := range []pdftest.JPEG{
-		{Components: 1}, {Components: 3, JFIF: true}, {Components: 3, IDs: "RGB"}, {Components: 4}, {Components: 4, Adobe: pdftest.Adobe(2)},
-		{Components: 3, Progressive: true, Scans: 2}, {Components: 2}, {Components: 3, NoEnd: true, Adobe: pdftest.Adobe(0)},
+		{Components: 1}, {Components: 3, JFIF: true}, {Components: 3, IDs: "RGB"}, {Components: 4}, {Components: 4, Adobe: new(byte(2))},
+		{Components: 3, Progressive: true, Scans: 2}, {Components: 2}, {Components: 3, NoEnd: true, Adobe: new(byte(0))},
 	} {
 		j.Width, j.Height = 20, 12
 		data := flatJPEG(j)

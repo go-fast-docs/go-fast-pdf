@@ -113,12 +113,12 @@ func (d *decoder) halftone(data []byte, info *regionInfo, refs *references) (*bi
 		if skip, err = d.newBitmap(gridW, gridH); err != nil {
 			return nil, err
 		}
-		for n := int64(0); n < gridH; n++ {
+		for n := range gridH {
 			if err := d.work(2*gridW + 16); err != nil {
 				return nil, err
 			}
 			row := skip.row(int(n))
-			for m := int64(0); m < gridW; m++ {
+			for m := range gridW {
 				if outside(place(m, n)) {
 					row[m/8] |= 0x80 >> (m % 8)
 				}
@@ -173,11 +173,11 @@ func (d *decoder) halftone(data []byte, info *regionInfo, refs *references) (*bi
 		}
 	}
 	wrong := 0
-	for n := int64(0); n < gridH; n++ {
+	for n := range gridH {
 		if err := d.work(gridW*int64(len(planes)+2) + 16); err != nil {
 			return dst, err
 		}
-		for m := int64(0); m < gridW; m++ {
+		for m := range gridW {
 			x, y := place(m, n)
 			if outside(x, y) {
 				continue

@@ -437,7 +437,7 @@ func TestAlignedTableOfNothing(t *testing.T) {
 	const fonts = "/F3 << /Type /Font /Subtype /Type1 /BaseFont /Courier /ToUnicode 1 0 R >>"
 	t.Run("a table of nothing", func(t *testing.T) {
 		var sb strings.Builder
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			for _, x := range []int{72, 200, 300} {
 				sb.WriteString(blank(x, 680-14*i))
 			}
@@ -535,7 +535,7 @@ func TestAlignedTableManyRows(t *testing.T) {
 	page := func(p int) synthPage {
 		var sb strings.Builder
 		sb.WriteString("BT /F1 10 Tf\n")
-		for i := 0; i < n; i++ {
+		for i := range n {
 			cells := []string{fmt.Sprintf("Item %d-%d", p, i), fmt.Sprintf("%d.5", i%97), fmt.Sprint(i % 1000)}
 			for k, c := range cells {
 				fmt.Fprintf(&sb, "1 0 0 1 %d %d Tm (%s) Tj\n", 72+k*110, 72+(n-i)*12, c)

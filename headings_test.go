@@ -69,7 +69,7 @@ func TestHeadingsByType(t *testing.T) {
 
 	t.Run("not on a map", func(t *testing.T) {
 		var labels strings.Builder
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			// Scattered, each at a height of its own.
 			labels.WriteString(set("F1", 16, 72+(i%3)*170, 720-i*45, fmt.Sprintf("Lake Number %c", 'A'+i)))
 		}

@@ -141,7 +141,7 @@ func TestTextLimitCutsThePartThatReachesIt(t *testing.T) {
 func TestTextLimitAndTheOutline(t *testing.T) {
 	const n, titleBytes = 1000, 1000
 	objects := []string{fmt.Sprintf("<< /Type /Outlines /First 2 0 R /Last %d 0 R >>", n+1)}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		next := ""
 		if i < n-1 {
 			next = fmt.Sprintf("/Next %d 0 R", i+3)
@@ -388,7 +388,7 @@ func TestDecodeLimitIsSharedWithAttachedFiles(t *testing.T) {
 		// The document this one is embedded in has 200 bytes left to
 		// decode. A page of 1,000 lines decodes to more.
 		var lines []string
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			lines = append(lines, fmt.Sprintf("line %d", i))
 		}
 		pages := pdftest.Doc(pdftest.DocOptions{Compress: true}, pdftest.PageSpec{Content: pdftest.TextPage(lines...)}, pdftest.PageSpec{Content: pdftest.TextPage(lines...)}).Bytes()

@@ -84,7 +84,7 @@ func mqState(i, mps uint8) uint64 {
 
 func init() {
 	for i, s := range mqStates {
-		for mps := uint8(0); mps < 2; mps++ {
+		for mps := range uint8(2) {
 			mqNext[i<<1|int(mps)] = [2]uint64{mqState(s.nmps, mps), mqState(s.nlps, mps^s.swtch)}
 		}
 	}

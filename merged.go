@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	gofastcore "github.com/go-fast-docs/go-fast-core"
@@ -332,9 +333,10 @@ func (st *state) mergeLayers(out *pageOut, plans []*layerPlan) {
 			continue
 		}
 		paper := p.parts[0].img
-		id := paper.ID
+		var id strings.Builder
+		id.WriteString(paper.ID)
 		for i := range p.parts[1:] {
-			id += "+" + p.parts[i+1].img.ID
+			id.WriteString("+" + p.parts[i+1].img.ID)
 		}
 		if wantData {
 			st.pictures.layers -= counts
@@ -367,7 +369,7 @@ func (st *state) mergeLayers(out *pageOut, plans []*layerPlan) {
 			}
 			st.making.let()
 		}
-		paper.ID, paper.Width, paper.Height, paper.MIME = id, w, h, mime
+		paper.ID, paper.Width, paper.Height, paper.MIME = id.String(), w, h, mime
 		setAttr(&out.part.Blocks[p.parts[0].block], gofastcore.AttrLayers, strconv.Itoa(len(p.parts)))
 		if drop == nil {
 			drop = map[int32]bool{}
@@ -675,7 +677,7 @@ func layerOver(pix []byte, w, h, each int, r image.Rectangle, img image.Image, s
 				if v == 0 {
 					continue
 				}
-				for bit := 0; bit < 8; bit++ {
+				for bit := range 8 {
 					if x := r.Min.X + i<<3 + bit; v>>(7-bit)&1 != 0 && x >= x0 && x < x1 {
 						set(row, x, x+1, fill[0], fill[1], fill[2])
 					}

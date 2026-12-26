@@ -258,7 +258,7 @@ func tiffSize(data []byte) (width, height int) {
 		return 0, 0
 	}
 	n := int(order.Uint16(data[off:]))
-	for i := 0; i < n; i++ {
+	for i := range n {
 		e := off + 2 + 12*i
 		if e+12 > len(data) {
 			break

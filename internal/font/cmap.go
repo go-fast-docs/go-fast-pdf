@@ -444,15 +444,15 @@ func (s *codespace) next(b []byte) (code uint32, n int) {
 
 // --- parsing ---
 
-func codeValue(b []byte) (uint32, bool) {
+func codeValue(b []byte) uint32 {
 	if len(b) < 1 || len(b) > 4 {
-		return 0, false
+		return 0
 	}
 	var v uint32
 	for _, c := range b {
 		v = v<<8 | uint32(c)
 	}
-	return v, true
+	return v
 }
 
 // decodeUTF16BE appends the UTF-8 form of UTF-16BE text; whole is false
@@ -512,8 +512,8 @@ func parseCMap(data []byte) *cmap {
 		if !isCode(first) || !isCode(last) {
 			return 0, 0, 0, false
 		}
-		lo, _ = codeValue(first.Data)
-		hi, _ = codeValue(last.Data)
+		lo = codeValue(first.Data)
+		hi = codeValue(last.Data)
 		if hi < lo {
 			return 0, 0, 0, false
 		}
@@ -607,7 +607,7 @@ func parseCMap(data []byte) *cmap {
 					c.damage.unread++
 					return
 				}
-				code, _ := codeValue(it[0].Data)
+				code := codeValue(it[0].Data)
 				if t, ok := text(it[1]); ok {
 					c.addText(code, code, len(it[0].Data), t, kindText)
 				} else {
@@ -654,7 +654,7 @@ func parseCMap(data []byte) *cmap {
 		case "begincidchar":
 			ok = section("endcidchar", 2, func(it []syntax.Value) {
 				if cid, isInt := it[1].Integer(); isCode(it[0]) && isInt && cid >= 0 && cid <= 0xFFFFFF {
-					code, _ := codeValue(it[0].Data)
+					code := codeValue(it[0].Data)
 					c.add(entry{lo: code, hi: code, n: uint8(len(it[0].Data)), kind: kindCID, val: uint32(cid)})
 				} else {
 					c.damage.unread++

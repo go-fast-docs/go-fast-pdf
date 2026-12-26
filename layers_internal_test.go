@@ -74,7 +74,7 @@ func TestMakingStopped(t *testing.T) {
 		for _, bpc := range []int{8, 16} {
 			s := samples{data: make([]byte, w*h*cs.n*bpc/8), width: w, height: h, bpc: bpc, n: cs.n}
 			for _, alpha := range [][]byte{nil, make([]byte, w*h)} {
-				if img, _, err := raster(dec, &s, &cs, false, alpha, 0, nil, &stop); !errors.Is(err, errStopped) {
+				if img, err := raster(dec, &s, &cs, false, alpha, 0, nil, &stop); !errors.Is(err, errStopped) {
 					t.Errorf("%d components of %d bits: %v, %v", cs.n, bpc, img != nil, err)
 				}
 			}
@@ -201,7 +201,7 @@ func TestTurnedFile(t *testing.T) {
 		}
 	}
 	// A flat colour of four inks, as a PDF and as a file.
-	cmyk := pdftest.JPEG{Width: 40, Height: 24, Components: 4, Adobe: pdftest.Adobe(0), At: func(x, y int) [4]uint8 { return [4]uint8{0, 180, 180, 255} }}.Bytes()
+	cmyk := pdftest.JPEG{Width: 40, Height: 24, Components: 4, Adobe: new(byte(0)), At: func(x, y int) [4]uint8 { return [4]uint8{0, 180, 180, 255} }}.Bytes()
 	f, src := jpegFile(t, "/ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0] /Width 40 /Height 24", withSegments(cmyk, []byte(profileSegment)))
 	work, room := maxFunctionWork, int64(1<<30)
 	pdf, err := madeNow(readJPEG(f, function.NewReader(f), src, corepicture.Up, upTo(1<<26), &room, &work))

@@ -69,7 +69,7 @@ func findBefore(c *cmap, outer []int32, code uint32, n int, steps ...*int) *entr
 func TestRangesInsideOthersAreFoundAsBefore(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	nestedMaps, found, missed := 0, 0, 0
-	for round := 0; round < 600; round++ {
+	for round := range 600 {
 		c := &cmap{}
 		// A small stretch of codes makes the ranges meet.
 		span := uint32(8 << rng.Intn(6))
@@ -253,7 +253,7 @@ func TestAppendUntilIsAppend(t *testing.T) {
 			t.Fatalf("the loop of %s is not found", fn)
 		}
 		var b strings.Builder
-		for _, line := range strings.Split(body[:at+len(last)], "\n") {
+		for line := range strings.SplitSeq(body[:at+len(last)], "\n") {
 			b.WriteString(strings.TrimSpace(line))
 			b.WriteByte('\n')
 		}
@@ -265,7 +265,7 @@ func TestAppendUntilIsAppend(t *testing.T) {
 
 	rng := rand.New(rand.NewSource(11))
 	var stop atomic.Bool
-	for round := 0; round < 60; round++ {
+	for round := range 60 {
 		// Ranges of two-byte codes, some inside others, with text for
 		// some codes and CIDs for some.
 		var b strings.Builder

@@ -122,9 +122,7 @@ func readAll(paths []string, workers, parallel int) (pages, failed int) {
 	next := make(chan string)
 	var wg sync.WaitGroup
 	for range parallel {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for path := range next {
 				n, ok := readOne(path, workers)
 				mu.Lock()
@@ -134,7 +132,7 @@ func readAll(paths []string, workers, parallel int) (pages, failed int) {
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	for _, p := range paths {
 		next <- p
@@ -320,9 +318,9 @@ func batchChild(set [][2]string, name string, args ...string) batchResult {
 // parseSettings reads "GOGC=100;GOGC=off GOMEMLIMIT=1GiB".
 func parseSettings(s string) ([][][2]string, error) {
 	var out [][][2]string
-	for _, one := range strings.Split(s, ";") {
+	for one := range strings.SplitSeq(s, ";") {
 		var set [][2]string
-		for _, kv := range strings.Fields(one) {
+		for kv := range strings.FieldsSeq(one) {
 			k, v, ok := strings.Cut(kv, "=")
 			if !ok || (k != "GOGC" && k != "GOMEMLIMIT") || v == "" {
 				return nil, fmt.Errorf("-gc-settings: %q is not GOGC=value or GOMEMLIMIT=value", kv)

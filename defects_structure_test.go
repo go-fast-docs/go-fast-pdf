@@ -380,7 +380,7 @@ func benchPages(n int) []byte {
 
 func TestP1AllocationsPerPage(t *testing.T) {
 	// The budget is one fifth of the 975 allocations per page measured for
-	// v0.1.1, the Phase 1 target.
+	// v0.1.1.
 	const pages, budget = 50, 200
 	path := pdftest.TempFile(t, benchPages(pages))
 	pdftest.Defect(t, "P1", func() error {

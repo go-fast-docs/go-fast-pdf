@@ -77,7 +77,7 @@ func TestCFFEncoding(t *testing.T) {
 	})
 	t.Run("damaged", func(t *testing.T) {
 		data := cffProgram(sids, []byte{0, 3, 0x30, 0x31, 0x32})
-		for n := 0; n < len(data); n++ {
+		for n := range data {
 			cffEncoding(data[:n]) // no panic
 		}
 		if _, _, ok := cffEncoding([]byte{1, 0, 4, 4, 0xFF, 0xFF}); ok {
@@ -230,7 +230,7 @@ func TestLookupGlyph(t *testing.T) {
 	if len(want) == 0 {
 		t.Fatal("no mappings")
 	}
-	for c := 0; c < 0x10000; c++ {
+	for c := range 0x10000 {
 		if got := lookupGlyph(sub, c); got != want[c] {
 			t.Errorf("U+%04X: glyph %d, want %d", c, got, want[c])
 		}

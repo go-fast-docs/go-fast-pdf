@@ -184,7 +184,7 @@ endbfrange
 	t.Run("more entries than are kept", func(t *testing.T) {
 		var sb strings.Builder
 		sb.WriteString("beginbfchar\n")
-		for i := 0; i < maxEntries+10; i++ {
+		for i := range maxEntries + 10 {
 			fmt.Fprintf(&sb, "<%06X> <0041>\n", i)
 		}
 		sb.WriteString("endbfchar")

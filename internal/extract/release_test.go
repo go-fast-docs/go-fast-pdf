@@ -33,7 +33,7 @@ func TestPoolKeepsNothingOfTheDocument(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i := 0; i < 4; i++ { // the same interpreter, most likely, each time
+		for range 4 { // the same interpreter, most likely, each time
 			if res := Page(f, &f.Pages()[0], Options{Runs: true, Words: true}); len(res.Runs) == 0 {
 				t.Fatal("no text")
 			}

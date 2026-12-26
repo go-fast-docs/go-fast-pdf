@@ -55,7 +55,7 @@ func heavyDoc(shape string, elems int) []byte {
 	for p := range 2 {
 		var content, res strings.Builder
 		res.WriteString("/XObject << ")
-		for i := 0; i < perPage; i++ {
+		for i := range perPage {
 			n := p*perPage + i
 			fmt.Fprintf(&res, "/Im%d %d 0 R ", i, img[n])
 			fmt.Fprintf(&content, "q 10 0 0 10 %d 400 cm /Im%d Do Q\n", 20+i*20, i)

@@ -606,7 +606,7 @@ func (b *builder) makeTable(rows []trow, g []gutter, split, banded bool) (blk, i
 		filled += n
 	}
 	lined, columns := 0, 0
-	for k := 0; k < cols; k++ {
+	for k := range cols {
 		var lo, hi [3]float64
 		n, em := 0, 0.0
 		for _, r := range grid {
@@ -744,7 +744,7 @@ func (b *builder) makeTable(rows []trow, g []gutter, split, banded bool) (blk, i
 	// Text that runs on, down a column of words, as the lines of a
 	// paragraph do.
 	pairs, running := 0, 0
-	for k := 0; k < cols; k++ {
+	for k := range cols {
 		n, w := 0, 0
 		for _, r := range grid {
 			if c := &r.cells[k]; c.text != "" {
@@ -907,7 +907,7 @@ func (b *builder) proseColumns(grid []tgrow, cols int) bool {
 	if gutter <= words {
 		return false
 	}
-	for k := 0; k < cols; k++ {
+	for k := range cols {
 		n, w := 0, 0
 		for _, r := range grid {
 			if c := &r.cells[k]; set(c) {
@@ -976,7 +976,7 @@ func (b *builder) sideBySide(texts [][]string, grid []tgrow, cols int) int {
 		return 0
 	}
 	numeric := make([]bool, cols)
-	for k := 0; k < cols; k++ {
+	for k := range cols {
 		digits, chars := 0, 0
 		for _, r := range texts {
 			for _, c := range r[k] {
@@ -1012,7 +1012,7 @@ func (b *builder) sideBySide(texts [][]string, grid []tgrow, cols int) int {
 	last := make([]int, n)
 	header := true
 	for i, r := range texts {
-		for m := 0; m < n; m++ {
+		for m := range n {
 			part := r[m*period : (m+1)*period]
 			if slices.ContainsFunc(part, func(t string) bool { return t != "" }) {
 				last[m] = i
@@ -1160,7 +1160,7 @@ func sameColumns(rows [][]string) bool {
 	}
 	cols := len(rows[0])
 	lo, hi := 0.0, 0.0
-	for k := 0; k < cols; k++ {
+	for k := range cols {
 		n, length, digits, chars := 0, 0, 0, 0
 		for _, r := range rows {
 			if r[k] == "" {
@@ -1196,7 +1196,7 @@ func (b *builder) overPicture(x box) bool {
 	area := (x.x1 - x.x0) * (x.y1 - x.y0)
 	page := b.page.Width * b.page.Height
 	for i := range b.c.Images {
-		_, bb := b.quadBox(b.c.Images[i].Quad)
+		bb := b.quadBox(b.c.Images[i].Quad)
 		if a := (bb.x1 - bb.x0) * (bb.y1 - bb.y0); page > 0 && a > 0.8*page {
 			continue // the ground of the page
 		}

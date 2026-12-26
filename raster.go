@@ -756,12 +756,11 @@ func decodeOf(f *file.File, xobj syntax.Value, n, bpc int, cs *colourSpace, sten
 
 // raster makes an image of samples, in the position t: of the colour
 // space cs, or a stencil mask, its samples decoded by dec (decodeOf),
-// with alpha (nil for none) of one byte a
-// pixel, as the samples are. It returns the image and the bytes it took
-// for its pixels, beside the samples (pixelBytes). The work of a colour
-// space's function is taken from work. It looks at nothing of the file,
-// and ends with errStopped at the next row once stop holds true.
-func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha []byte, t corepicture.Turn, work *int, stop *atomic.Bool) (image.Image, int64, error) {
+// with alpha (nil for none) of one byte a pixel, as the samples are. The
+// work of a colour space's function is taken from work. It looks at
+// nothing of the file, and ends with errStopped at the next row once stop
+// holds true.
+func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha []byte, t corepicture.Turn, work *int, stop *atomic.Bool) (image.Image, error) {
 	w, h := s.width, s.height
 	sw, sh := t.Size(w, h)
 	rect := image.Rect(0, 0, sw, sh)
@@ -798,20 +797,20 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 		if tint == nil && !pixelByPixel {
 			// The samples are the indices: PNG takes their rows as they
 			// are (writeSamplePNG), and no pixels are made.
-			return &sampleImage{s: s, pal: pal, t: t}, 0, nil
+			return &sampleImage{s: s, pal: pal, t: t}, nil
 		}
 		img := image.NewPaletted(rect, pal)
-		for y := 0; y < h; y++ {
+		for y := range h {
 			if stopped(stop) {
-				return nil, 0, errStopped
+				return nil, errStopped
 			}
 			at := first + y*down
-			for x := 0; x < w; x++ {
+			for x := range w {
 				v := s.at(x, y, 0)
 				if tint != nil && !tint.made[v] {
 					col, ok := tint.at(s, x, y)
 					if !ok {
-						return nil, 0, errFunctionWork
+						return nil, errFunctionWork
 					}
 					pal[v] = col
 				}
@@ -819,7 +818,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 				at += right
 			}
 		}
-		return img, int64(len(img.Pix)), nil
+		return img, nil
 	}
 	if alpha == nil && cs.fam == famGray {
 		img := image.NewGray(rect)
@@ -827,9 +826,9 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 		for v := range lut {
 			lut[v] = cs.colour([]float64{tables[0][v]}).R
 		}
-		for y := 0; y < h; y++ {
+		for y := range h {
 			if stopped(stop) {
-				return nil, 0, errStopped
+				return nil, errStopped
 			}
 			at := first + y*down
 			if s.bpc == 8 && !pixelByPixel {
@@ -840,12 +839,12 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 				}
 				continue
 			}
-			for x := 0; x < w; x++ {
+			for x := range w {
 				img.Pix[at] = lut[s.at(x, y, 0)]
 				at += right
 			}
 		}
-		return img, int64(len(img.Pix)), nil
+		return img, nil
 	}
 	img := image.NewNRGBA(rect)
 	comps := make([]float64, s.n)
@@ -857,15 +856,15 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 	}
 	if s.bpc == 8 && !pixelByPixel && !stencil && (cs.fam == famGray || cs.fam == famRGB || cs.fam == famCMYK) {
 		if !deviceRows(img, s, cs.fam, luts, alpha, t, stop) {
-			return nil, 0, errStopped
+			return nil, errStopped
 		}
-		return img, int64(len(img.Pix)), nil
+		return img, nil
 	}
-	for y := 0; y < h; y++ {
+	for y := range h {
 		if stopped(stop) {
-			return nil, 0, errStopped
+			return nil, errStopped
 		}
-		for x := 0; x < w; x++ {
+		for x := range w {
 			at := 4 * (first + y*down + x*right)
 			p := img.Pix[at : at+4]
 			switch {
@@ -886,7 +885,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 			case tint != nil:
 				col, ok := tint.at(s, x, y)
 				if !ok {
-					return nil, 0, errFunctionWork
+					return nil, errFunctionWork
 				}
 				p[0], p[1], p[2] = col.R, col.G, col.B
 			default:
@@ -902,7 +901,7 @@ func raster(dec [][2]float64, s *samples, cs *colourSpace, stencil bool, alpha [
 			}
 		}
 	}
-	return img, int64(len(img.Pix)), nil
+	return img, nil
 }
 
 // sampleTables returns the value of each sample, up to maxv, of each of n

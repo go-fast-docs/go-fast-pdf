@@ -383,11 +383,10 @@ func convertJPEG(f *file.File, fr *function.Reader, src imageSrc, h *jpegHeader,
 		draw:   func(stop *atomic.Bool) (image.Image, error, error) { return draw(true, stop) },
 		run: func(stop *atomic.Bool) (picture, error) {
 			notMade := func(err error) (picture, error) {
-				var bound boundError
 				if errors.Is(err, errStopped) {
 					return picture{}, err
 				}
-				if errors.As(err, &bound) {
+				if _, ok := errors.AsType[boundError](err); ok {
 					raw.limit, err = true, errPictureLimit
 				}
 				raw.stored = notDecoded + err.Error()

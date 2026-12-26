@@ -416,7 +416,7 @@ func TestRealsAsBefore(t *testing.T) {
 	var cases []string
 	for w := 0; w <= 25; w++ {
 		for f := 0; f <= 20; f += 1 + w%3 {
-			for k := 0; k < 40; k++ {
+			for k := range 40 {
 				s := digits(w)
 				if f > 0 || w == 0 {
 					s += "." + digits(f)

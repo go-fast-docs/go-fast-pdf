@@ -56,7 +56,7 @@ func effFileMeta(user, stmF, strF, eff string, sealed bool, own, contentDict str
 	pad := func(pw string) []byte { return append([]byte(pw), effPadding...)[:32] }
 	rc4Rounds := func(key, data []byte) []byte {
 		out := append([]byte(nil), data...)
-		for i := 0; i < 20; i++ {
+		for i := range 20 {
 			round := make([]byte, len(key))
 			for k := range key {
 				round[k] = key[k] ^ byte(i)
@@ -71,7 +71,7 @@ func effFileMeta(user, stmF, strF, eff string, sealed bool, own, contentDict str
 	// /O (Algorithm 3), the file key (Algorithm 2) and /U (Algorithm 5).
 	sum := md5.Sum(pad("the owner"))
 	ownerKey := sum[:]
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		sum = md5.Sum(ownerKey)
 		ownerKey = sum[:]
 	}
@@ -85,7 +85,7 @@ func effFileMeta(user, stmF, strF, eff string, sealed bool, own, contentDict str
 		h.Write([]byte{0xFF, 0xFF, 0xFF, 0xFF}) // Algorithm 2, step f
 	}
 	key := h.Sum(nil)
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		sum = md5.Sum(key[:16])
 		key = sum[:]
 	}

@@ -519,7 +519,7 @@ func TestTextPrintedTwice(t *testing.T) {
 				// top of each other are divided is not the point.
 				all := strings.Join(got, " ")
 				for _, w := range tc.want {
-					for _, word := range strings.Fields(w) {
+					for word := range strings.FieldsSeq(w) {
 						if !strings.Contains(all, word) {
 							t.Errorf("%q is missing from %q", word, got)
 						}

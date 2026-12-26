@@ -23,28 +23,28 @@ func TestLayoutCost(t *testing.T) {
 	const n = 120000
 	pages := map[string]func(sb *strings.Builder){
 		"everything at one point": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "1 0 0 1 100 500 Tm (w%d) Tj\n", i%977)
 			}
 		},
 		"the same word at one point": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for range n {
 				sb.WriteString("1 0 0 1 100 500 Tm (same) Tj\n")
 			}
 		},
 		"single letters along one line": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "1 0 0 1 %d 500 Tm (a) Tj\n", i*9)
 			}
 		},
 		"a grid of single words": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "1 0 0 1 %d %d Tm (cell) Tj\n", 20+(i%300)*40, 20+(i/300)*14)
 			}
 		},
 		"words scattered": func(sb *strings.Builder) {
 			x, y := uint32(1), uint32(7)
-			for i := 0; i < n; i++ {
+			for i := range n {
 				x, y = x*1664525+1013904223, y*22695477+1
 				fmt.Fprintf(sb, "1 0 0 1 %d %d Tm (w%d) Tj\n", x%20000, y%20000, i%977)
 			}
@@ -52,22 +52,22 @@ func TestLayoutCost(t *testing.T) {
 		"a staircase of blocks": func(sb *strings.Builder) {
 			// Each block lower and further right than the last: every
 			// cut takes off one block.
-			for i := 0; i < 6000; i++ {
+			for i := range 6000 {
 				fmt.Fprintf(sb, "1 0 0 1 %d %d Tm (step) Tj\n", 10+i*30, 200000-i*30)
 			}
 		},
 		"lines one under the other": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "1 0 0 1 72 %d Tm (line %d of a long column) Tj\n", 2000000-i*12, i)
 			}
 		},
 		"every piece turned a little": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "1 0.0%d -0.0%d 1 %d %d Tm (turn) Tj\n", i%90, i%90, 72+(i%50)*40, 72+(i/50)*3)
 			}
 		},
 		"hidden and visible by turns": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "%d Tr 1 0 0 1 %d %d Tm (word) Tj\n", (i%2)*3, 72+(i%100)*30, 72+(i/100)*12)
 			}
 		},
@@ -109,17 +109,17 @@ func TestImageCost(t *testing.T) {
 	const n = 100000
 	pages := map[string]func(sb *strings.Builder){
 		"a grid of images": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "q 9 0 0 9 %d %d cm /Im1 Do Q\n", 10+(i%400)*10, 10+(i/400)*10)
 			}
 		},
 		"all images in one place": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for range n {
 				sb.WriteString("q 9 0 0 9 100 100 cm /Im1 Do Q\n")
 			}
 		},
 		"images among a thousand lines of text": func(sb *strings.Builder) {
-			for i := 0; i < n; i++ {
+			for i := range n {
 				fmt.Fprintf(sb, "q 9 0 0 9 %d %d cm /Im1 Do Q\n", 2000+(i%200)*10, 10+(i/200)*10)
 				if i%100 == 0 {
 					fmt.Fprintf(sb, "BT /F1 10 Tf 1 0 0 1 72 %d Tm (line %d of the text beside the pictures) Tj ET\n", 10+(i/100)*14, i/100)
@@ -178,7 +178,7 @@ func TestResourceCost(t *testing.T) {
 	name := func(i int) string { return fmt.Sprintf("NameOfAResourceThatIsLong%07d", i) }
 	entries := func(value string) string {
 		var sb strings.Builder
-		for i := 0; i < n; i++ {
+		for i := range n {
 			fmt.Fprintf(&sb, "/%s %s\n", name(i), value)
 		}
 		return sb.String()
@@ -209,7 +209,7 @@ func TestResourceCost(t *testing.T) {
 	for label, p := range pages {
 		t.Run(label, func(t *testing.T) {
 			var sb strings.Builder
-			for i := 0; i < n; i++ {
+			for i := range n {
 				p.use(&sb, n-1-i%2*i-(1-i%2)*(n-1-i)) // from both ends by turns
 			}
 			sb.WriteString("BT /F1 10 Tf 72 72 Td (text) Tj ET")
@@ -244,7 +244,7 @@ func TestLargeResourceDictionary(t *testing.T) {
 	for _, others := range []int{0, 5, 500} {
 		var dict strings.Builder
 		dict.WriteString("/XObject << /Twice 1 0 R ")
-		for i := 0; i < others; i++ {
+		for i := range others {
 			fmt.Fprintf(&dict, "/Other%d 2 0 R ", i)
 		}
 		dict.WriteString("/Twice 2 0 R /Last 1 0 R >>")
@@ -267,7 +267,7 @@ func TestOutlineCost(t *testing.T) {
 	const n = 100000
 	name := func(i int) string { return fmt.Sprintf("DestinationWithALongName%07d", i) }
 	objects := []string{fmt.Sprintf("<< /Type /Outlines /First 2 0 R /Last %d 0 R >>", n+1)}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		next := ""
 		if i < n-1 {
 			next = fmt.Sprintf("/Next %d 0 R", i+3)
@@ -276,7 +276,7 @@ func TestOutlineCost(t *testing.T) {
 	}
 	page := len(objects) + 5
 	var dests strings.Builder
-	for i := 0; i < n; i++ {
+	for i := range n {
 		fmt.Fprintf(&dests, "/%s [%d 0 R /XYZ 0 %d 0]\n", name(i), page, 100+i%600)
 	}
 	data := synthDoc{Objects: objects, Catalog: "/Outlines 1 0 R /Dests << " + dests.String() + " >>",

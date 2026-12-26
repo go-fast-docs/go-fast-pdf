@@ -95,9 +95,7 @@ func TestSoak(t *testing.T) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, max(runtime.NumCPU()/2, 1))
 	for i, name := range names {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			out, err := pdftest.Spawn(t, name, soakTimeLimit)
@@ -113,7 +111,7 @@ func TestSoak(t *testing.T) {
 			default:
 				results[i] = soakResult{Status: "crash", Detail: clipString(err.Error(), 400)}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -263,7 +261,7 @@ func soakFile(path string) soakResult {
 					continue
 				}
 				r.Any[m]++
-				for _, reason := range strings.Split(b.Display.String(), "+") {
+				for reason := range strings.SplitSeq(b.Display.String(), "+") {
 					r.ByReason[m][reason]++
 				}
 			}

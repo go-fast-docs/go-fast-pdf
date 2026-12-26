@@ -161,7 +161,7 @@ func TestLimitChoices(t *testing.T) {
 		field := b.Reserve()
 		b = pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{Content: "BT /F1 12 Tf 72 700 Td (x) Tj ET", Extra: fmt.Sprintf("/Annots [%d 0 R]", field)})
 		var opts strings.Builder
-		for i := 0; i < n; i++ {
+		for i := range n {
 			fmt.Fprintf(&opts, "(opt%d) ", i)
 		}
 		b.Set(field, fmt.Sprintf("<< /Type /Annot /Subtype /Widget /FT /Ch /T (choice) /Rect [72 600 200 620] /Opt [%s] >>", opts.String()))
@@ -339,7 +339,7 @@ func TestLimitDocument(t *testing.T) {
 	b := pdftest.Doc(pdftest.DocOptions{}, page)
 	leaf := b.Add("<< /Names [(f.txt) << /Type /Filespec /F (f.txt) >>] >>")
 	node := leaf
-	for i := 0; i < maxTreeDepth+3; i++ {
+	for range maxTreeDepth + 3 {
 		node = b.Add(fmt.Sprintf("<< /Kids [%d 0 R] >>", node))
 	}
 	catalog(b, fmt.Sprintf("/Names << /EmbeddedFiles %d 0 R >>", node))
@@ -352,7 +352,7 @@ func TestLimitDocument(t *testing.T) {
 	widget := b.Reserve()
 	b = pdftest.Doc(pdftest.DocOptions{Base: b}, pdftest.PageSpec{Content: page.Content, Extra: fmt.Sprintf("/Annots [%d 0 R]", widget)})
 	parent := b.Add("<< /T (top) >>")
-	for i := 0; i < maxFieldDepth+3; i++ {
+	for i := range maxFieldDepth + 3 {
 		parent = b.Add(fmt.Sprintf("<< /T (f%d) /Kids [] /Parent %d 0 R >>", i, parent))
 	}
 	b.Set(widget, fmt.Sprintf("<< /Type /Annot /Subtype /Widget /FT /Tx /T (leaf) /V (the value) /Rect [72 600 200 620] /Parent %d 0 R >>", parent))
@@ -364,7 +364,7 @@ func TestLimitDocument(t *testing.T) {
 	// More entries in the document information than are read.
 	b = pdftest.Doc(pdftest.DocOptions{}, page)
 	var info strings.Builder
-	for i := 0; i < maxVariables+10; i++ {
+	for i := range maxVariables + 10 {
 		fmt.Fprintf(&info, "/Key%d (value %d) ", i, i)
 	}
 	b.Trailer = fmt.Sprintf("/Info %d 0 R", b.Add("<< "+info.String()+">>"))
@@ -436,7 +436,7 @@ func TestLimitXML(t *testing.T) {
 		t.Errorf("values: %v", got)
 	}
 	var attrs strings.Builder
-	for i := 0; i < maxXMLAttrs+5; i++ {
+	for i := range maxXMLAttrs + 5 {
 		fmt.Fprintf(&attrs, " x:a%d=\"v\"", i)
 	}
 	got = nil
@@ -445,7 +445,7 @@ func TestLimitXML(t *testing.T) {
 		t.Errorf("attributes: %v", got)
 	}
 	var props strings.Builder
-	for i := 0; i < maxVariables+5; i++ {
+	for i := range maxVariables + 5 {
 		fmt.Fprintf(&props, "<x:p%d>v</x:p%d>", i, i)
 	}
 	got = nil
@@ -454,7 +454,7 @@ func TestLimitXML(t *testing.T) {
 		t.Errorf("properties: %v", got)
 	}
 	var many strings.Builder
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		fmt.Fprintf(&many, "<x:q%d><rdf:Bag>%s</rdf:Bag></x:q%d>", i, strings.Repeat("<rdf:li>k</rdf:li>", maxXMPTotal/4), i)
 	}
 	got = nil

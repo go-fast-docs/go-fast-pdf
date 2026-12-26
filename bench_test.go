@@ -14,9 +14,8 @@ import (
 	"github.com/go-fast-docs/go-fast-pdf/internal/xpstest"
 )
 
-// Whole-document benchmarks through the public entry point. The numbers
-// for v0.1.1 are in bench/baseline.txt and those of each phase beside
-// it; regenerate with bench/run.sh.
+// Whole-document benchmarks through the public entry point. bench/run.sh
+// runs them; bench/compare.sh compares them with those of a base commit.
 
 func benchExtract(b *testing.B, path string, o extractOpts) {
 	b.Helper()
@@ -109,8 +108,8 @@ func benchXPS(pages int) []byte {
 		var b strings.Builder
 		b.WriteString(g(96, 60, 11, "The Running Title of the Document", ""))
 		y := 130.0
-		for para := 0; para < 3; para++ {
-			for l := 0; l < 5; l++ {
+		for para := range 3 {
+			for l := range 5 {
 				b.WriteString(line(96, y, fmt.Sprintf("Line %d of paragraph %d on page %d, with enough words to fill the measure of it", l+1, para+1, p)))
 				y += 18
 			}
@@ -118,8 +117,8 @@ func benchXPS(pages int) []byte {
 		}
 		xs, ys := []float64{96, 296, 496, 696}, []float64{y, y + 30, y + 60, y + 90}
 		b.WriteString(xpsGrid(xs, ys))
-		for r := 0; r < 3; r++ {
-			for c := 0; c < 3; c++ {
+		for r := range 3 {
+			for c := range 3 {
 				b.WriteString(line(xs[c]+8, ys[r]+21, fmt.Sprintf("cell %d %d of page %d", r+1, c+1, p)))
 			}
 		}

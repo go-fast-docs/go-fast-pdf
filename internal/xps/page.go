@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -17,7 +18,7 @@ import (
 	"github.com/go-fast-docs/go-fast-pdf/internal/font"
 )
 
-// WarnFontUnreadable: text of the page is set in a font whose program
+// WarnFontUnreadable says that text of the page is set in a font whose program
 // is missing from the package or cannot be read. The text is what the
 // page says it is; where it stands is known only as far as the page
 // states the advance of each glyph.
@@ -370,7 +371,7 @@ func (d *Document) ReadPage(i int, opts extract.Options, res *extract.Result, w 
 			height, info.HeightMade = DefaultHeight, true
 		}
 		info.Width, info.Height = width*unit, height*unit
-		w.stack = append(w.stack, canvas{m: matrix{unit, 0, 0, -unit, 0, height * unit}, opacity: 1, id: -1, decls: declarations(s, nil)})
+		w.stack = append(w.stack, canvas{m: matrix{unit, 0, 0, -unit, 0, height * unit}, opacity: 1, id: -1, decls: declarations(s)})
 		r.content()
 		break
 	}
@@ -487,7 +488,7 @@ func (r *reader) alternate() {
 	r.alts++
 	defer func() { r.alts-- }()
 	s := r.s
-	outer := declarations(s, nil)
+	outer := declarations(s)
 	done := false
 	for d := s.Depth(); ; {
 		inv := r.s.Stats.InvalidUTF8
@@ -506,7 +507,7 @@ func (r *reader) alternate() {
 			skip(s)
 		case s.Is(spCompat, "Choice"):
 			requires, _ := s.Attr(xmlscan.NoSpace, "Requires")
-			if done = r.understood(requires, declarations(s, nil), outer); done {
+			if done = r.understood(requires, declarations(s), outer); done {
 				r.content()
 			} else {
 				skip(s)
@@ -529,7 +530,8 @@ type decl struct {
 
 // declarations appends the namespace declarations of the current
 // element to dst.
-func declarations(s *xmlscan.Scanner, dst []decl) []decl {
+func declarations(s *xmlscan.Scanner) []decl {
+	var dst []decl
 	for i := 0; i < s.NumAttr(); i++ {
 		uri, local, v := s.AttrURIAt(i)
 		if string(uri) != xmlscan.XMLNSNamespace {
@@ -555,9 +557,9 @@ func (r *reader) understood(requires []byte, own, outer []decl) bool {
 		return false
 	}
 	find := func(prefix string, ds []decl) (understood, found bool) {
-		for i := len(ds) - 1; i >= 0; i-- {
-			if ds[i].prefix == prefix {
-				return ds[i].understood, true
+		for _, d := range slices.Backward(ds) {
+			if d.prefix == prefix {
+				return d.understood, true
 			}
 		}
 		return false, false
@@ -585,7 +587,7 @@ func (r *reader) canvas() {
 		return
 	}
 	top := w.stack[len(w.stack)-1]
-	top.decls = declarations(s, nil)
+	top.decls = declarations(s)
 	if v, ok := s.Attr(xmlscan.NoSpace, "RenderTransform"); ok {
 		if m, ok := r.matrixValue(v); ok {
 			top.m = m.mul(top.m)

@@ -63,7 +63,7 @@ func TestResolveSmallParsesBigOnce(t *testing.T) {
 		}
 		w := watch(f, 0)
 		ref := syntax.Value{Kind: syntax.Ref, N: 10}
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			if v, big := f.ResolveSmall(ref); !big || !v.IsNull() {
 				t.Fatalf("packed %v, call %d: %s, %v; want null, true", packed, i, brief(v), big)
 			}
@@ -99,7 +99,7 @@ func TestResolveSmallConcurrent(t *testing.T) {
 		for r := range bigReaders {
 			wg.Go(func() {
 				w.together.Done()
-				for i := 0; i < 20; i++ {
+				for i := range 20 {
 					if v, big := f.ResolveSmall(ref); !big || !v.IsNull() {
 						t.Errorf("packed %v, reader %d, call %d: %s, %v; want null, true", packed, r, i, brief(v), big)
 					}
@@ -133,7 +133,7 @@ func TestResolveSmallWarnsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := []syntax.Value{{Kind: syntax.Ref, N: 10}, {Kind: syntax.Ref, N: 11}}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		for _, ref := range refs {
 			f.ResolveSmall(ref)
 		}

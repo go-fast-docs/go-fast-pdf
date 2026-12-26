@@ -377,7 +377,7 @@ func (pt *pageTables) agrees(t int32, lay *layout.Result) bool {
 	for k := range rows {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	slices.Sort(keys)
 	for i := 1; i < len(keys); i++ {
 		a, b := rows[keys[i-1]], rows[keys[i]]
 		if a.hi-b.lo > 0.5*max(a.size, b.size) {

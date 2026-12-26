@@ -258,9 +258,7 @@ func TestObjectsTheTableGetsWrong(t *testing.T) {
 			var wg sync.WaitGroup
 			var mu sync.Mutex
 			for g := range 8 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					for k := range int64(11) {
 						n := (k*int64(3+g)+int64(round))%11 + 1
 						if got := fmt.Sprint(f.Object(n)); got != want[n] {
@@ -269,7 +267,7 @@ func TestObjectsTheTableGetsWrong(t *testing.T) {
 							mu.Unlock()
 						}
 					}
-				}()
+				})
 			}
 			wg.Wait()
 		}
@@ -354,7 +352,7 @@ func TestHybridFile(t *testing.T) {
 		xref := out.Len()
 		if tableListsHiddenAsFree {
 			out.WriteString("xref\n0 8\n")
-			for n := 0; n < 8; n++ {
+			for n := range 8 {
 				switch off, ok := offs[n]; {
 				case ok:
 					fmt.Fprintf(&out, "%010d %05d n \n", off, 0)

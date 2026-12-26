@@ -45,7 +45,7 @@ func blank(w, h int) *bitmap {
 // some rows that are the same as the one before.
 func scribble(r *rand.Rand, w, h int) *bitmap {
 	b := blank(w, h)
-	for y := 0; y < h; y++ {
+	for y := range h {
 		switch k := r.IntN(8); {
 		case k == 0 && y > 0 || k == 1 && y > 0:
 			copy(b.row(y), b.row(y-1))
@@ -54,7 +54,7 @@ func scribble(r *rand.Rand, w, h int) *bitmap {
 			continue
 		}
 		v := r.IntN(2)
-		for x := 0; x < w; x++ {
+		for x := range w {
 			switch {
 			case y > 0 && r.IntN(4) != 0:
 				v = b.get(x, y-1)
@@ -270,7 +270,7 @@ func (e *mq) refine(cx []byte, b *bitmap, p *refinement) {
 	ref := func(x, y int) int { return p.ref.get(x-int(p.dx), y-int(p.dy)) }
 	implied := func(x, y int) bool {
 		v := ref(x, y)
-		for i := 0; i < 9; i++ {
+		for i := range 9 {
 			if ref(x+i%3-1, y+i/3-1) != v {
 				return false
 			}

@@ -477,9 +477,7 @@ func TestConcurrentUse(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make(chan string, 64)
 		for g := range 32 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for k := range len(contents) {
 					i := (k*7 + g*13) % len(contents) // a different order per goroutine
 					stm := f.Resolve(f.Pages()[i].rootDict().Get("Contents"))
@@ -492,7 +490,7 @@ func TestConcurrentUse(t *testing.T) {
 						return
 					}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)

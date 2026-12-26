@@ -203,7 +203,7 @@ func TestDamageFlateCutInHalf(t *testing.T) {
 			t.Errorf("keep %d of %d bytes: %d words of %d, want at least %d", keep, len(z), n, len(wantWords), minimum)
 			continue
 		}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if gotWords[i] != wantWords[i] {
 				t.Errorf("keep %d: word %d is %q, want %q", keep, i, gotWords[i], wantWords[i])
 				break

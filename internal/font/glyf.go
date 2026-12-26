@@ -106,7 +106,7 @@ type fnv uint64
 func newFNV() fnv { return 14695981039346656037 }
 
 func (h *fnv) add(v int) {
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		*h ^= fnv(byte(v >> (8 * i)))
 		*h *= 1099511628211
 	}
@@ -184,7 +184,7 @@ func (t *glyfTables) outlineOf(g, depth int) (sum uint64, levels int, whole bool
 			return 0, 0, true
 		}
 		points := 0
-		for i := 0; i < contours; i++ {
+		for range contours {
 			end := int(binary.BigEndian.Uint16(d[p:]))
 			p += 2
 			h.add(end)

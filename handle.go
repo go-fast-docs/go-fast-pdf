@@ -336,9 +336,7 @@ func (f *File) Metadata() gofastcore.Metadata {
 	md.Keywords = append([]string(nil), md.Keywords...)
 	if md.Extra != nil {
 		extra := make(map[string]string, len(md.Extra))
-		for k, v := range md.Extra {
-			extra[k] = v
-		}
+		maps.Copy(extra, md.Extra)
 		md.Extra = extra
 	}
 	return md
@@ -748,9 +746,7 @@ func (st *state) stored() (part gofastcore.Part, ok, whole bool) {
 	part.Blocks = make([]gofastcore.Block, len(d.stored))
 	for i, b := range d.stored {
 		attrs := make(map[string]string, len(b.Attrs))
-		for k, v := range b.Attrs {
-			attrs[k] = v
-		}
+		maps.Copy(attrs, b.Attrs)
 		b.Attrs = attrs
 		part.Blocks[i] = b
 	}
@@ -1056,9 +1052,7 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 	queue := make(chan chan pageOut, 2*workers)
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			var ws workState
 			defer ws.release()
 			// One for the pages of this worker: each is sent on as a copy.
@@ -1072,11 +1066,9 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 				out.textTicket = w.textTicket
 				j.out <- *out
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer close(jobs)
 		defer close(queue)
 		for i := range pages {
@@ -1092,7 +1084,7 @@ func (f *File) each(ctx context.Context, wp *want, budget, text int64, fn func(o
 				return
 			}
 		}
-	}()
+	})
 	// Nothing is left running when each returns.
 	defer wg.Wait()
 	defer cancel()

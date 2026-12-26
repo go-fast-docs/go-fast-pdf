@@ -13,7 +13,7 @@ import (
 // sort asks only whether cmp(a, b) < 0. Were that to change, this fails.
 func TestSortStableAsksLessOnce(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 10))
-	for round := 0; round < 3000; round++ {
+	for round := range 3000 {
 		n := r.IntN(120)
 		keys := make([]int, n)
 		for i := range keys {
@@ -58,7 +58,7 @@ func TestSortKeyed(t *testing.T) {
 	r := rand.New(rand.NewPCG(11, 12))
 	values := []float64{math.NaN(), math.Inf(1), math.Inf(-1), math.Copysign(0, -1), 0, 1, -1, 2.5}
 	var b builder
-	for round := 0; round < 6000; round++ {
+	for round := range 6000 {
 		n := r.IntN(300)
 		k, k2 := make([]float64, n), make([]float64, n)
 		for i := range k {

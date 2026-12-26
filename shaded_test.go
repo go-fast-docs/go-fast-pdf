@@ -51,7 +51,7 @@ func TestShadedNotTables(t *testing.T) {
 	prose := "The committee met on the first day of the month to discuss the budget for the coming year and its plans for the new building. Members asked about the costs of the work and the schedule for its completion."
 	var strips strings.Builder
 	strips.WriteString("0.9 g\n")
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		// One box a line of a shaded paragraph, each under the last.
 		fmt.Fprintf(&strips, "72 %d 400 12 re f\n", 688-12*i)
 	}

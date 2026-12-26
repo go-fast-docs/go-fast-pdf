@@ -8,8 +8,7 @@ import (
 
 // BenchmarkResolve opens a 1,000-page document and resolves every object
 // once, for a classic file and for one that keeps its objects in an
-// object stream (defect P3). bench/baseline.txt has the v0.1.1 numbers
-// under the same name.
+// object stream (defect P3).
 func BenchmarkResolve(b *testing.B) {
 	pages := make([]pdftest.PageSpec, 1000)
 	for i := range pages {

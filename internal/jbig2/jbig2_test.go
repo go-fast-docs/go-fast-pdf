@@ -30,8 +30,8 @@ func drawn(pix []byte, w, h int) string {
 		return "no picture"
 	}
 	var s strings.Builder
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
+	for y := range h {
+		for x := range w {
 			if pix[y*((w+7)/8)+x/8]>>(7-x%8)&1 == 0 {
 				s.WriteByte('#')
 			} else {

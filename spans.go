@@ -68,7 +68,7 @@ func pageLink(f *file.File, a syntax.Value, m [6]float64, dests *destinations, l
 	if q := f.Resolve(a.Get("QuadPoints")).Elems(); len(q) >= 8 && len(q)%8 == 0 {
 		for i := 0; i+8 <= len(q) && len(l.Boxes) < 64; i += 8 {
 			var r gofastcore.Rect
-			for k := 0; k < 4; k++ {
+			for k := range 4 {
 				x, y := f.Resolve(q[i+2*k]).Number(), f.Resolve(q[i+2*k+1]).Number()
 				dx, dy := m[0]*x+m[2]*y+m[4], m[1]*x+m[3]*y+m[5]
 				if k == 0 {

@@ -10,7 +10,7 @@ name: Fuzz campaign
 # A failing input is kept as an artifact for 14 days; it becomes a seed
 # under the package's testdata/fuzz with the fix. What the fuzzing finds
 # on the way (the inputs that reach new code) is kept as the artifact
-# that the Nightly workflow fetches and keeps, so that each goes on from
+# that the Weekly workflow fetches and keeps, so that each goes on from
 # the other (.github/scripts/fuzz-corpus.sh).
 
 on:
