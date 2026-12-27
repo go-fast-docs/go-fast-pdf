@@ -63,7 +63,7 @@ The flags for Markdown, HTML and text are those of every go-fast command: `--fur
 `--fragment` (in HTML, one `<article>` in place of a page),
 `--emphasis` (on by default, in Markdown and HTML: bold, italic, struck out, code, superscript and subscript text is written
 as such, and in Markdown the characters of the text that would be read as markup within a line are escaped; `--emphasis=false` leaves both out and keeps the links),
-`--exclude-display[=reasons]`, and `--children` (on by default: a line naming each attached file;
+`--exclude-display[=reasons]`, `--exclude-notes[=kinds]` (leave out comments and other notes), and `--children` (on by default: a line naming each attached file;
 `--children=false` leaves them out; `--children=separate` writes each attached file, in every format, as a
 document of its own after its PDF, with its `source.origin`, and JSON one line per document). The command
 reads no attached file: each is listed only, and the umbrella command `gofast` of [go-fast](https://github.com/go-fast-docs/go-fast) reads documents with files of other formats in them (a Factur-X invoice's XML, for one). JSON always has everything, with what the file
