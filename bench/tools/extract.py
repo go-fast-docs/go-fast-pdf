@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Times one PDF library on one file, for bench/compare.
 
     python extract.py <library> <file> <repeats> <budget seconds> [<text file>]

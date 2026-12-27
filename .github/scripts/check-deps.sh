@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Fails if the module depends on anything outside the standard library and
 # go-fast-core, the one module the libraries of the series share.
 set -euo pipefail

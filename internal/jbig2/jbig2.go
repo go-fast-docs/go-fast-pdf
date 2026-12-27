@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package jbig2 decodes pictures of black and white coded as JBIG2, as
 // the JBIG2Decode filter of a PDF gives them.
 //

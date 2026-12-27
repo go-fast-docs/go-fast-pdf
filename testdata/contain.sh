@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 # Sourced by gen.sh and fetch.sh. Not run by itself.
 #
 # contained <seconds> <megabytes> <command...>

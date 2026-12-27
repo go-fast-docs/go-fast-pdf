@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Generates the fixtures of the tests of text written from right to left,
 # testdata/fixtures/rtl-*.pdf, from testdata/src/rtl-*.txt: paragraphs of
 # Hebrew and of Arabic, with numbers, Latin words and brackets in them,

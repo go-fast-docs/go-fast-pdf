@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package jpx decodes JPEG 2000 pictures, as the JPXDecode filter of a
 // PDF gives them: a codestream as it is, or in a JP2 or JPX file.
 //

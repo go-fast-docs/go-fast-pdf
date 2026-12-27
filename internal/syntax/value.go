@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package syntax reads PDF objects from a byte slice.
 //
 // Nothing here does I/O or follows references: the package turns bytes

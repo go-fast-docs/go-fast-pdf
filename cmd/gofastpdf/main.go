@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Command gofastpdf extracts the text and structure of PDF files, and
 // of XPS and OpenXPS documents.
 //

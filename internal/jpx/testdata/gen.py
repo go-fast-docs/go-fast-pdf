@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Makes the test data of package jpx: one picture, coded by OpenJPEG
 (opj_compress, and Pillow, which has it inside) and by JasPer in the ways
 that they offer.

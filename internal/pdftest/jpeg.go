@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 package pdftest
 
 // JPEG describes a JPEG made for a test: baseline or progressive, of one

@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package gofastpdf extracts the text and structure of PDF files into
 // the document model shared by the go-fast libraries
 // (github.com/go-fast-docs/go-fast-core). It uses the standard library and

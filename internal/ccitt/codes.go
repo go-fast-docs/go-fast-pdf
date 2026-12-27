@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 package ccitt
 
 // The codes of ITU-T T.4 and T.6: the runs of white and of black, the

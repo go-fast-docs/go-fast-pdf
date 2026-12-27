@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Prints PyMuPDF's text trace of a PDF as JSON, for TestAgainstPyMuPDF.
 
 One list per page, of [glyphs, type, red, green, blue, opacity, size] for

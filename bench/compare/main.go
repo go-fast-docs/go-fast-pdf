@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Command compare measures this library beside other programs that
 // extract text from PDF files, on the same files, and writes the table
 // that docs/speed.md shows.

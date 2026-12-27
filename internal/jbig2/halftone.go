@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 package jbig2
 
 // Pattern dictionaries (6.7, 7.4.4) and halftone regions (6.6, 7.4.5):
