@@ -185,7 +185,7 @@ func TestCombine(t *testing.T) {
 	}
 }
 
-// The summary is written into the report and into the README, which are
+// The summary is written into the report and into docs/speed.md, which are
 // in different directories: in each, its link to the report is the
 // report's path as seen from that file.
 func TestReportLinks(t *testing.T) {
@@ -199,9 +199,9 @@ func TestReportLinks(t *testing.T) {
 		text, file, report, want string
 	}{
 		{report, "bench/comparison.md", "bench/comparison.md", "](comparison.md)"},
-		{summary, "README.md", "bench/comparison.md", "](bench/comparison.md)"},
+		{summary, "docs/speed.md", "bench/comparison.md", "](../bench/comparison.md)"},
 		{gcReport, "bench/gc.md", "bench/gc.md", "](gc.md)"},
-		{gcSummary, "README.md", "bench/gc.md", "](bench/gc.md)"},
+		{gcSummary, "docs/speed.md", "bench/gc.md", "](../bench/gc.md)"},
 	} {
 		got := written(c.text, c.file, c.report)
 		if n := strings.Count(got, "]("); n != 1 || !strings.Contains(got, c.want) {

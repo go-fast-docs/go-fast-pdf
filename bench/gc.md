@@ -18,7 +18,7 @@ what each workload reads, the processor time and the number of collections are i
 
 ## What is read
 
-- **One document at a time, one worker**: the documents of the comparison in the README, one after another, each read with one worker (Options.Workers 1); 8 documents, 530 pages, 9.7 MB.
+- **One document at a time, one worker**: the documents of the comparison in docs/speed.md, one after another, each read with one worker (Options.Workers 1); 8 documents, 530 pages, 9.7 MB.
 - **One document at a time, 24 workers**: the same documents, each read with 24 workers, one for each processor; 8 documents, 530 pages, 9.7 MB.
 - **24 documents at once, one worker each**: the tuning set of the public corpus, 24 documents at once, each read with one worker: a batch, damaged files included; 1,089 documents, 4,532 pages, 191.3 MB.
 

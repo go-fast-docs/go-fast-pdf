@@ -1,9 +1,9 @@
 // Command compare measures this library beside other programs that
 // extract text from PDF files, on the same files, and writes the table
-// that the README shows.
+// that docs/speed.md shows.
 //
 //	go run ./bench/compare                  measure, write bench/comparison.md
-//	go run ./bench/compare -readme README.md   and put the summary into the README
+//	go run ./bench/compare -readme docs/speed.md   and put the summary into that file
 //
 // What it needs, beyond this module:
 //
@@ -367,7 +367,7 @@ func commit() string {
 		return "?"
 	}
 	v := "commit " + strings.TrimSpace(string(out))
-	if exec.Command("git", "diff", "--quiet", "HEAD", "--", ".", ":!README.md", ":!bench/comparison.md").Run() != nil {
+	if exec.Command("git", "diff", "--quiet", "HEAD", "--", ".", ":!README.md", ":!docs", ":!bench/comparison.md").Run() != nil {
 		v += ", modified"
 	}
 	return v
@@ -436,12 +436,12 @@ func documents() ([]document, error) {
 }
 
 const (
-	beginMarker = "<!-- comparison:begin (written by go run ./bench/compare -readme README.md) -->"
+	beginMarker = "<!-- comparison:begin (written by go run ./bench/compare -readme docs/speed.md) -->"
 	endMarker   = "<!-- comparison:end -->"
 )
 
 // reportLink stands in a summary for the address of the report it
-// sums up. The summary is written into the report and into the README,
+// sums up. The summary is written into the report and into docs/speed.md,
 // which are in different directories, and each gets the report's path
 // as seen from it (written).
 const reportLink = "\x00report\x00"
@@ -539,7 +539,7 @@ func agreeAll(tools []tool, kept []int, docs []document, results [][]result) agr
 	return a
 }
 
-// render writes the report and the summary for the README. ref is the
+// render writes the report and the summary for docs/speed.md. ref is the
 // program the others' words are compared with, or -1, and agree how the
 // programs agree with each other.
 func render(tools []tool, kept []int, docs []document, results [][]result, ref int, agree agreement) (report, summary string) {

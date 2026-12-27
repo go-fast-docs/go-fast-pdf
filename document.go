@@ -1071,7 +1071,7 @@ func scanActions(f *file.File, v syntax.Value, out *pageOut, at *actionHost) {
 }
 
 // A place is a place of the document that points outside it, as core's
-// README counts them for input.external_reference: each object that
+// documentation counts them for input.external_reference: each object that
 // does, once however often it is drawn or named, by its number (obj);
 // an action written inside another object, by the object that
 // holds it (host, at) and its order among those actions of it that

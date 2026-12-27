@@ -7,7 +7,7 @@
   a base from before XPS was read has no number for it.
 - `compare/` measures go-fast-pdf against other PDF libraries and writes `comparison.md`.
   With `-gc`, it measures the settings of Go's garbage collector (GOGC, GOMEMLIMIT) instead: time and
-  memory, one document at a time and in a batch; it writes `gc.md`, and with `-readme README.md` its table.
+  memory, one document at a time and in a batch; it writes `gc.md`, and with `-readme docs/speed.md` its table.
 - `tools/extract.py` and `tools/rust/` time the Python and the Rust libraries for `compare/`. The Rust
   program is built outside the repository:
   `CARGO_TARGET_DIR=../../../../bench-env/rust-target cargo build --release` in `tools/rust`.
