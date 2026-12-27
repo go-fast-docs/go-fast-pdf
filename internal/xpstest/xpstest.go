@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package xpstest assembles XPS and OpenXPS documents in memory for the
 // tests: the package, its parts, and a font program made for the purpose.
 //

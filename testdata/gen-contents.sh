@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Generates the fixtures of the tests of tables of contents: a heading,
 # entries with dot leaders, one of them of two lines, and a paragraph, from
 # testdata/src/contents-en.txt, contents-fr.txt and contents-ar.txt.

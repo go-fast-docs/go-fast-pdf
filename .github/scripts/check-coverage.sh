@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Fails if the tests run too small a share of the statements. The profile is one made with
 # -coverpkg=./..., in which a statement appears once for every test
 # binary; it counts as run if any of them ran it.

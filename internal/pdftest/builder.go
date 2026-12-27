@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package pdftest holds the test harness for go-fast-pdf: a builder that
 // assembles PDF files in memory, the pdftotext oracle, the accuracy scorer,
 // the golden-file helper and the runner of the defect cases.

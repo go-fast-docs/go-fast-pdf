@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Compares the speed of this tree with that of a base commit, both
 # measured here and now, and fails if a benchmark got slower: more than 3
 # percent by its instructions, more than 10 by its time. It is run before

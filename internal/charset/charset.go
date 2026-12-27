@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package charset holds the fixed tables that turn what a PDF file says
 // about text into Unicode: glyph names, the encodings the specification
 // names, the widths of the standard fonts, and the encoding of text

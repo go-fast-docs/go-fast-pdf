@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Regenerates testdata/fixtures from the texts in testdata/src.
 #
 # The output is committed, so tests do not need these tools. Run this only

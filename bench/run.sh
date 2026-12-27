@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Runs the Go benchmarks and writes the result, with the machine and
 # toolchain it was measured on, to the file given (default: stdout).
 #

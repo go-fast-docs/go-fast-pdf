@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Generates the fixtures of the tests of columns of text written from
 # right to left, testdata/fixtures/rtl-*-columns-*.pdf, from the texts of
 # gen-rtl.sh (testdata/src/rtl-he.txt, rtl-ar.txt and rtl-mixed.txt): the

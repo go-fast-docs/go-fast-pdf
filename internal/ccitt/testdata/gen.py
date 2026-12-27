@@ -1,3 +1,6 @@
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Makes the test data of package ccitt: one bilevel image, coded by
 libtiff's fax coders (through tiffcp) in each way a PDF can give it.
 

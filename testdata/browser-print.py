@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Prints an HTML file to PDF with Firefox, as "Save as PDF" would.
 
     browser-print.py <in.html> <out.pdf> <work directory>

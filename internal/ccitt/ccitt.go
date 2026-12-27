@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ccitt decodes images coded as fax machines code them: ITU-T
 // T.4 (Group 3, one- and two-dimensional) and T.6 (Group 4), as the
 // CCITTFaxDecode filter of a PDF gives them.

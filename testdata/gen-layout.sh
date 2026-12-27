@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Generates the fixtures of the layout tests, testdata/fixtures/layout-*.pdf
 # and attached.pdf, from testdata/src/layout.txt: one text with known
 # paragraphs, set in several styles and in columns by three programs

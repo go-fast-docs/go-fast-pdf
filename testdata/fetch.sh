@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+#
 # Downloads the public test corpus into a cache outside the repository.
 #
 # Nothing fetched here is committed. testdata/corpus-public-tune.json and

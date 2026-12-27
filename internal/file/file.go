@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package file reads the structure of a PDF file: the cross-reference
 // data, the objects, the streams and the page tree.
 //

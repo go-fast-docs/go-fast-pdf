@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package function evaluates the functions of a PDF file (ISO 32000-2,
 // 7.10): sampled (type 0), exponential (type 2), stitching (type 3) and
 // PostScript calculator (type 4) functions. A colour space made by a

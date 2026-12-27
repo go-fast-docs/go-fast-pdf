@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 package extract
 
 import "github.com/go-fast-docs/go-fast-pdf/internal/content"

@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package xps reads XPS and OpenXPS documents: packages (OPC) whose pages
 // are fixed layouts of positioned glyph runs. A page is handed to the
 // interpreter's place for such pages (extract.Fixed) as strings at their
