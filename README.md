@@ -1,7 +1,7 @@
 # GoFast PDF 🛸
 
 [![Go Version](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go)](https://golang.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 Reads PDF, XPS and OpenXPS files into structured documents: paragraphs in reading order, headings, lists, tables, notes and pictures, each block traced to its source. It is written from scratch on the standard library; its one dependency is go-fast-core.
 
@@ -102,6 +102,4 @@ The documentation of each function is on [pkg.go.dev](https://pkg.go.dev/github.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE); notices for the tables generated from published data are in [NOTICE](NOTICE).
-
-Copyright (c) 2025 Andrew O'Shei
+Apache License 2.0, see [LICENSE](LICENSE), with the credits to keep in [NOTICE](NOTICE). Releases up to v0.18.1 were published under the MIT License and stay under it. The licence does not cover the go-fast name and logo: [TRADEMARKS.md](https://github.com/go-fast-docs/go-fast/blob/main/TRADEMARKS.md) says what they may be used for. NOTICE also has the terms of the published data that some tables are made from.
