@@ -5,7 +5,7 @@
 
 Reads PDF, XPS and OpenXPS files into structured documents: paragraphs in reading order, headings, lists, tables, notes and pictures, each block traced to its source. It is written from scratch on the standard library; its one dependency is go-fast-core.
 
-**Status: v0.18.0 (2026-12-26), on go-fast-core v0.15.2 (schema 0.5).** The module is before v1.0: a minor version may change the Go API. What changed in each release is in [CHANGELOG.md](CHANGELOG.md), and what is not yet released in [`changelog.d`](changelog.d).
+**Status: v0.18.1 (2026-12-27), on go-fast-core v0.16.0 (schema 0.5).** The module is before v1.0: a minor version may change the Go API. What changed in each release is in [CHANGELOG.md](CHANGELOG.md), and what is not yet released in [`changelog.d`](changelog.d).
 
 ## What it reads
 

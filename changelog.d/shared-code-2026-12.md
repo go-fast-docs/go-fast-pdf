@@ -1,3 +1,0 @@
-- **The command's `-timeout` comes from go-fast-core**, as in every go-fast command. What it does is the same.
-- **Two passages written out twice are there once:** the reading of the codes of a long string that can be called off (`internal/font`), and the taking of the grids of ruled and of shaded tables (`internal/layout`). What the library gives is the same.
-- **On go-fast-core v0.16.0** (was v0.15.2), which counts a reference to white space outside the root element of an XML file (`&#32;`) as text outside it.
