@@ -8,7 +8,7 @@ package main
 // less time collecting. This measures what each setting costs and
 // gives, on three ways of reading documents, each setting in a process
 // of its own, and writes bench/gc.md and, with -readme, the summary of
-// the README.
+// docs/speed.md.
 
 import (
 	"bytes"
@@ -41,7 +41,7 @@ var (
 )
 
 const (
-	gcBeginMarker = "<!-- gc:begin (written by go run ./bench/compare -gc -readme README.md) -->"
+	gcBeginMarker = "<!-- gc:begin (written by go run ./bench/compare -gc -readme docs/speed.md) -->"
 	gcEndMarker   = "<!-- gc:end -->"
 )
 
@@ -181,7 +181,7 @@ func measureGC() error {
 
 	n := runtime.NumCPU()
 	long := workload{name: "One document at a time, one worker", short: "One worker", workers: 1, parallel: 1,
-		about: "the documents of the comparison in the README, one after another, each read with one worker (Options.Workers 1)"}
+		about: "the documents of the comparison in docs/speed.md, one after another, each read with one worker (Options.Workers 1)"}
 	wide := workload{name: fmt.Sprintf("One document at a time, %d workers", n), short: fmt.Sprintf("%d workers", n), workers: n, parallel: 1,
 		about: fmt.Sprintf("the same documents, each read with %d workers, one for each processor", n)}
 	for _, d := range docs {
@@ -385,7 +385,8 @@ func tuningSet() (workload, error) {
 	return w, nil
 }
 
-// renderGC writes the report and the summary of the README.
+// renderGC writes the report and the summary of
+// docs/speed.md.
 func renderGC(loads []workload, settings [][][2]string, results [][]batchResult) (report, summary string) {
 	ms := func(s float64) string { return number(s*1000) + " ms" }
 	mb := func(b int64) string {
