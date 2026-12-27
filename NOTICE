@@ -1,5 +1,12 @@
 go-fast-pdf
-Copyright (c) 2025 Andrew O'Shei. Licensed under the MIT License (see LICENSE).
+Copyright 2025-2026 Andrew O'Shei
+
+This product includes go-fast-pdf, created by Andrew O'Shei
+(https://github.com/go-fast-docs/go-fast-pdf).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). The licence
+does not cover the go-fast name and logo; what they may be used for is in
+https://github.com/go-fast-docs/go-fast/blob/main/TRADEMARKS.md
 
 This module has no dependencies outside the Go standard library and the
 go-fast modules. It does contain tables generated from data published by
