@@ -78,56 +78,36 @@ func (b *builder) findRuledTables(first int) (taken []line, blocks []int32) {
 	}
 	lines := b.lines[first:]
 	var used []bool
-	for _, g := range b.grids {
-		controls := b.controls
-		bl, mine, ok := b.ruledTable(first, g)
-		if !ok {
-			b.controls = controls // the paragraphs count them
-			continue
+	take := func(grids []grid) {
+		for _, g := range grids {
+			controls := b.controls
+			bl, mine, ok := b.ruledTable(first, g)
+			if !ok {
+				b.controls = controls // the paragraphs count them
+				continue
+			}
+			if used == nil {
+				used = make([]bool, len(lines))
+			}
+			clash := false
+			for _, li := range mine {
+				clash = clash || used[int(li)-first]
+			}
+			if clash {
+				b.controls = controls
+				continue // a grid inside another's
+			}
+			for _, li := range mine {
+				used[int(li)-first] = true
+			}
+			b.blocks = append(b.blocks, bl)
+			blocks = append(blocks, int32(len(b.blocks)-1))
 		}
-		if used == nil {
-			used = make([]bool, len(lines))
-		}
-		clash := false
-		for _, li := range mine {
-			clash = clash || used[int(li)-first]
-		}
-		if clash {
-			b.controls = controls
-			continue // a grid inside another's
-		}
-		for _, li := range mine {
-			used[int(li)-first] = true
-		}
-		b.blocks = append(b.blocks, bl)
-		blocks = append(blocks, int32(len(b.blocks)-1))
 	}
+	take(b.grids)
 	// Then the grids that the grounds of cells make with the rules, for
 	// the text that no table drawn with rules has (shaded.go).
-	for _, g := range b.shadedGrids() {
-		controls := b.controls
-		bl, mine, ok := b.ruledTable(first, g)
-		if !ok {
-			b.controls = controls // the paragraphs count them
-			continue
-		}
-		if used == nil {
-			used = make([]bool, len(lines))
-		}
-		clash := false
-		for _, li := range mine {
-			clash = clash || used[int(li)-first]
-		}
-		if clash {
-			b.controls = controls
-			continue
-		}
-		for _, li := range mine {
-			used[int(li)-first] = true
-		}
-		b.blocks = append(b.blocks, bl)
-		blocks = append(blocks, int32(len(b.blocks)-1))
-	}
+	take(b.shadedGrids())
 	if len(blocks) == 0 {
 		return nil, nil
 	}
