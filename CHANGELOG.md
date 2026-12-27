@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.18.1 (2026-12-27)
+
+- **The README lists the warning codes of this library** and what each states.
+- **Old records of speed are removed** (`bench/*.txt`, one for each phase and release); `bench/compare.sh` measures against a commit.
+- **Comments and names say what is so now.** Comments that named phases of the work, tests that no longer exist or people are corrected, and parameters, results and functions nothing used are gone.
+- **The code is written as Go 1.26 has it.** `go fix` was run over it (`min` and `max`, ranges over numbers and the like). Nothing it gives changes.
+- **The workflow that fuzzes is named Weekly.** It was still named Nightly, and has run once a week since 2026-12-24.
+- **The command's `-timeout` comes from go-fast-core**, as in every go-fast command. What it does is the same.
+- **Two passages written out twice are there once:** the reading of the codes of a long string that can be called off (`internal/font`), and the taking of the grids of ruled and of shaded tables (`internal/layout`). What the library gives is the same.
+- **On go-fast-core v0.16.0** (was v0.15.2), which counts a reference to white space outside the root element of an XML file (`&#32;`) as text outside it.
+- **The README is short, and what it said in detail is in `docs`**, in a file for each subject: the command, the library, how each kind of file maps, the warnings, the limits, speed. The detailed text is what it was, but for its references to other sections, which are links now.
+
 ## v0.18.0 (2026-12-26)
 
 - **The descriptions of formulas in tagged PDFs are read.** The `/Alt` of a `Formula` element (words from Word, the
